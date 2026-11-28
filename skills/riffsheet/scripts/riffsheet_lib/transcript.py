@@ -166,7 +166,7 @@ def _align(ref, hyp):
 def _recognize(WhisperModel, path, audio, a):
     """faster-whisper's segments and words, rounded as the transcript stores them, and its run info."""
     m = WhisperModel(path, device="cpu", compute_type="int8")
-    # whisper's own fallback (re-decode at a higher temperature when a decode looks degenerate) stays
+    # faster-whisper's own fallback (re-decode at a higher temperature when a decode looks degenerate) stays
     # on: without it sung or music-heavy audio can come back as a stock phrase instead of the words
     segs, info = m.transcribe(audio, word_timestamps=True, language=a.language, hotwords=a.hint or None)
     out = []
@@ -231,7 +231,7 @@ def cmd_transcribe(a):
             f"--transcript (no spoken lines), or make the transcript elsewhere and pass it to scan --transcript. "
             'Format: JSON {"language": "en", "segments": [{"start": s, "end": s, "text": "...", "words": '
             '[{"start": s, "end": s, "word": " word", "prob": 0.97}, ...]}, ...]} (faster-whisper\'s output with '
-            "word_timestamps=True; openai-whisper's 'probability' key is read too).",
+            "word_timestamps=True; a 'probability' key is read as 'prob' too).",
         )
     # decoded here, not by faster-whisper: its own decoder depends on the PyAV version installed
     r = run(["ffmpeg", "-nostdin", "-v", "error", "-i", video, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"])

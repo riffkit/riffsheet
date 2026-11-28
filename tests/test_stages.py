@@ -181,14 +181,14 @@ class Stages(unittest.TestCase):
             "--transcript",
             CLIPS["main_transcript"],
             "--transcript-by",
-            "whisper.cpp large-v3",
+            "other-asr large",
         )
         ok(self, r)
         self.assertEqual(
-            index(d)["stages"]["speech_recognition"], {"state": "ran", "by": "whisper.cpp large-v3", "tested": False}
+            index(d)["stages"]["speech_recognition"], {"state": "ran", "by": "other-asr large", "tested": False}
         )
         self.assertIn(
-            "TRANSCRIPT: The spoken words were transcribed by whisper.cpp large-v3, not by the tool's tested path",
+            "TRANSCRIPT: The spoken words were transcribed by other-asr large, not by the tool's tested path",
             r.stdout,
         )
         refused(self, cs("scan", CLIPS["main"], "--out", d, "--transcript-by", "x"), "--transcript-by")
@@ -199,12 +199,12 @@ class Stages(unittest.TestCase):
             ("faster-whisper small (int8, cpu)", None, True),
             ("faster-whisper medium (int8, cpu)", None, False),
             ("faster-whisper small (int8, cpu)", "the person's own transcript", False),
-            ("whisper-1", None, False),
+            ("other-asr-1", None, False),
         ):
             st = caps.speech_stage(info, {"model": model}, by)
             self.assertEqual((st["state"], st["tested"]), ("ran", tested), (model, by))
         self.assertEqual(
-            caps.speech_stage(info, {"model": "whisper-1"})["by"], "whisper-1 (as the transcript names it)"
+            caps.speech_stage(info, {"model": "other-asr-1"})["by"], "other-asr-1 (as the transcript names it)"
         )
         # a record written while 0.2.0 was in development, without `tested`, gets it from `by`
         old = {"stages": {"speech_recognition": {"state": "ran", "by": "faster-whisper small (int8, cpu)"}}}
