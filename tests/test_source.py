@@ -131,7 +131,9 @@ class Source(unittest.TestCase):
         examples = [
             os.path.join(r, f) for r, _, fs in os.walk(os.path.join(ROOT, "examples")) for f in fs if f == "README.md"
         ]
-        for path in SOURCES + (SCHEMA,) + PUBLIC_TEXT + tuple(examples):
+        forms = os.path.join(ROOT, ".github", "ISSUE_TEMPLATE")
+        templates = [os.path.join(forms, f) for f in sorted(os.listdir(forms))]
+        for path in SOURCES + (SCHEMA,) + PUBLIC_TEXT + tuple(examples) + tuple(templates):
             text = read(path).replace("git clone", "")  # a repository is cloned; that is not about a video
             hits = [m.group(0) for m in banned.finditer(text)]
             if path == os.path.join(ROOT, "README.md"):

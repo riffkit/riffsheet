@@ -685,8 +685,8 @@ class ElementMessages(unittest.TestCase):
         self.assertIn("with its times only", r.stdout)
 
     def test_box_across_a_split_seam_is_explained(self):
-        # the split clip's seam (y 0.6) is too short-lived to be measured as a layout: the scan of a copy
-        # is given the layout a longer clip would get, as `scan` writes it
+        # the split clip's seam (y 0.6) is too short-lived to be measured as a layout: a second scan folder made
+        # from its scan is given the layout a longer clip would get, as `scan` writes it
         d = os.path.join(clips.WORK, "scan split with a layout")
         shutil.copytree(scan("split"), d)
         ix = index(d)

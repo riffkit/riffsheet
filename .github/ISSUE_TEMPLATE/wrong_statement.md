@@ -7,7 +7,7 @@ labels: wrong reading
 **The video:** its length and format (for example: 20 s, one person talking to the camera with captions; or 12 s, edited to music, no speech)
 
 
-**The statement, copied from `riffsheet.md` or `riffsheet.json`**
+**The statement, as written in `riffsheet.md` or `riffsheet.json`**
 
 ```
 ```

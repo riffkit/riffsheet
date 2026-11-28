@@ -15,7 +15,7 @@ The clips are drawn into WORK once and reused.
 
 A folder of real runs holds one folder per run, each with in/video.mp4, the transcript the scan used,
 J.json (the judgment) and scan/index.json, whose followups are replayed in order. The real videos are
-read where they are and never copied into the repository.
+read where they are and never added to the repository.
 """
 
 import argparse
