@@ -12,9 +12,11 @@ from tests.clips import CLIPS, FPS, SCANS, TOOL, H, W, cs, ff, index, jpeg_size,
 
 sys.path.insert(0, os.path.join(clips.ROOT, "scripts"))
 import riffsheet_lib.constants  # noqa: E402
+import riffsheet_lib.layers  # noqa: E402
 import riffsheet_lib.media  # noqa: E402
 import riffsheet_lib.picture  # noqa: E402
 import riffsheet_lib.sheets  # noqa: E402
+import riffsheet_lib.util  # noqa: E402
 
 
 def setUpModule():
@@ -277,6 +279,90 @@ class CaptionGapAndEndCard(unittest.TestCase):
             self.assertEqual(g["time_range"], [1.0, 2.0])
             self.assertEqual(g["_src"]["time_range"], "measured")
             self.assertEqual((g["params"]["x_ratio"], g["params"]["width_ratio"]), (0.2, 0.6))
+
+
+class LoneCaptionState(unittest.TestCase):
+    """A caption measured from one state alone has no other state to agree with, so its style stands only
+    when its own pixels are separated from the picture: a layer that reaches an edge of the box may be a
+    still part of the picture running on past it."""
+
+    @classmethod
+    def setUpClass(cls):
+        clip = os.path.join(clips.WORK, "lone caption.mp4")
+        font = riffsheet_lib.sheets.font_path()
+        fo = f"fontfile={riffsheet_lib.media.fq(font)}:" if font else ""
+        # 2 s of noise (every pixel changes every frame) with a still blue patch x 0-70, y 290-330 (a still
+        # part of the picture) and a white caption on a black box, centered at y 295, on throughout
+        ff(
+            "-f", "lavfi", "-i", f"color=c=gray:s={W}x{H}:r={FPS}:d=2",
+            "-vf", f"noise=alls=90:allf=t,drawbox=x=0:y=290:w=70:h=40:color=#4080D0:t=fill,"
+            f"drawtext={fo}text=HELLO:fontsize=30:fontcolor=white:borderw=2:bordercolor=black:box=1:"
+            "boxcolor=black:boxborderw=6:x=(w-tw)/2:y=295,format=yuv420p",
+            "-c:v", "libx264", "-crf", "18", clip,
+        )  # fmt: skip
+        cls.d = os.path.join(clips.WORK, "scan lone caption")
+        r = cs("scan", clip, "--out", cls.d)
+        if r.returncode:
+            raise RuntimeError(r.stderr)
+
+    def layer(self, box, name):
+        r = cs("text", self.d, "--box", box, "--name", name)
+        ok(self, r)
+        with open(os.path.join(self.d, "look", name + ".json"), encoding="utf-8") as f:
+            states = json.load(f)["states"]
+        self.assertEqual(len(states), 1, states)
+        return states[0]["layer"], r.stdout
+
+    def test_lone_layer_reaching_the_box_edge_is_withdrawn(self):
+        ly, out = self.layer("0.05,0.43,0.95,0.55", "wide")  # the blue patch runs on past the box's left edge
+        self.assertFalse(ly["measured"], ly)
+        self.assertEqual(ly["untrusted"]["edges_reached"], ["left"])
+        self.assertIn("the measured layer reaches the left edge of the box, and this region has no color", ly["why"])
+        self.assertIn("it may be the picture behind, or the box cuts the text (then a box holding the text", out)
+
+    def test_lone_layer_inside_the_box_is_kept(self):
+        ly, _ = self.layer("0.25,0.43,0.75,0.55", "tight")  # the caption alone, with a margin
+        self.assertTrue(ly["measured"], ly)
+        self.assertNotIn("edges_reached", ly)
+        self.assertTrue(all(c >= 230 for c in riffsheet_lib.util._rgb(ly["fill"])), ly)
+        self.assertTrue(all(c <= 30 for c in riffsheet_lib.util._rgb(ly["box_color"])), ly)
+
+
+class StatesAgreeingOnStillPicture(unittest.TestCase):
+    """A layer reaching two opposite edges of the box is not separated from the picture, and states over one
+    still picture agree on its colors: such a layer does not count toward the region's color."""
+
+    @staticmethod
+    def rows(*layers):
+        return [
+            {"id": f"T{k}", "frames": nfr, "layer": {"measured": True, "fill": fill, "evidence": ev, **extra}}
+            for k, (fill, nfr, ev, extra) in enumerate(layers, 1)
+        ]
+
+    def test_layers_reaching_opposite_edges_do_not_agree_among_themselves(self):
+        # a dark brown picked up from hair behind a persistent caption, at three edges of states over one
+        # still picture (the outfit-rules header): the old rule took their agreement as the caption's color
+        rows = self.rows(
+            ("#3C2011", 8, "one edge", {"edges_reached": ["top", "bottom"]}),
+            ("#321B12", 8, "one edge", {"edges_reached": ["top", "bottom", "left", "right"]}),
+            ("#301F15", 4, "two edges", {"edges_reached": ["bottom"]}),
+        )
+        riffsheet_lib.layers.trust_styles(rows)
+        for r in rows:
+            self.assertFalse(r["layer"]["measured"], r)
+            self.assertIn("and this region has no color to check it against", r["layer"]["why"])
+
+    def test_layer_reaching_opposite_edges_is_kept_when_states_that_count_agree(self):
+        # the long brown state no longer outweighs the white the separated states agree on
+        rows = self.rows(
+            ("#FCFCFC", 10, "two edges", {}),
+            ("#FBFBFB", 10, "two edges", {}),
+            ("#F8F8F8", 10, "one edge", {"edges_reached": ["left", "right"]}),  # the box cuts the text
+            ("#3C2011", 60, "one edge", {"edges_reached": ["top", "bottom"]}),  # the picture
+        )
+        riffsheet_lib.layers.trust_styles(rows)
+        self.assertEqual([r["layer"]["measured"] for r in rows], [True, True, True, False])
+        self.assertIn("differs from this region's color #FCFCFC", rows[3]["layer"]["why"])
 
 
 class ElementMessages(unittest.TestCase):

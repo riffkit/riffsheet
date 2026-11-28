@@ -327,9 +327,14 @@ def layer_style(F, states, N, W, H, crop_px, ow, oh):
     # a caption read with a box that holds it with a margin never reaches two opposite edges of that
     # box. A layer that does is not separated from the picture (still parts of a locked shot held
     # with it) or the box cuts the text: its rows, size and place say nothing about the text. Held
-    # through motion, the whole mask is the picture's as much as the layer's, so its colors go too
+    # through motion, the whole mask is the picture's as much as the layer's, so its colors go too;
+    # from edges its colors stay, but trust_styles does not count them toward the region's color.
+    # One edge may be the box cutting the text on that side, which other states' agreement covers; a
+    # state that counts alone has no such cover, so trust_styles withdraws it when it reaches any edge
     reach = [n for n, hit in (("top", Y0 <= 0), ("bottom", Y1 >= oh), ("left", X0 <= 0), ("right", X1 >= ow)) if hit]
-    if {"top", "bottom"} <= set(reach) or {"left", "right"} <= set(reach):
+    if reach:
+        st["edges_reached"] = reach
+    if _opposite(reach):
         why = (
             f"the measured layer reaches the {' and '.join(reach)} edges of the box: the picture got in "
             f"or the box cuts the text (a box holding the text with a margin can measure it)"
@@ -352,25 +357,41 @@ def _near(a, b, tol=40):
     return max(abs(x - y) for x, y in zip(_rgb(a), _rgb(b))) <= tol
 
 
+def _opposite(reach):
+    """A layer reaching two opposite edges of the box: not separated from the picture, or the box cuts the text."""
+    return {"top", "bottom"} <= set(reach) or {"left", "right"} <= set(reach)
+
+
 def trust_styles(rows):
     """A layer measured from pixels is kept only when other evidence agrees with it. Edges on a still
     picture can pick up the picture where the neighboring state's text sat or will sit, and a hold
     through motion can pick up a part of the picture that happened to stay still; neither is the
     same color across states with different pictures behind, while the layer is. So the region's
-    reference fill is the best-supported color over all measured states (frame-weighted), needing
-    >= 25% of the weight, two states showing it (unless only one state was measured) and 1.5x the
+    reference fill is the best-supported color over the measured states that count (frame-weighted),
+    needing >= 25% of their weight, two states showing it (unless only one state counts) and 1.5x the
     best color unlike it; a state whose fill disagrees with it, or any state when there is no
-    reference, has its values withdrawn with the reason (absent rather than wrong)."""
-    meas = [(st["layer"]["fill"], st["frames"]) for st in rows if st["layer"].get("measured")]
-    tot = sum(w for _, w in meas)
-    # each measured fill's support: the weight of fills within TRUST_TOL of it; the best-supported
+    reference, has its values withdrawn with the reason (absent rather than wrong). A layer reaching
+    two opposite edges of the box is not separated from the picture, and states over one still
+    picture agree on the picture's colors, so it does not count: it is kept only when the states that
+    count agree with it. A state that counts alone has no agreement to separate it from the picture,
+    so its own evidence must: it gives no reference when that evidence is one edge, or when its layer
+    reaches an edge of the box (a caption read with a margin never does; a still part of the picture
+    runs on past it)."""
+    votes = [(st["layer"]["fill"], st["frames"], st["layer"]) for st in rows if st["layer"].get("measured")]
+    votes = [v for v in votes if not _opposite(v[2].get("edges_reached", []))]
+    tot = sum(w for _, w, _ in votes)
+    # each counted fill's support: the weight of counted fills within TRUST_TOL of it; the best-supported
     # fill is the reference (a drawn fill repeats exactly; a light picture behind is near, not equal)
-    sup = sorted(((sum(w2 for f2, w2 in meas if _near(f, f2, TRUST_TOL // 2)), f) for f, _ in meas), reverse=True)
+    sup = sorted(
+        ((sum(w2 for f2, w2, _ in votes if _near(f, f2, TRUST_TOL // 2)), f) for f, _, _ in votes), reverse=True
+    )
     ref = None
-    single = sum(1 for st in rows if st["layer"].get("measured")) == 1
-    # agreement needs two states showing that color; a lone measured state stands only on its own
-    # (it then must not come from one edge, where the picture the next layer covers can get in)
-    if sup and not single and sum(1 for f, _ in meas if _near(f, sup[0][1], TRUST_TOL // 2)) < 2:
+    single = len(votes) == 1
+    # agreement needs two states showing that color; a lone state stands only on its own evidence (not
+    # from one edge, where the picture the next layer covers can get in, and reaching no edge of the box)
+    if single and (votes[0][2].get("evidence") == "one edge" or votes[0][2].get("edges_reached")):
+        sup = []
+    if sup and not single and sum(1 for f, _, _ in votes if _near(f, sup[0][1], TRUST_TOL // 2)) < 2:
         sup = []
     if sup and sup[0][0] >= 0.25 * tot:
         rest = [x for x in sup if not _near(x[1], sup[0][1], TRUST_TOL)]
@@ -380,15 +401,22 @@ def trust_styles(rows):
         ly = st["layer"]
         if not ly.get("measured"):
             continue
-        if ref and _near(ly["fill"], ref, TRUST_TOL) and (not single or ly.get("evidence") != "one edge"):
+        if ref and _near(ly["fill"], ref, TRUST_TOL):
             ly["agrees_with"] = ref
             continue
-        why = (
-            f"fill {ly['fill']} (from {ly['evidence']}) differs from this region's color {ref}"
-            if ref
-            else f"fill {ly['fill']} (from {ly['evidence']}) has no other state to agree with"
-        )
-        st["layer"] = {"measured": False, "untrusted": ly, "why": why + ": it may be the picture behind"}
+        edges = ly.get("edges_reached")
+        why = f"fill {ly['fill']} (from {ly['evidence']})"
+        if ref:
+            why += f" differs from this region's color {ref}: it may be the picture behind"
+        elif edges:
+            why += (
+                f": the measured layer reaches the {' and '.join(edges)} edge{'s' if len(edges) > 1 else ''} of "
+                "the box, and this region has no color to check it against: it may be the picture behind, or the "
+                "box cuts the text (then a box holding the text with a margin can measure it)"
+            )
+        else:
+            why += " has no other state to agree with: it may be the picture behind"
+        st["layer"] = {"measured": False, "untrusted": ly, "why": why}
     # text size and place: a mask that picked up the picture, or two text lines merged into one row,
     # gives a taller row. Reference = frame-weighted median row height of the kept states, from edge
     # evidence when there is any (a hold through motion keeps still bits of the picture too)
