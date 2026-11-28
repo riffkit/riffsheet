@@ -117,6 +117,29 @@ class Build(unittest.TestCase):
                     with open(os.path.join(d2, rel), "rb") as x, open(os.path.join(self.d, rel), "rb") as y:
                         self.assertEqual(x.read(), y.read(), rel)
 
+    def test_nothing_after_the_last_beat_is_left_out_of_the_account(self):
+        """The last slot ending before the video does is a problem, and the files are still written: the prose
+        segment and the graphic after its end are told in the last beat, as riffsheet.json holds them."""
+        J = judgment("Bars stand still.", *self.ids)
+        J["slots"] = [
+            {"to": to, "formula": dict(J["slots"][0]["formula"], funnel_stage=st)}
+            for to, st in (("S2", "hook"), ("S3", "build"))
+        ]
+        p = os.path.join(clips.WORK, "j last beat early.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(J, f)
+        out = os.path.join(clips.WORK, "build last beat early")
+        r = cs("build", self.d, "--judgment", p, "--out", out)
+        ok(self, r)
+        self.assertIn("last slot must end at 'end'", r.stdout)
+        parts = read(os.path.join(out, "riffsheet.md")).split("\n### ")[1:]
+        self.assertTrue(parts[-1].startswith("2. Build · 00:02.0–00:04.0"), parts[-1])
+        for words in (
+            "**00:04.0–00:06.0** Cells swarm while a red block shows.",
+            "Also on screen: a marker (00:04.5–00:05.5).",
+        ):
+            self.assertEqual([k for k, x in enumerate(parts, 1) if words in x], [2], words)
+
     def test_output_that_breaks_the_format_is_not_written(self):
         j = judgment("Bars stand on a {table|shot_02}.", *self.ids)
         j["graphics"][0]["description"] = 7  # must be text

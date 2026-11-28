@@ -301,6 +301,26 @@ class Report(unittest.TestCase):
             ["00:00.0", "00:02.0", "00:59.9", "01:00.0", "01:01.3", "00:00.0"],
         )
 
+    def test_a_time_is_told_in_the_beat_it_overlaps_most(self):
+        beats = [[0.0, 2.0], [2.0, 4.0], [4.0, 6.0]]
+        for span, k in (
+            ([0.5, 1.5], 0),  # inside one beat
+            ([1.97, 2.0], 0),  # in a beat's last 0.05 s: that beat, not the next
+            ([1.97, 3.0], 1),  # starts in a beat's last 0.05 s, mostly in the next
+            ([1.5, 2.5], 0),  # equal parts in two beats: the earlier
+            ([1.8, 2.2], 0),  # equal parts that differ in floating point (0.19999... and 0.20000...)
+            ([3.85, 4.15], 1),
+            ([1.0, 5.5], 1),  # over three beats: the one it covers most
+            ([5.97, 6.0], 2),  # in the last beat's last 0.05 s
+            ([3.0, 3.0], 1),  # a point: the beat holding it
+            ([2.0, 2.0], 1),  # a point on a boundary: the beat starting there
+            ([0.0, 0.0], 0),
+            ([6.0, 6.0], 2),  # a point at the last beat's end
+            ([6.5, 7.0], 2),  # past the last beat's end
+        ):
+            self.assertEqual(report.beat_of(span, beats), k, span)
+        self.assertEqual(report.beat_of([5.5, 6.0], [[0.0, 2.0], [2.0, 5.0]]), 1)
+
     def test_size_class(self):
         self.assertIsNone(build.size_class(None, "abc"))
         self.assertEqual(build.size_class(60, "ABC"), "medium")  # capitals: letters = row height

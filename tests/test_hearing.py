@@ -247,6 +247,63 @@ class Build(clips.MainClipCase):
             hearing.synthesize, hearing.new_digits = saved
         return d
 
+    def test_each_heard_statement_is_told_in_the_beat_it_overlaps_most(self):
+        """riffsheet.md tells every heard statement once, in the beat its time overlaps most: one starting in
+        a beat's last 0.05 s stays in that beat (the last beat's was left out), a tie goes to the earlier
+        beat, and one past the last beat's end goes to the last beat."""
+        d = self.passed_copy("beats")
+        heard = [
+            ("edge", [1.97, 2.0]),  # the first beat's last 0.05 s
+            ("tie", [1.5, 2.5]),
+            ("later", [1.97, 3.0]),  # starts in the first beat's last 0.05 s, mostly in the second
+            ("last edge", [5.97, "end"]),  # the last beat's last 0.05 s
+        ]
+
+        def beats(j, last_to="end"):
+            j["heard"] = [{"clip": "whole", "time": t, "about": "effect", "text": f"a {x} click"} for x, t in heard]
+            j["slots"] = [
+                {"to": to, "formula": dict(j["slots"][0]["formula"], funnel_stage=stage)}
+                for to, stage in (("S2", "hook"), ("S3", "build"), (last_to, "payoff"))
+            ]
+
+        def told_in(md):
+            """{statement word: the beat numbers whose part of riffsheet.md tells it}"""
+            parts = md.split("\n### ")[1:]
+            return {x: [k for k, p in enumerate(parts, 1) if f", effect: a {x} click" in p] for x, _ in heard}
+
+        r, out = clips.build_judgment(d, self.ids, "heard beats", edit=beats)
+        ok(self, r)
+        self.assertIn("CHECKS: all passed", r.stdout)
+        self.assertEqual(len(json.loads(read(os.path.join(out, "riffsheet.json")))["audio"]["heard"]), 4)
+        md = read(os.path.join(out, "riffsheet.md"))
+        self.assertEqual(told_in(md), {"edge": [1], "tie": [1], "later": [2], "last edge": [3]})
+        # the last beat ending before the video does (a problem, still written): a time past it goes to it
+        r, out = clips.build_judgment(d, self.ids, "heard past the beats", edit=lambda j: beats(j, last_to=5.0))
+        ok(self, r)
+        self.assertIn("last slot must end at 'end'", r.stdout)
+        md = read(os.path.join(out, "riffsheet.md"))
+        self.assertIn("### 3. Payoff · 00:04.0–00:05.0", md)
+        self.assertEqual(told_in(md), {"edge": [1], "tie": [1], "later": [2], "last edge": [3]})
+
+        # a beat of 2 s and one of 4 s: a statement over the whole video (no `time` on whole.wav) goes into the
+        # longer, and one across both into the one it covers more, not the one it starts in
+        def two(j):
+            j["heard"] = [
+                {"clip": "whole", "about": "music", "text": "a whole steady tone"},
+                {"clip": "whole", "time": [1.5, 4.0], "about": "effect", "text": "a later click"},
+            ]
+            j["slots"] = [{"to": "S2", "formula": dict(j["slots"][0]["formula"], funnel_stage="hook")}] + [
+                {"to": "end", "formula": dict(j["slots"][0]["formula"], funnel_stage="build")}
+            ]
+
+        r, out = clips.build_judgment(d, self.ids, "heard two beats", edit=two)
+        ok(self, r)
+        self.assertIn("CHECKS: all passed", r.stdout)
+        parts = read(os.path.join(out, "riffsheet.md")).split("\n### ")[1:]
+        self.assertEqual(len(parts), 2)
+        for words in ("00:00.0–00:06.0, music: a whole steady tone", "00:01.5–00:04.0, effect: a later click"):
+            self.assertEqual([k for k, p in enumerate(parts, 1) if words in p], [2], words)
+
     def test_a_heard_time_lies_inside_this_video(self):
         """Even a listen record naming a window past the video's end (as an earlier, longer video's did)
         cannot put a heard statement outside this 6 s video."""

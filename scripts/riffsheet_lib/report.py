@@ -117,6 +117,19 @@ def headline(m, n_shots, n_lines):
     )
 
 
+def beat_of(span, beats):
+    """The beat a time span is told in (its index in `beats`, a list of [start, end]): the beat it overlaps
+    most, a tie going to the earlier beat. A point in time, or a span that overlaps no beat, goes to the beat
+    that holds its start: the last beat starting at or before it, so a time at or after the last beat's end
+    goes to the last beat. Overlaps are compared to the millisecond, the precision the times are written in."""
+    a, b = span
+    over = [round(min(b, t1) - max(a, t0), 3) for t0, t1 in beats]
+    k = max(range(len(beats)), key=lambda i: (over[i], -i))
+    if over[k] > 0:
+        return k
+    return max((i for i, (t0, _) in enumerate(beats) if t0 <= a), default=0)
+
+
 def report_md(idx, A, J):
     """riffsheet.md: an account of the video, beat by beat, for a person who has not seen it."""
     R = J.get("report", {})
@@ -162,11 +175,24 @@ def report_md(idx, A, J):
         L += ["", "## What happens", "", fix_articles(R["what_happens"].strip())]
     if R.get("why_it_holds"):
         L += ["", "## Why it holds a viewer", "", fix_articles(R["why_it_holds"].strip())]
-    # beats: the slots, each with the prose segments that start inside it; without slots, each segment
+    # beats: the slots, each with the prose segments told in it (beat_of); without slots, each segment
     segs = A["_prose_segments"]
     beats = [(s["time_range"], s["formula"]) for s in A["slots"]] if A["slots"] else [(p["window"], None) for p in segs]
+    spans = [tr for tr, _ in beats]
+    # each prose segment and heard statement is told in exactly one beat, and none is left out; an item on
+    # screen is told in every beat it overlaps, and one that overlaps none in the beat beat_of gives it
+    prose_in, heard_in = {}, {}  # beat index -> the prose segments, the heard statements told in it
+    alone = {}  # index in ents -> the beat of an item on screen that overlaps no beat
     if beats:
         L += ["", "## Beat by beat"]
+        for p in segs:
+            prose_in.setdefault(beat_of(p["window"], spans), []).append(p)
+        for h in A["audio"].get("heard") or []:
+            heard_in.setdefault(beat_of(h["time_range"], spans), []).append(h)
+        for k, e in enumerate(ents):
+            a_, b_ = e["time_range"]
+            if not any(a_ < t1 and b_ > t0 for t0, t1 in spans):
+                alone[k] = beat_of(e["time_range"], spans)
     for n, ((t0, t1), f) in enumerate(beats, 1):
         stage = str((f or {}).get("funnel_stage") or "").strip().replace("_", " ")
         stage = STAGE_WORDS.get(stage.lower(), stage)
@@ -175,14 +201,13 @@ def report_md(idx, A, J):
             f"### {n}. " + (stage[:1].upper() + stage[1:] + " · " if stage else "") + f"{mmss(t0)}–{mmss(t1)}",
             "",
         ]
-        for p in segs:
-            if t0 - 0.05 <= p["window"][0] < t1 - 0.05:
-                body = re.sub(r"^\[[0-9:.]+-[0-9:.]+\]\s*", "", p["text"])
-                L += [f"**{mmss(p['window'][0])}–{mmss(p['window'][1])}** " + _readable(body, names, lines, seen), ""]
+        for p in prose_in.get(n - 1, []):
+            body = re.sub(r"^\[[0-9:.]+-[0-9:.]+\]\s*", "", p["text"])
+            L += [f"**{mmss(p['window'][0])}–{mmss(p['window'][1])}** " + _readable(body, names, lines, seen), ""]
         shown, spoken = [], []
-        for e in ents:
+        for k, e in enumerate(ents):
             a_, b_ = e["time_range"]
-            if not (a_ < t1 and b_ > t0):
+            if not (a_ < t1 and b_ > t0 or alone.get(k) == n - 1):
                 continue
             if e["kind"] == "subtitle" and e["params"].get("voice_anchor"):
                 spoken.append(f"“{e['params']['text']}” ({mmss(a_)}–{mmss(b_)})")
@@ -195,7 +220,7 @@ def report_md(idx, A, J):
                     what = (what + ": " if what else "") + ", ".join(f"“{x}”" for x in said)
                 if what:
                     shown.append(f"{what} ({mmss(a_)}–{mmss(b_)})")
-        heard = [h for h in A["audio"].get("heard") or [] if t0 - 0.05 <= h["time_range"][0] < t1 - 0.05]
+        heard = heard_in.get(n - 1)
         if heard:  # what the agent heard, after it passed the hearing check
             L += [
                 "**Heard by the agent.** "
