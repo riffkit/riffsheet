@@ -292,7 +292,9 @@ def listen_windows(idx):
         out.append(("whole", 0.0, dur))
     spans = []
     for e in (idx.get("audio") or {}).get("events", []):
-        t = e.get("onset_t", e["t"])
+        t = e.get("onset_t")
+        if t is None:  # no onset found on the 10 ms levels (refine_onsets wrote None): the event's own time
+            t = e["t"]
         a_, b_ = max(0.0, t - LISTEN_BEFORE_S), min(dur, t + LISTEN_AFTER_S)
         if spans and a_ <= spans[-1][1]:
             spans[-1][1] = max(spans[-1][1], b_)

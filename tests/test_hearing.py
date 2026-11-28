@@ -114,6 +114,9 @@ class Check(unittest.TestCase):
             ],
         )
         self.assertEqual(windows(6.0, [0.5 * k for k in range(1, 12)]), [("whole", 0.0, 6.0)])
+        # an event with no onset found (onset_t None) gets its window around its own time
+        idx = {"facts": {"duration_video_s": 20.0}, "audio": {"events": [{"t": 10.0, "onset_t": None}]}}
+        self.assertEqual(hearing.listen_windows(idx), [("whole", 0.0, 20.0), ("sound_09.00_12.00", 9.0, 12.0)])
 
     def test_any_decimal_digits_count(self):
         """An agent replying in Chinese types full-width digits; the answer is marked, not a traceback."""
