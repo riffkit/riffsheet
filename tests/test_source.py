@@ -113,6 +113,18 @@ class Source(unittest.TestCase):
             self.assertNotIn(home, text, path)
             self.assertNotIn(tmp, text, path)
 
+    def test_skill_sets_up_no_shell_function(self):
+        """Each command an agent runs may start in a fresh shell, so the skill never has it define a function
+        or alias once to reuse, and writes no "$@" (which a plugin validator reads as credential use)."""
+        function = re.compile(r"\b[A-Za-z_]\w*\s*\(\)\s*\{|\balias\s+[A-Za-z_]\w*=")
+        for r, _, fs in os.walk(clips.SKILL):
+            for f in fs:
+                if f.endswith((".md", ".py", ".json")):
+                    path = os.path.join(r, f)
+                    text = read(path)
+                    self.assertNotIn("$@", text, path)
+                    self.assertIsNone(function.search(text), path)
+
     def test_public_words(self):
         """What users do with a video is remaking it: the documents and messages never call it copying."""
         banned = re.compile(r"\b(cop(y|ies|ied|ying)|clon(e|es|ed|ing)|steal\w*|stole\w*|expir\w*)\b", re.I)

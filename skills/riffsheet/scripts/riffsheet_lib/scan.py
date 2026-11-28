@@ -753,7 +753,10 @@ def summary_text(ix, out):
         f"detail; events sheets only to check a change."
     )
     L.append("")
-    L.append("NEXT (each line is one complete command; write it out in full, never from a shell variable)")
+    L.append(
+        "NEXT (each line is one command: fill in the box, times or words it leaves open and write it out in full, "
+        "never from a shell variable)"
+    )
     q = shlex.quote(out)
     L.append(f"  {CMD} text {q} --box x0,y0,x1,y1          each caption/region state once, with on/off times")
     L.append(f"  {CMD} element {q} --box x0,y0,x1,y1 --at T  measured box and times of a card, icon, logo, pane")
