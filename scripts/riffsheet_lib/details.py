@@ -299,19 +299,86 @@ COLOR_WORDS = (
 )
 
 
+# A color word names the thing at the head of its own noun phrase: in "a white sweatshirt printed with a
+# red apple across the front over blue jeans" red is the apple's, not the jeans'. Between a color word and
+# its noun stand only other modifiers (adjectives, other colors, nouns used as modifiers: a blue denim
+# jacket), so a phrase is read outward from the garment word up to the first word that cannot stand there.
+# Those words are the closed classes, which can be listed in full: determiners, possessives and numbers
+# (they open the phrase), pronouns, prepositions, conjunctions and auxiliary verbs; punctuation ends a
+# phrase too. A head noun is nearly always followed by one of them, so the list also ends the phrase of a
+# noun the tool does not know (the apple, across the front). A garment or product word the tool knows ends
+# it too unless another one follows it straight (a blue denim jacket), since a noun that modifies stands
+# right before its head: "a black belt cinches blue jeans". An unknown noun followed straight by another verb
+# is not seen ("red stripes cover blue jeans" counts red for the jeans): a limit stated in references/TOOL.md.
+PHRASE_ENDS = frozenset(
+    w
+    for words in (
+        # determiners, possessives and numbers
+        "a an the this that these those her his their its my your our one two three four five six seven eight "
+        "nine ten both each every either neither some any no another several many few all",
+        # pronouns
+        "she he they it we i you him them who whom whose which what there",
+        # prepositions
+        "with without in into on onto over under across of at from to by for behind beside besides near around "
+        "above below against between through along inside outside beneath underneath toward towards up down off "
+        "out past after before during until like as than via per among about beyond upon within",
+        # conjunctions
+        "and or but nor while then so yet plus",
+        # auxiliary verbs
+        "is are was were be been being am has have had do does did will would can could may might must shall should",
+    )
+    for w in words.split()
+)
+# between two color words, alone or together, they join them in one phrase: a red, white and blue shirt
+COLOR_JOINS = ("and", "or", ",")
+_PHRASE_WORD_RE = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*|\S")  # a word (crew-neck, off-white) or one mark
+
+
+def _phrase(words, back=False):
+    """The words of a noun's phrase, read outward from the noun over `words` (the words before it, nearest
+    first, with `back`, or the words after it): up to the first word of PHRASE_ENDS, possessive (the woman's)
+    or mark that is not a word, and going back, up to a garment or product word that another one does not
+    follow straight; except that COLOR_JOINS between two color words keep the phrase going."""
+    run = []
+    for k, w in enumerate(words):
+        if (
+            w in COLOR_JOINS
+            and run
+            and run[-1] in COLOR_WORDS
+            and next((x for x in words[k + 1 :] if x not in COLOR_JOINS), "") in COLOR_WORDS  # past any joins
+        ):
+            continue
+        if w in PHRASE_ENDS or w.endswith(("'s", "’s")) or not w[0].isalpha():
+            break
+        if back and k and _CLOTHING_RE.fullmatch(w) and not _CLOTHING_RE.fullmatch(words[k - 1]):
+            break  # the head of a phrase of its own: the belt in "a black belt cinches blue jeans"
+        run.append(w)
+    return run
+
+
+def _garment_colors(before, after):
+    """The color words that name one garment word: those in front of it in its phrase ("dark blue skinny
+    jeans"), and those of an "in" phrase straight after it whose last word is a color ("jeans in dark blue";
+    not "a shirt in a red bag")."""
+    cols = [w for w in _phrase(before, back=True) if w in COLOR_WORDS]
+    if after[:1] == ["in"]:
+        rest = after[2:] if after[1:2] in (["a"], ["an"]) else after[1:]
+        run = _phrase(rest)
+        if run and run[-1] in COLOR_WORDS:
+            cols += [w for w in run if w in COLOR_WORDS]
+    return cols
+
+
 def color_names_by_garment(texts):
-    """{garment: {color words: [where, ...]}} from the words before each garment word (same clause).
-    One garment named with different color words in different places reads as several garments."""
+    """{garment: {color words: [where, ...]}}: for each garment or product word, the color words of its own
+    noun phrase. One garment named with different color words in different places reads as several garments."""
     out = {}
     for where, text in texts:
         plain = _MARK_RE.sub(lambda m: m.group(1), text or "")
         for m in _CLOTHING_RE.finditer(plain):
-            before = re.split(r"[.;,:()]|\band\b|\bwith\b", plain[max(0, m.start() - 60) : m.start()])[-1]
-            cols = tuple(
-                sorted(
-                    {("gray" if w == "grey" else w) for w in re.findall(r"[a-z-]+", before.lower()) if w in COLOR_WORDS}
-                )
-            )
+            before = _PHRASE_WORD_RE.findall(plain[: m.start()].lower())[::-1]
+            after = _PHRASE_WORD_RE.findall(plain[m.end() :].lower())
+            cols = tuple(sorted({("gray" if w == "grey" else w) for w in _garment_colors(before, after)}))
             if cols:
                 out.setdefault(m.group(1).lower(), {}).setdefault(cols, []).append(where)
     return out

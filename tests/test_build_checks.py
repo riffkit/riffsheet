@@ -178,6 +178,65 @@ class Words(unittest.TestCase):
         self.assertEqual(len(s.warnings), 1)
         self.assertTrue(s.warnings[0].startswith("'shirt' is called "), s.warnings[0])
 
+    def garment_warnings(self, *texts):
+        s = state(J={"segments": [{"text": t} for t in texts]})
+        build.check_garment_color_names(s)
+        return s.warnings
+
+    def test_a_color_names_the_noun_of_its_own_phrase(self):
+        """The outfit-rules case: the red is the apple's, printed on the sweatshirt, not the jeans'."""
+        apple = (
+            "{She now wears an oversized white crew-neck sweatshirt printed with one large photographic red apple "
+            "across the front|zoom_3.21_10-05-90-75} over {mid-blue skinny jeans|zoom_3.21_10-60-90-100}."
+        )
+        self.assertEqual(self.garment_warnings(apple, "over {loose light-wash blue straight-leg jeans|zoom_7}"), [])
+        self.assertEqual(
+            self.garment_warnings("She wears blue jeans.", "Later she wears red jeans."),
+            [
+                "'jeans' is called blue (segment 1); red (segment 2): one garment or product keeps one color name "
+                "everywhere (from `color`); for different ones, say what tells them apart"
+            ],
+        )
+        names = build.color_names_by_garment
+        for text, colors in (
+            (apple, {"sweatshirt": {("white",): ["x"]}}),
+            ("a red and blue shirt", {"shirt": {("blue", "red"): ["x"]}}),  # two colors joined: both the shirt's
+            ("jeans in dark blue, a cap", {"jeans": {("blue",): ["x"]}}),  # an "in" phrase ending in a color
+            ("jeans in a deep blue with a silver button", {"jeans": {("blue",): ["x"]}}),
+            ("a white blouse and blue jeans", {"blouse": {("white",): ["x"]}, "jeans": {("blue",): ["x"]}}),
+            ("a white shirt in a red bag", {"shirt": {("white",): ["x"]}, "bag": {("red",): ["x"]}}),
+            ("a blue denim jacket", {"denim": {("blue",): ["x"]}, "jacket": {("blue",): ["x"]}}),
+            ("a red cup beside a black phone", {"cup": {("red",): ["x"]}, "phone": {("black",): ["x"]}}),
+            ("the girl's grey hoodie", {"hoodie": {("gray",): ["x"]}}),
+            ("She wears a red blouse tucked into jeans", {"blouse": {("red",): ["x"]}}),
+            # a list of colors, with commas, an Oxford comma or none, before the garment or in an "in" phrase
+            ("a red, white and blue shirt", {"shirt": {("blue", "red", "white"): ["x"]}}),
+            ("a red, white, and blue shirt", {"shirt": {("blue", "red", "white"): ["x"]}}),
+            ("the shirt in red, white, and blue", {"shirt": {("blue", "red", "white"): ["x"]}}),
+            ("a white top, blue jeans", {"jeans": {("blue",): ["x"]}}),  # a comma before a noun still ends it
+            # a garment word not straight before another one heads its own phrase
+            (
+                "A black belt cinches high-waisted blue jeans.",
+                {"belt": {("black",): ["x"]}, "jeans": {("blue",): ["x"]}},
+            ),
+            (
+                "A brown leather belt cinches mid-rise blue jeans",
+                {"belt": {("brown",): ["x"]}, "jeans": {("blue",): ["x"]}},
+            ),
+            ("a black sweater vest", {"sweater": {("black",): ["x"]}, "vest": {("black",): ["x"]}}),
+            ("a blue denim mini skirt", {"denim": {("blue",): ["x"]}}),  # a limit stated in TOOL.md: mini unknown
+        ):
+            self.assertEqual(names([("x", text)]), colors, text)
+        for pair in (  # one multicolored garment, described twice in different ways: no warning
+            ("A navy, white and red scarf.", "The scarf in navy, white and red."),
+            ("She wears a sweatshirt in blue, yellow and orange.", "The blue, yellow and orange sweatshirt fills it."),
+            ("a red, white and blue striped shirt", "the striped shirt in red, white and blue"),
+        ):
+            self.assertEqual(self.garment_warnings(*pair), [], pair)
+        self.assertEqual(len(self.garment_warnings("a red and blue shirt", "a blue shirt")), 1)
+        self.assertEqual(self.garment_warnings("jeans in dark blue", "blue jeans"), [])
+        self.assertEqual(len(self.garment_warnings("jeans in dark blue", "red jeans")), 1)
+
     def test_voiceover_named_in_the_summary(self):
         lines = [{"mode": "on_camera_dialogue"}, {"mode": "voiceover"}]
         s = state(J={"lines": lines, "report": {"what_happens": "She talks to camera."}})
