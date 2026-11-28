@@ -1,5 +1,6 @@
 """Measuring a caption state's drawn layer: mask, box, rows and colors."""
 
+import math
 import statistics
 
 from .util import _hex, _rgb, weighted_median
@@ -8,6 +9,28 @@ from .util import _hex, _rgb, weighted_median
 LAYER_MAX_W = 720  # analysis width for color measurement (native pixels up to this)
 LAYER_CHANGE = 48  # a pixel "changed" when a channel moves by more than this (0-255)
 LAYER_STABLE = 24  # a pixel is "stable" in a state when no channel strays more than this
+# The evidence thresholds below are the ones `layer_mask` has used since 0.1.0, named so the reasons it
+# gives for a state left unmeasured can state them.
+MOTION_MIN_FRAMES = 4  # holding through motion is tested on states of at least this many frames (samples) ...
+MOTION_HELD_MAX = 0.35  # ... and tells the layer when at most this share of the region held: a caption is a
+# small part of its box, so where more holds, still picture held with it
+EDGE_CHANGED_MAX = 0.6  # an edge where more of the region than this changed is a cut or the picture changing
+EDGE_HELD_MIN = 0.4  # an edge whose changed pixels held through the state less than this is the picture moving
+LAYER_MIN_PX = 20  # a layer mask needs at least this many pixels to be measured
+
+
+def _over(x):
+    """A share above a limit, as a percentage rounded up (never shown equal to the limit it passed)."""
+    return f"{math.ceil(100 * x - 1e-9)}%"
+
+
+def _under(x):
+    """A share below a limit, as a percentage rounded down."""
+    return f"{math.floor(100 * x + 1e-9)}%"
+
+
+def _pixels(n):
+    return "no pixel" if n == 0 else f"only {n} pixel{'' if n == 1 else 's'}"
 
 
 def state_samples(s, e, k=8):
@@ -34,10 +57,12 @@ def layer_mask(F, s, e, N, npx, ow, oh, pre=None):
     edges:  on a still picture, the pixels that hold through the state AND change where it starts
             and where it ends. With only one usable edge, what changed there may be the picture the
             next layer covers, so that evidence is weak.
-    Returns (mask or None, note, evidence)."""
+    Returns (mask or None, note, evidence, found): `found` says whether the picture behind `moved` or
+    `held still` (`picture_behind`, when holding through motion was tested) and, in words, what each
+    kind of evidence gave (`tried`), for the reason a state left unmeasured is given."""
     inside = state_samples(s, e)
     if any(i not in F for i in inside):
-        return None, "frames not decoded", None
+        return None, "frames not decoded", None, {"picture_behind": None, "tried": []}
     base = F[inside[0]]
     stable = bytearray(b"\x01") * npx
     for i in inside[1:]:
@@ -53,11 +78,32 @@ def layer_mask(F, s, e, N, npx, ow, oh, pre=None):
                 > LAYER_STABLE
             ):
                 stable[k] = 0
-    if len(inside) >= 4 and sum(stable) <= 0.35 * npx:
-        return _despeck(stable, npx, ow, oh), "", "motion"
-    edges, notes = [], []
+    nheld = sum(stable)
+    found = {"picture_behind": None, "tried": []}
+    if len(inside) < MOTION_MIN_FRAMES:
+        found["tried"].append(
+            f"it lasts {len(inside)} frame{'s' if len(inside) > 1 else ''}, too few to test holding through motion "
+            f"({MOTION_MIN_FRAMES} are needed)"
+        )
+    elif nheld <= MOTION_HELD_MAX * npx:
+        found["picture_behind"] = "moved"
+        mask = _despeck(stable, npx, ow, oh)
+        n = sum(mask)
+        if n < LAYER_MIN_PX:
+            found["tried"].append(
+                f"the picture behind moved, and {_pixels(n)} held through it ({LAYER_MIN_PX} are needed)"
+            )
+        return mask, "", "motion", found
+    else:
+        found["picture_behind"] = "held still"
+        found["tried"].append(
+            f"the picture behind held still ({_over(nheld / npx)} of the region held through the state; holding "
+            f"through motion needs at most {MOTION_HELD_MAX:.0%})"
+        )
+    edges, notes, used = [], [], []
     for a, b, lab in ((s - 1 if pre is None else pre, s, "appeared"), (e + 1, e, "left")):
         if not (0 <= a < N) or a not in F:
+            found["tried"].append(f"there is no frame {'before' if lab == 'appeared' else 'after'} it")
             continue
         fa, fb = F[a], F[b]
         m = bytearray(npx)
@@ -71,17 +117,33 @@ def layer_mask(F, s, e, N, npx, ow, oh, pre=None):
         held = sum(1 for k in range(npx) if m[k] and stable[k])
         # usable edge: what changed there is mostly the layer itself (it then holds still);
         # a cut or a moving subject behind changes far more than the layer and does not hold
-        if n > 0.6 * npx or held < 0.4 * n:
+        if n > EDGE_CHANGED_MAX * npx:
             notes.append(f"picture behind changed when it {lab}")
+            found["tried"].append(
+                f"where it {lab}, {_over(n / npx)} of the region changed (over {EDGE_CHANGED_MAX:.0%}: a cut or the "
+                f"picture changing)"
+            )
+        elif held < EDGE_HELD_MIN * n:
+            notes.append(f"picture behind changed when it {lab}")
+            found["tried"].append(
+                f"where it {lab}, {n / npx:.0%} of the region changed and only {_under(held / n)} of that had held "
+                f"through the state (under {EDGE_HELD_MIN:.0%}: the picture changing, not the layer alone)"
+            )
         else:
             edges.append(m)
+            used.append(lab)
     if not edges:
-        return None, "; ".join(notes) or "no frame before or after it", None
+        return None, "; ".join(notes) or "no frame before or after it", None, found
     mask = bytearray(npx)
     for k in range(npx):
         if stable[k] and all(m[k] for m in edges):
             mask[k] = 1
-    return _despeck(mask, npx, ow, oh), "; ".join(notes), "two edges" if len(edges) == 2 else "one edge"
+    mask = _despeck(mask, npx, ow, oh)
+    n = sum(mask)
+    if n < LAYER_MIN_PX:
+        where = "both where it appeared and where it left" if len(used) == 2 else f"where it {used[0]}"
+        found["tried"].append(f"{_pixels(n)} changed {where} and held through the state ({LAYER_MIN_PX} are needed)")
+    return mask, "; ".join(notes), "two edges" if len(edges) == 2 else "one edge", found
 
 
 def _despeck(mask, npx, ow, oh):
@@ -116,18 +178,19 @@ SHADOW_HITS = 0.35  # on at least this share on one or two sides: a shadow
 
 def _layer_items(F, states, N, npx, ow, oh):
     """Each state's layer mask (with the middle sample frame and the state's length), the notes on
-    states with none, and the kinds of evidence the masks rest on."""
-    items, notes, evid = [], [], []
+    states with none, the kinds of evidence the masks rest on, and what each state's evidence found."""
+    items, notes, evid, found = [], [], [], []
     for st_ in states:
         s, e = st_[0], st_[1]
-        m, note, ev = layer_mask(F, s, e, N, npx, ow, oh, st_[2] if len(st_) > 2 else None)
+        m, note, ev, fd = layer_mask(F, s, e, N, npx, ow, oh, st_[2] if len(st_) > 2 else None)
+        found.append(fd)
         if note:
             notes.append(note)
         if ev:
             evid.append(ev)
-        if m is not None and sum(m) >= 20:
+        if m is not None and sum(m) >= LAYER_MIN_PX:
             items.append((m, F[state_samples(s, e)[len(state_samples(s, e)) // 2]], e - s + 1))
-    return items, notes, evid
+    return items, notes, evid, found
 
 
 def _text_rows(m, npx, ow, oh):
@@ -254,9 +317,23 @@ def layer_style(F, states, N, W, H, crop_px, ow, oh):
     behind = box. Returns a dict with measured=False and the reason when it cannot measure."""
     npx = ow * oh
     sx, sy = crop_px[2] / ow, crop_px[3] / oh
-    items, notes, evid = _layer_items(F, states, N, npx, ow, oh)
+    items, notes, evid, found = _layer_items(F, states, N, npx, ow, oh)
+    behind = found[0]["picture_behind"] if len(found) == 1 else None
+
+    def unmeasured(why):
+        # with whether the picture behind moved or held still, for the region's account when no state
+        # of it keeps a style (style_not_measured)
+        return {"measured": False, "why": why, **({"picture_behind": behind} if behind else {})}
+
     if not items:
-        return {"measured": False, "why": "; ".join(sorted(set(notes))) or "no layer pixels"}
+        tried = [t for fd in found for t in fd["tried"]]
+        if tried:
+            # over a moving picture, holding through motion separates a layer and found none held; elsewhere
+            # the evidence could not separate one from the picture
+            moved = all(fd["picture_behind"] == "moved" for fd in found)
+            lead = "no layer held through the state" if moved else "nothing separates the layer from the picture"
+            return unmeasured(lead + ": " + "; ".join(tried))
+        return unmeasured("; ".join(sorted(set(notes))) or "no layer pixels")
     # box and rows: from each item's text rows, and the union box
     boxes, rowsets = [], []
     for ii, (m, img, nfr) in enumerate(items):
@@ -269,7 +346,7 @@ def layer_style(F, states, N, W, H, crop_px, ow, oh):
         rowsets.append(rows)
     items = [it for it in items if sum(it[0])]
     if not boxes:
-        return {"measured": False, "why": "no text rows in the layer"}
+        return unmeasured("no text rows in the layer")
     cnt = sum(sum(m) for m, _, _ in items)
     X0, Y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
     X1, Y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
@@ -287,7 +364,7 @@ def layer_style(F, states, N, W, H, crop_px, ow, oh):
 
     clusters = _color_clusters(items, npx, cnt)
     if not clusters:
-        return {"measured": False, "why": "no dominant color in the layer"}
+        return unmeasured("no dominant color in the layer")
     _outside_contact(clusters, items, ow, oh)
     st = {
         "measured": True,
@@ -340,7 +417,7 @@ def layer_style(F, states, N, W, H, crop_px, ow, oh):
             f"or the box cuts the text (a box holding the text with a margin can measure it)"
         )
         if st["evidence"] == "motion":
-            return {"measured": False, "why": why}
+            return {**unmeasured(why), "edges_reached": reach}
         st["size_withdrawn"] = why
         return st
     st["box"] = [round(fx(X0), 3), round(fy(Y0), 3), round(fx(X1), 3), round(fy(Y1), 3)]
@@ -433,6 +510,57 @@ def trust_styles(rows):
                 )
                 for k in ("row_px_1080w", "rows", "box", "center"):
                     ly.pop(k, None)
+
+
+def style_not_measured(rows, images):
+    """When no state of a region kept a measured style: why, counted over its states not marked NO
+    LAYER, and what to do instead; None when some state kept one. `images` names the text images."""
+    shown = [st for st in rows if not st.get("empty")]
+    if not shown or any(st["layer"].get("measured") for st in shown):
+        return None
+    held, disagreed, short, moved, other = [], [], [], [], []
+    for st in shown:
+        ly = st["layer"]
+        ev = (ly.get("untrusted") or {}).get("evidence")
+        if st["frames"] < MOTION_MIN_FRAMES:
+            short.append(st)
+        elif ev in ("one edge", "two edges"):  # edge evidence is used only where the picture held still
+            disagreed.append(st)
+        elif ly.get("picture_behind") == "held still":
+            held.append(st)
+        elif ly.get("picture_behind") == "moved" or ev == "motion":
+            moved.append(st)
+        else:
+            other.append(st)
+    groups = [
+        (held, "the picture behind held still, so holding through motion could not tell the caption from it, and "
+         "neither could the state's edges"),
+        (disagreed, "the picture behind held still and the state's edges gave a fill no other state agreed with"),
+        (short, f"the state lasted under {MOTION_MIN_FRAMES} frames, too few to test holding through motion, and "
+         "its edges gave nothing to measure or a fill no other state agreed with"),
+        (moved, "the picture behind moved, but what held through it was too little or was withdrawn"),
+        (other, "the state could not be measured, for the reason it gives"),
+    ]  # fmt: skip
+    if len(shown) == 1:
+        why = "In its one state not marked NO LAYER, " + next(t for sts, t in groups if sts)
+    else:
+        why = f"Of its {len(shown)} states not marked NO LAYER: " + "; ".join(
+            f"in {len(sts)} ({', '.join(st['id'] for st in sts)}), {t}" for sts, t in groups if sts
+        )
+    # a layer reaching an edge of the box may be the box cutting the caption, which a box with a margin mends
+    edge = [st["id"] for st in shown if (st["layer"].get("untrusted") or st["layer"]).get("edges_reached")]
+    todo = (
+        f"In {', '.join(edge)}, the measured layer reaches an edge of the box: if the box cuts the caption there, "
+        "re-run `text` with a box that holds it with a margin. Otherwise read"
+        if edge
+        else "Read"
+    )
+    return {
+        "why": why + ". The reason on each state (its `layer.why`, printed under it when it lasts 4 frames or more) "
+        "gives what was measured.",
+        "what_to_do": f"{todo} the caption's colors, size and place from {' and '.join(images)} or a `zoom` on it, "
+        "and give them in the caption with a `why`.",
+    }
 
 
 def layer_line(ly):

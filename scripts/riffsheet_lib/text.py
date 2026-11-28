@@ -5,7 +5,7 @@ import shutil
 import statistics
 
 from .constants import CELL_FLOOR, CELL_JUMP_X, EXACT_T, HOLD_T, STEP_X, STILL_LOCKED
-from .layers import LAYER_MAX_W, layer_frames, layer_line, layer_style, trust_styles
+from .layers import LAYER_MAX_W, layer_frames, layer_line, layer_style, style_not_measured, trust_styles
 from .media import decode_rgb, extract_cells, run
 from .scandir import frames_between, load_dir, parse_box, record_followup, scratch_dir
 from .sheets import cell_dims, compose, label_fs, report_images, wrap
@@ -671,13 +671,16 @@ def cmd_text(a):
             cells.append({"path": cellmap[st["rep_frame"]], "lines": [head, said], "hi": True})
     imgs = compose(cells, cwr, chr_, 2, os.path.join(d, "look", tag), tmp)
     shutil.rmtree(tmp, ignore_errors=True)
+    images = [{**im, "path": os.path.relpath(im["path"], d)} for im in imgs]
+    no_style = style_not_measured(rows, [im["path"] for im in images])
     res = {
         "cmd": "text",
         "box": box,
         "window": [a0, a1],
         **crop_rec,
         "states": rows,
-        "images": [{**im, "path": os.path.relpath(im["path"], d)} for im in imgs],
+        **({"style_not_measured": no_style} if no_style else {}),
+        "images": images,
     }
     write_json(os.path.join(d, "look", tag + ".json"), res, indent=1, ensure_ascii=False)
     record_followup(d, {"cmd": "text", "json": f"look/{tag}.json", "images": res["images"]})
@@ -761,4 +764,9 @@ def cmd_text(a):
         )
         if st["frames"] >= 4:
             print("       layer: " + layer_line(st["layer"]))
+    if no_style:
+        print(
+            "  NO STYLE MEASURED: no state of this region kept a measured style. "
+            f"{no_style['why']} {no_style['what_to_do']}"
+        )
     report_images(imgs, d)

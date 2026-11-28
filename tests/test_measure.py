@@ -241,6 +241,7 @@ class CaptionGapAndEndCard(unittest.TestCase):
         self.assertIn((1.5, 1.533, False), spans)  # the empty frame, a state of its own
         self.assertIn((1.533, 2.5, False), spans)  # the second caption: on screen, not NO LAYER
         self.assertIn((2.5, 3.0, True), spans)  # gone, the picture behind still moving
+        self.assertNotIn("NO STYLE MEASURED", r.stdout)  # its captions' style is measured
 
     def test_end_card_timed_but_not_boxed(self):
         d = scan("endcard")
@@ -319,13 +320,40 @@ class LoneCaptionState(unittest.TestCase):
         self.assertEqual(ly["untrusted"]["edges_reached"], ["left"])
         self.assertIn("the measured layer reaches the left edge of the box, and this region has no color", ly["why"])
         self.assertIn("it may be the picture behind, or the box cuts the text (then a box holding the text", out)
+        # no state keeps a style, and the one that reached an edge is named with the remedy for a cut caption
+        self.assertIn(
+            "NO STYLE MEASURED: no state of this region kept a measured style. In its one state not marked NO LAYER",
+            out,
+        )
+        self.assertIn("In T1, the measured layer reaches an edge of the box: if the box cuts the caption there", out)
 
     def test_lone_layer_inside_the_box_is_kept(self):
-        ly, _ = self.layer("0.25,0.43,0.75,0.55", "tight")  # the caption alone, with a margin
+        ly, out = self.layer("0.25,0.43,0.75,0.55", "tight")  # the caption alone, with a margin
         self.assertTrue(ly["measured"], ly)
         self.assertNotIn("edges_reached", ly)
         self.assertTrue(all(c >= 230 for c in riffsheet_lib.util._rgb(ly["fill"])), ly)
         self.assertTrue(all(c <= 30 for c in riffsheet_lib.util._rgb(ly["box_color"])), ly)
+        self.assertNotIn("NO STYLE MEASURED", out)
+
+
+class NoLayerOverMovingPicture(unittest.TestCase):
+    """Over a picture that moves, holding through motion separates a layer; when nothing holds, the state
+    has no layer, rather than one the picture hides."""
+
+    def test_nothing_held_says_no_layer_held(self):
+        import random
+
+        rnd = random.Random(7)
+        ow = oh = 16
+        F = {i: bytes(rnd.randrange(256) for _ in range(ow * oh * 3)) for i in range(15)}  # noise: all moves
+        ly = riffsheet_lib.layers.layer_style(F, [(2, 12, None)], 15, 160, 160, (0, 0, 160, 160), ow, oh)
+        self.assertFalse(ly["measured"], ly)
+        self.assertEqual(ly["picture_behind"], "moved")
+        self.assertRegex(
+            ly["why"],
+            r"^no layer held through the state: the picture behind moved, and (no pixel|only \d+ pixels?) held "
+            r"through it \(20 are needed\)$",
+        )
 
 
 class StatesAgreeingOnStillPicture(unittest.TestCase):
@@ -363,6 +391,50 @@ class StatesAgreeingOnStillPicture(unittest.TestCase):
         riffsheet_lib.layers.trust_styles(rows)
         self.assertEqual([r["layer"]["measured"] for r in rows], [True, True, True, False])
         self.assertIn("differs from this region's color #FCFCFC", rows[3]["layer"]["why"])
+
+
+class CaptionStyleNotMeasured(unittest.TestCase):
+    """Captions that change on the same frames as cuts between still pictures: nothing held through
+    motion and every edge is a cut, so no state keeps a style. Each state says what its evidence gave,
+    and the region says why none was measured and what to do instead."""
+
+    def test_why_no_style_was_measured(self):
+        clip = os.path.join(clips.WORK, "still captions.mp4")
+        font = riffsheet_lib.sheets.font_path()
+        fo = f"fontfile={riffsheet_lib.media.fq(font)}:" if font else ""
+        cap = f"drawtext={fo}text=%s:fontsize=40:fontcolor=white:borderw=3:bordercolor=black:x=(w-tw)/2:y=300"
+        # three still pictures of 1 s joined by hard cuts at 1.0 and 2.0, each under its own caption
+        ff(
+            "-f", "lavfi", "-i", f"smptehdbars=s={W}x{H}:r={FPS}:d=1",
+            "-f", "lavfi", "-i", f"color=c=#305080:s={W}x{H}:r={FPS}:d=1",
+            "-f", "lavfi", "-i", f"smptebars=s={W}x{H}:r={FPS}:d=1",
+            "-filter_complex", f"[0:v]{cap % 'ONE'}[a];[1:v]{cap % 'TWO'}[b];[2:v]{cap % 'THREE'}[c];"
+            "[a][b][c]concat=n=3:v=1:a=0,format=yuv420p[v]",
+            "-map", "[v]", "-c:v", "libx264", "-crf", "18", clip,
+        )  # fmt: skip
+        d = os.path.join(clips.WORK, "scan still captions")
+        ok(self, cs("scan", clip, "--out", d))
+        r = cs("text", d, "--box", "0.05,0.43,0.95,0.56", "--name", "cap")
+        ok(self, r)
+        with open(os.path.join(d, "look", "cap.json"), encoding="utf-8") as f:
+            res = json.load(f)
+        self.assertEqual([(s["on"], s["off"]) for s in res["states"]], [(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)])
+        for s in res["states"]:
+            ly = s["layer"]
+            self.assertFalse(ly["measured"], ly)
+            self.assertEqual(ly["picture_behind"], "held still")
+            self.assertIn("the picture behind held still (100% of the region held through the state", ly["why"])
+        self.assertIn("there is no frame before it", res["states"][0]["layer"]["why"])
+        self.assertRegex(
+            res["states"][1]["layer"]["why"], r"where it appeared, \d+% of the region changed \(over 60%: a cut"
+        )
+        gap = res["style_not_measured"]
+        self.assertIn(
+            "Of its 3 states not marked NO LAYER: in 3 (T1, T2, T3), the picture behind held still", gap["why"]
+        )
+        self.assertIn("look/cap.jpg", gap["what_to_do"])
+        self.assertTrue(gap["what_to_do"].startswith("Read the caption's colors"), gap)  # no layer reached an edge
+        self.assertIn("NO STYLE MEASURED: no state of this region kept a measured style", r.stdout)
 
 
 class ElementMessages(unittest.TestCase):
