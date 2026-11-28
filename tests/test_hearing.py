@@ -89,12 +89,31 @@ class Check(unittest.TestCase):
         self.assertEqual(hearing.hearing_state(d), {"state": "passed", "checks_answered": 2, "checks_passed": 1})
         code, out, _ = call(hearing.cmd_listen, d)
         self.assertEqual(code, 0, out)
-        spans = hearing.listen_clips(d)
-        self.assertEqual(spans["whole"], [0.0, 6.0])
-        self.assertTrue(any(k.startswith("sound_") for k in spans), spans)
+        # the whole track, and no window around a sound event: the steady tone has none (test_windows_around_events)
+        self.assertEqual(hearing.listen_clips(d), {"whole": [0.0, 6.0]})
         with wave.open(os.path.join(d, "listen", "whole.wav")) as w:
             self.assertEqual((w.getnchannels(), w.getframerate()), (1, hearing.LISTEN_RATE))
             self.assertAlmostEqual(w.getnframes() / w.getframerate(), 6.0, delta=0.05)
+
+    def test_windows_around_events(self):
+        """Around each sound event's onset `listen` cuts from 1 s before to 2 s after, inside the video,
+        windows that touch merged; with the whole track cut, a merged window covering half of it or more is
+        left out (events every half second, as in music)."""
+
+        def windows(dur, onsets):
+            events = [{"t": round(t, 1), "onset_t": t} for t in onsets]
+            return hearing.listen_windows({"facts": {"duration_video_s": dur}, "audio": {"events": events}})
+
+        self.assertEqual(
+            windows(20.0, [3.02, 4.5, 15.0, 19.5]),
+            [
+                ("whole", 0.0, 20.0),
+                ("sound_02.02_06.50", 2.02, 6.5),
+                ("sound_14.00_17.00", 14.0, 17.0),
+                ("sound_18.50_20.00", 18.5, 20.0),
+            ],
+        )
+        self.assertEqual(windows(6.0, [0.5 * k for k in range(1, 12)]), [("whole", 0.0, 6.0)])
 
     def test_any_decimal_digits_count(self):
         """An agent replying in Chinese types full-width digits; the answer is marked, not a traceback."""

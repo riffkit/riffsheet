@@ -784,7 +784,10 @@ class SoundBlock(unittest.TestCase):
     def test_levels_events_and_what_lies_under_the_voice(self):
         a = index(scan("main", "--transcript", CLIPS["main_transcript"]))["audio"]
         self.assertEqual(a["silences"], [])  # the tone never stops
-        self.assertEqual(len(a["rms_db_per_0_5s"]), 13)  # 6 s, the last 100 ms block at 6.0 s
+        # the track's 6 s and nothing after: the last 100 ms block at 5.9 s, 12 half seconds, and no drop at the
+        # end (ffmpeg 7 and 8 also decode the encoder's padding past it, 16 ms here, which made one)
+        self.assertEqual((a["rms_100ms"]["t"][-1], len(a["rms_db_per_0_5s"])), (5.9, 12))
+        self.assertEqual(a["events"], [])  # a steady tone: no peak, rise or drop
         self.assertEqual(a["energy_segments"][0]["level"], "normal")  # the tone, from the first block
         self.assertEqual(a["under_voice"]["verdict"], "something_continues")  # the tone fills the pauses
         f = a["facts"]

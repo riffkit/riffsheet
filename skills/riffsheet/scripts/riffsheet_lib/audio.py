@@ -1,5 +1,6 @@
 """Audio levels, silences, cliffs and peaks, and what lies under the voice."""
 
+import json
 import math
 import re
 import statistics
@@ -31,8 +32,27 @@ ONSET_FLOOR_DB = -60  # levels are floored here before steps are measured: a ste
 NEAREST_S = 1.0  # a picture change with no sound event on it names the nearest one this close
 
 
-def rms_series(video):
-    """The RMS level of each 100 ms block of the first audio stream: (times, dB)."""
+def track_end(video):
+    """The filter that ends the first audio stream where its container says it ends (its duration times
+    its sample rate, from ffprobe), or None when the container does not say. ffmpeg 9 stops decoding
+    there; ffmpeg 7 and 8 also decode the encoder's padding in the last packet (in an MP4, up to one AAC
+    frame past the end), so the levels went on past the stream's end, and a sound that runs to the end
+    dropped into the padding there. Every level below is measured on the stream ended by it."""
+    r = run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,duration"]
+        + ["-of", "json", video]
+    )
+    try:
+        s = json.loads(r.stdout)["streams"][0]
+        n = round(float(s["duration"]) * int(s["sample_rate"]))
+    except (ValueError, LookupError, TypeError):
+        return None
+    return f"atrim=end_sample={n}" if n > 0 else None
+
+
+def rms_series(video, end):
+    """The RMS level of each 100 ms block of the first audio stream, ended by `end` (track_end):
+    (times, dB)."""
     r = run(
         [
             "ffmpeg",
@@ -43,7 +63,7 @@ def rms_series(video):
             "-map",
             "0:a:0",
             "-af",
-            "aresample=44100,asetnsamples=4410,astats=metadata=1:reset=1,"
+            (end + "," if end else "") + "aresample=44100,asetnsamples=4410,astats=metadata=1:reset=1,"
             "ametadata=print:key=lavfi.astats.Overall.RMS_level",
             "-f",
             "null",
@@ -169,9 +189,13 @@ def energy_segments(times, db):
     return energy
 
 
-def momentary_loudness(video):
-    """EBU R128 momentary loudness, reported every 100 ms: [(t, LUFS)]."""
-    r = run(["ffmpeg", "-nostdin", "-hide_banner", "-i", video, "-map", "0:a:0", "-af", "ebur128", "-f", "null", "-"])
+def momentary_loudness(video, end):
+    """EBU R128 momentary loudness of the first audio stream ended by `end` (track_end), reported every
+    100 ms: [(t, LUFS)]."""
+    r = run(
+        ["ffmpeg", "-nostdin", "-hide_banner", "-i", video, "-map", "0:a:0"]
+        + ["-af", (end + "," if end else "") + "ebur128", "-f", "null", "-"]
+    )
     mom = []
     for line in r.stderr.decode("utf-8", "ignore").splitlines():
         m = re.search(r"t:\s*([0-9.]+)\s+.*M:\s*(-?[0-9.]+)", line)
@@ -209,8 +233,9 @@ def half_second_levels(times, db):
     return [round(10 * math.log10(sum(a) / len(a))) if a and sum(a) > 0 else -120 for a in acc]
 
 
-def mono_16k(video):
-    """The first audio stream as 16 kHz mono samples, or None when it does not decode."""
+def mono_16k(video, end):
+    """The first audio stream ended by `end` (track_end) as 16 kHz mono samples, or None when it does not
+    decode."""
     r = run(
         [
             "ffmpeg",
@@ -221,6 +246,9 @@ def mono_16k(video):
             video,
             "-map",
             "0:a:0",
+        ]
+        + (["-af", end] if end else [])
+        + [
             "-ac",
             "1",
             "-ar",
@@ -274,17 +302,18 @@ def refine_onsets(events, samples):
 
 
 def measure_audio(video, words):
-    times, db = rms_series(video)
+    end = track_end(video)
+    times, db = rms_series(video, end)
     speech = speech_test(words)
     events = sorted(cliffs(times, db, speech) + peaks(times, db, speech), key=lambda e: e["t"])
-    samples = mono_16k(video)
+    samples = mono_16k(video, end)
     refine_onsets(events, samples)
     return {
         "rms_100ms": {"t": times, "db": db},
         "silences": silences(times, db),
         "events": events,
         "energy_segments": energy_segments(times, db),
-        "loudness_peaks_momentary": momentary_peaks(momentary_loudness(video)),
+        "loudness_peaks_momentary": momentary_peaks(momentary_loudness(video, end)),
         "rms_db_per_0_5s": half_second_levels(times, db),
         "facts": loudness_facts(times, db, speech, events),
         "under_voice": under_voice(samples, words),
