@@ -5,6 +5,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Every run step is bash with -eo pipefail, so a step fails when any command in it fails, one piped into
+# another included; without it GitHub runs bash -e, and a pipe gives only its last command's status
+defaults:
+  run:
+    shell: bash
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -50,6 +56,7 @@ jobs:
         run: command -v say || espeak-ng --version
       - run: python -I skills/riffsheet/scripts/riffsheet.py --version
       - name: tests
+        # fails when a test fails (pipefail) or when any test was skipped
         run: |
           python -B -m unittest -v 2>&1 | tee test.log
-          ! grep -q "skipped" test.log
+          if grep -n "skipped" test.log; then echo "tests were skipped"; exit 1; fi
