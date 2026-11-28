@@ -42,16 +42,49 @@ def load_words(path):
                 }
             )
     words.sort(key=lambda x: x["start"])
-    lines = [
-        {"i": si, "start": float(s["start"]), "end": float(s["end"]), "text": str(s.get("text", "")).strip()}
-        for si, s in enumerate(segs)
-    ]
+    lines = []
+    for si, s in enumerate(segs):
+        ln = {"i": si, "start": float(s["start"]), "end": float(s["end"]), "text": str(s.get("text", "")).strip()}
+        if _is_prob(s.get("no_speech_prob")):  # the recognizer's own estimate, when it gives one
+            ln["no_speech_prob"] = float(s["no_speech_prob"])
+        lines.append(ln)
     meta = {"language": lang, "lines": lines, "model": d.get("model") if isinstance(d, dict) else None}
+    if isinstance(d, dict) and _is_prob(d.get("language_probability")):
+        meta["language_probability"] = float(d["language_probability"])
     if stage:  # transcribe's record of why it made no transcript (stop): it holds no words
         if words:
             die(f"transcript {path}: a record of a transcription that {stage['state']} holds no words")
         meta["stage"] = stage
     return words, meta
+
+
+def _is_prob(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x <= 1
+
+
+# A transcript line whose no-speech probability is this or more is flagged POSSIBLY NOT SPEECH. The value is
+# the recognizer's own estimate that the stretch it decoded the line from holds no speech: faster-whisper, as
+# openai-whisper, computes it once per decode window of up to 30 s and gives it to every segment of that
+# window, so it rates the window (in a short video often all of it), not the line, and words over music in a
+# window that also holds speech carry the speech's low value (0.04 on 26 such words, measured). Its own
+# cutoff, 0.6 (no_speech_threshold), skips the whole window as silence only when the window also decoded with
+# an average log probability under -1.0, so the windows it returns are under 0.6 or were decoded confidently:
+# the phrase it returned over music where nobody speaks measured 0.41 (small model), under that cutoff. Clear
+# speech to the camera measured 0.011. Half the cutoff sits under the first with a margin and far over the
+# second. Two clips: a starting value, not a calibration; a line flagged in error costs one `mouth` view.
+NO_SPEECH_DOUBT = 0.3
+
+
+def speech_doubt(line, meta):
+    """The recognizer's own values for a transcript line from a stretch it rates as possibly holding no
+    speech, as words, or None. They are its estimates, not measurements of the sound."""
+    p = line.get("no_speech_prob")
+    if p is None or p < NO_SPEECH_DOUBT:
+        return None
+    s = f"no-speech probability {p:.2f}"
+    if meta.get("language_probability") is not None:
+        s += f"; language {meta.get('language')} detected with probability {meta['language_probability']:.2f}"
+    return s
 
 
 def words_at(words, t):
@@ -143,6 +176,7 @@ def _recognize(WhisperModel, path, audio, a):
                 "start": round(sg.start, 2),
                 "end": round(sg.end, 2),
                 "text": sg.text.strip(),
+                "no_speech_prob": round(sg.no_speech_prob, 3),
                 "words": [
                     {
                         "start": round(w.start, 2),
@@ -234,7 +268,10 @@ def cmd_transcribe(a):
         out, info = _recognize(WhisperModel, path, audio, a)
     except Exception as e:  # the model or its runtime failing (a damaged model file, too little memory)
         stop(a.out, "failed", f"faster-whisper stopped with {type(e).__name__}: {str(e)[:200]}")
-    res = {"language": info.language, "model": f"faster-whisper {a.model} (int8, cpu)", "hint": a.hint, "segments": out}
+    res = {"language": info.language}
+    if not a.language:  # detected, not given: how sure the recognizer was of it
+        res["language_probability"] = round(info.language_probability, 3)
+    res.update({"model": f"faster-whisper {a.model} (int8, cpu)", "hint": a.hint, "segments": out})
     secs = round(time.time() - t0, 1)
     write_json(a.out, res, ensure_ascii=False, indent=1)
     nw = sum(len(sg["words"]) for sg in out)

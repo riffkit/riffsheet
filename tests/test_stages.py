@@ -15,7 +15,7 @@ from tests.clips import CLIPS, TOOL, cs, index, judgment, ok, read, refused
 
 sys.path.insert(0, os.path.join(clips.ROOT, "scripts"))
 import riffsheet_lib.capabilities as caps  # noqa: E402
-from riffsheet_lib import build, report  # noqa: E402
+from riffsheet_lib import build, report, transcript  # noqa: E402
 
 from tests.test_build_checks import prose, state  # noqa: E402
 
@@ -266,6 +266,130 @@ class Stages(unittest.TestCase):
         self.assertTrue(md[4].startswith("**Sound.** Not judged: no hearing check was taken"), md[4])
         self.assertTrue(md[6].startswith("**Not in this analysis.** Speech recognition did not run:"), md[6])
         self.assertIn("whether anyone speaks is not known", md[6])
+
+
+def fake_transcribe(t, *extra, no_speech=0.412):
+    """`transcribe` on the main clip with a stand-in for faster-whisper that returns the main clip's two
+    words in one segment with the given no-speech probability, and detects a language at 0.396."""
+    model_dir = tempfile.mkdtemp(prefix="riffsheet-model-", dir=clips.WORK)
+    argv = [TOOL, "transcribe", CLIPS["main"], "--out", t] + list(extra)
+    code = (
+        "import runpy, sys, types\n"
+        "N = types.SimpleNamespace\n"
+        "np = types.ModuleType('numpy'); np.int16 = np.float32 = None\n"
+        "class A:\n"
+        "    def __init__(s, b): s.n = len(b) // 2\n"
+        "    def astype(s, t): return s\n"
+        "    def __truediv__(s, x): return s\n"
+        "    def __len__(s): return s.n\n"
+        "np.frombuffer = lambda b, t: A(b)\n"
+        "class Model:\n"
+        "    def __init__(s, *a, **k): pass\n"
+        "    def transcribe(s, audio, language=None, **k):\n"
+        "        ws = [N(start=2.3, end=2.6, word=' hello', probability=0.9),\n"
+        "              N(start=3.0, end=3.4, word=' world', probability=0.9)]\n"
+        f"        seg = N(start=2.3, end=3.4, text=' hello world', no_speech_prob={no_speech!r}, words=ws)\n"
+        "        return iter([seg]), N(language=language or 'en', language_probability=1 if language else 0.396)\n"
+        "fw = types.ModuleType('faster_whisper')\n"
+        f"fw.download_model = lambda *a, **k: {model_dir!r}\n"
+        "fw.WhisperModel = Model\n"
+        "sys.modules.update(numpy=np, faster_whisper=fw)\n"
+        f"sys.argv = {argv!r}; runpy.run_path(sys.argv[0], run_name='__main__')\n"
+    )
+    return subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+
+
+class PossiblyNotSpeech(unittest.TestCase):
+    """Words the recognizer itself rates as possibly not speech are flagged where the agent reads them."""
+
+    def test_transcribe_records_the_recognizers_own_estimates(self):
+        t = os.path.join(clips.WORK, "t estimates.json")
+        ok(self, fake_transcribe(t))
+        T = json.loads(read(t))
+        self.assertEqual(list(T)[:2], ["language", "language_probability"])
+        self.assertEqual((T["language"], T["language_probability"]), ("en", 0.396))
+        self.assertEqual(T["segments"][0]["no_speech_prob"], 0.412)
+        # a language given, not detected, has no probability of its own
+        ok(self, fake_transcribe(t, "--language", "en"))
+        self.assertNotIn("language_probability", json.loads(read(t)))
+
+    def test_the_threshold_and_what_is_read(self):
+        doubt = transcript.speech_doubt
+        self.assertIsNone(doubt({"no_speech_prob": 0.29}, {}))
+        self.assertIsNone(doubt({}, {"language": "en", "language_probability": 0.2}))
+        self.assertEqual(doubt({"no_speech_prob": 0.3}, {"language": "en"}), "no-speech probability 0.30")
+        self.assertEqual(
+            doubt({"no_speech_prob": 0.412}, {"language": "ko", "language_probability": 0.378}),
+            "no-speech probability 0.41; language ko detected with probability 0.38",
+        )
+        p = os.path.join(clips.WORK, "t odd values.json")
+        for odd in (True, "0.9", 1.5, -0.1, None):
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"language_probability": odd, "segments": [{"start": 0, "end": 1, "no_speech_prob": odd}]}, f)
+            _, meta = transcript.load_words(p)
+            self.assertNotIn("no_speech_prob", meta["lines"][0], odd)
+            self.assertNotIn("language_probability", meta, odd)
+
+    def test_scan_sheet_and_lines_flag_the_words(self):
+        t = os.path.join(clips.WORK, "t doubted.json")
+        ok(self, fake_transcribe(t))
+        d = os.path.join(clips.WORK, "scan main doubted")
+        r = cs("scan", CLIPS["main"], "--out", d, "--transcript", t)
+        ok(self, r)
+        flag = (
+            "POSSIBLY NOT SPEECH: words 0-1 (L0, 2.300–3.400), by the recognizer's own estimates (not "
+            "measurements of the sound): no-speech probability 0.41; language en detected with probability 0.40. "
+            "Check the mouth before taking them as speech: "
+        )
+        self.assertIn(flag, r.stdout)
+        self.assertIn(f"mouth {shlex.quote(d)} --box x0,y0,x1,y1 --words 0-1\n", r.stdout)
+        tm = index(d)["transcript_meta"]
+        self.assertEqual((tm["language_probability"], tm["lines"][0]["no_speech_prob"]), (0.396, 0.412))
+        sheet = cs("build", d)
+        ok(self, sheet)
+        self.assertIn(
+            "    POSSIBLY NOT SPEECH, by the recognizer's own estimates (not measurements of the sound): "
+            "no-speech probability 0.41; language en detected with probability 0.40. Check the mouth "
+            "(`mouth --words 0-1`) before taking these words as speech\n",
+            sheet.stdout,
+        )
+        for args in (
+            ("text", d, "--box", "0.05,0.75,0.95,0.88", "--name", "cap"),
+            ("element", d, "--box", "0.05,0.10,0.45,0.32", "--at", "5.0", "--name", "red"),
+        ):
+            ok(self, cs(*args))
+        r, out = clips.build_judgment(d, clips.caption_ids(d), "doubted")
+        ok(self, r)
+        self.assertIn(
+            ", POSSIBLY NOT SPEECH by the recognizer's own estimates (no-speech probability 0.41; language en "
+            "detected with probability 0.40): check the mouth (`mouth --words 0-1`) before taking it as speech  |",
+            r.stdout,
+        )
+        self.assertNotIn("no_speech", read(os.path.join(out, "riffsheet.json")))  # printed, not recorded
+        # under the threshold, or from a recognizer that gives no such estimate: nothing is printed
+        ok(self, fake_transcribe(t, no_speech=0.011))
+        r = cs("scan", CLIPS["main"], "--out", d, "--transcript", t)
+        ok(self, r)
+        self.assertNotIn("POSSIBLY NOT SPEECH", r.stdout + cs("build", d).stdout)
+        self.assertNotIn(
+            "POSSIBLY NOT SPEECH",
+            read(os.path.join(clips.scan("main", "--transcript", CLIPS["main_transcript"]), "summary.txt")),
+        )
+
+    def test_each_line_of_a_rated_stretch_is_flagged(self):
+        # the recognizer gives one value per stretch it decodes (up to 30 s), the same on every segment
+        # from it: each of those lines is flagged with its own words
+        def seg(start, end, word):
+            w = {"start": start, "end": end, "word": " " + word, "prob": 0.9}
+            return {"start": start, "end": end, "text": word, "no_speech_prob": 0.412, "words": [w]}
+
+        t = os.path.join(clips.WORK, "t one stretch.json")
+        with open(t, "w", encoding="utf-8") as f:
+            json.dump({"language": "en", "segments": [seg(2.3, 2.6, "hello"), seg(3.0, 3.4, "world")]}, f)
+        r = cs("scan", CLIPS["main"], "--out", os.path.join(clips.WORK, "scan main one stretch"), "--transcript", t)
+        ok(self, r)
+        self.assertIn("POSSIBLY NOT SPEECH: words 0-0 (L0, 2.300–2.600), ", r.stdout)
+        self.assertIn("POSSIBLY NOT SPEECH: words 1-1 (L1, 3.000–3.400), ", r.stdout)
 
 
 class OtherMeans(clips.MainClipCase):

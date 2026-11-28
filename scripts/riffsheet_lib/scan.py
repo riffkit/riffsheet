@@ -35,7 +35,7 @@ from .picture import (
 )
 from .scandir import forget_followups, label_word, nearest_frame, scratch_dir
 from .sheets import cell_dims, compose, fit_cell, label_fs, wrap
-from .transcript import join_words, load_words, words_in
+from .transcript import join_words, load_words, speech_doubt, words_in
 from .util import die, even, fmt_t, warn, write_json, write_text
 
 # ----------------------------------------------------------------------------- scan
@@ -369,15 +369,16 @@ def cmd_scan(a):
     images += jump_sheets(video, info, pts, events, words, out, tmp)
     for im in images:
         im["path"] = os.path.relpath(im["path"], out)
+    tmeta_out = {"language": tmeta["language"], "words": len(words), "lines": tmeta["lines"]} if tmeta else None
+    if tmeta and "language_probability" in tmeta:
+        tmeta_out["language_probability"] = tmeta["language_probability"]
     index = {
         "tool": "riffsheet",
         "version": VERSION,
         "video": video,
         "transcript": os.path.abspath(a.transcript) if a.transcript else None,
         "facts": info,
-        "transcript_meta": (
-            {"language": tmeta["language"], "words": len(words), "lines": tmeta["lines"]} if tmeta else None
-        ),
+        "transcript_meta": tmeta_out,
         "stages": stages,
         "shots": shots,
         "events": events,
@@ -431,6 +432,16 @@ def summary_text(ix, out):
     tm = ix.get("transcript_meta")
     if tm:
         L.append(f"transcript: {tm['words']} words, {len(tm['lines'])} lines, language {tm['language']}")
+        for ln in tm["lines"]:
+            doubt = speech_doubt(ln, tm)
+            ii = [i for i, w in enumerate(ix["_words"]) if w["seg"] == ln["i"]]
+            if doubt and ii:
+                L.append(
+                    f"POSSIBLY NOT SPEECH: words {ii[0]}-{ii[-1]} (L{ln['i']}, {fmt_t(ln['start'])}–"
+                    f"{fmt_t(ln['end'])}), by the recognizer's own estimates (not measurements of the sound): "
+                    f"{doubt}. Check the mouth before taking them as speech: {CMD} mouth {shlex.quote(out)} "
+                    f"--box x0,y0,x1,y1 --words {ii[0]}-{ii[-1]}"
+                )
     for line in untested_lines(stages_of(ix)):
         L.append("TRANSCRIPT: " + line)
     heard = stages_of(ix)["speech_recognition"]["state"] == "ran"  # words known: sound is set against them

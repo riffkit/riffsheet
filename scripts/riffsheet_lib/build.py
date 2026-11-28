@@ -34,7 +34,7 @@ from .layers import _near
 from .report import fix_articles, report_md
 from .scandir import load_dir
 from .schema import ANALYSIS_SCHEMA, validate
-from .transcript import counts_by_character, is_unspaced_script, join_words
+from .transcript import counts_by_character, is_unspaced_script, join_words, speech_doubt
 from .util import die, fmt_t, mmss, private, private_doc, read_json, weighted_median, write_json, write_text
 
 PAUSE_LISTED_S = 0.4  # pauses longer than this are listed with a line's pace (a breath, not a word gap)
@@ -311,7 +311,7 @@ def sentence_pause_warnings(k, a_, ws):
     return out
 
 
-def line_fact(k, ws, pace, crosses, low, text):
+def line_fact(k, ws, pace, crosses, low, text, doubt, span):
     """The LINES row `build` prints for one spoken line."""
     return (
         f"  vs{k} {fmt_t(ws[0]['start'])}–{fmt_t(ws[-1]['end'])} {pace['per_s']} {pace['unit']}/s "
@@ -325,6 +325,12 @@ def line_fact(k, ws, pace, crosses, low, text):
             else ""
         )
         + (f", low-prob: {' '.join(low)}" if low else "")
+        + (
+            f", POSSIBLY NOT SPEECH by the recognizer's own estimates ({doubt}): check the mouth "
+            f"(`mouth --words {span}`) before taking it as speech"
+            if doubt
+            else ""
+        )
         + f"  | {text}"
     )
 
@@ -376,7 +382,10 @@ def build_lines(s):
         if seg["mode"] != "no_dialogue" and not seg["speaker"]:
             s.problems.append(f"vs{k}: speaker missing")
         s.vsegs.append(seg)
-        s.line_facts.append(line_fact(k, ws, pace, crosses, low, seg["text"]))
+        tm = s.idx.get("transcript_meta") or {}
+        doubts = [t for t in tm.get("lines", []) if t["i"] in {w["seg"] for w in ws} and speech_doubt(t, tm)]
+        doubt = speech_doubt(max(doubts, key=lambda t: t["no_speech_prob"]), tm) if doubts else None
+        s.line_facts.append(line_fact(k, ws, pace, crosses, low, seg["text"], doubt, f"{a_}-{b_}"))
     s.speaking = speaking_mode(s.vsegs)
 
 
@@ -1548,6 +1557,13 @@ def build_sheet(d, idx, words, cuts):
                 q = "?" if w.get("prob") is not None and w["prob"] < LOW_PROB else ""
                 parts.append(f"{i}:{w['word']}{q}@{w['start']:.2f}")
             print(f" L{ln['i']} {fmt_t(words[idxs[0]]['start'])}–{fmt_t(words[idxs[-1]]['end'])}  " + " ".join(parts))
+            doubt = speech_doubt(ln, tm)
+            if doubt:
+                print(
+                    f"    POSSIBLY NOT SPEECH, by the recognizer's own estimates (not measurements of the sound): "
+                    f"{doubt}. Check the mouth (`mouth --words {idxs[0]}-{idxs[-1]}`) before taking these words "
+                    f"as speech"
+                )
     if words:
         # pace per sentence as the transcript punctuates it: a line is one sentence, so these are usually
         # the lines the judgment gives, and the first judgment can use the measured band word
