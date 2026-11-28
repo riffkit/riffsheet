@@ -13,4 +13,4 @@ labels: tool lacked
 **The video:** its length and format (for example: 20 s, one person talking to the camera with captions)
 
 
-**Versions:** `python3 -I scripts/riffsheet.py --version`, and which agent you use:
+**Versions:** `python3 -I scripts/riffsheet.py --version` (in the skill's folder), and which agent you use:

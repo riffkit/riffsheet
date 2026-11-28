@@ -9,7 +9,7 @@ import unittest
 from tests import clips
 from tests.clips import CLIPS, ROOT, TOOL, MainClipCase, cs, index, judgment, ok, read, refused, scan
 
-sys.path.insert(0, os.path.join(clips.ROOT, "scripts"))
+sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib  # noqa: E402
 import riffsheet_lib.build  # noqa: E402
 import riffsheet_lib.details  # noqa: E402
@@ -487,7 +487,7 @@ class DetailMarks(MainClipCase):
         for w in ("outfit", "counter", "room", "window", "café", "lamp", "holds that gaze"):
             self.assertIn(w, r.stdout)
         # the list in the tool reference is the list the tool uses
-        tool = read(os.path.join(ROOT, "references", "TOOL.md"))
+        tool = read(os.path.join(ROOT, "skills", "riffsheet", "references", "TOOL.md"))
         sec = tool.split("## Detail words", 1)[1].split("\n## ", 1)[0]
         listed = set()
         for ln in sec.splitlines():

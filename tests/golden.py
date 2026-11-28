@@ -28,7 +28,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOOL = os.path.join(ROOT, "scripts", "riffsheet.py")
+TOOL = os.path.join(ROOT, "skills", "riffsheet", "scripts", "riffsheet.py")
 sys.path.insert(0, ROOT)
 
 SCAN_SECONDS = re.compile(rb'"scan_seconds": [0-9.]+')

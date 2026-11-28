@@ -22,22 +22,29 @@
 
 需要 ffmpeg 7 或更新版本，以及 Python 3.9 或更新版本。要识别说出的话，需要一个语音识别器：工具自带的是可选的 `faster-whisper` 包和它的语音模型。agent 判断一条视频说的话有用、而识别器还没装时，会告诉你装上能多得到什么、要花多少（下载量、磁盘空间、时间、联网），只有你同意才会安装（见[环境要求](#环境要求)）。
 
+技能就是 `skills/riffsheet` 这个文件夹（`SKILL.md`、`scripts/`、`references/`、`schema/`）；下面每种方式都只把这个文件夹放进 agent 的技能文件夹，不带示例、图片和测试。
+
 **1. 直接告诉你的 agent**（Claude Code、Codex，或任何能执行命令的 agent）：
 
 ```text
 安装 https://github.com/riffkit/riffsheet 这个 riffsheet 技能，然后逐镜头拆解 ~/Downloads/clip.mp4
 ```
 
-**2. 或者用 git 放进 agent 的技能文件夹：**
+**2. 或者用 skills 命令行工具**（需要 Node）：`npx skills add riffkit/riffsheet`
+
+**3. 或者在 Claude Code 里作为插件安装：**`claude plugin marketplace add riffkit/riffsheet`，然后 `claude plugin install riffsheet@riffsheet`。
+
+**4. 或者用 git：**把仓库放在任意位置，再把其中的技能文件夹链接进 agent 的技能文件夹：
 
 ```bash
-git clone https://github.com/riffkit/riffsheet ~/.claude/skills/riffsheet   # Claude Code
-git clone https://github.com/riffkit/riffsheet ~/.agents/skills/riffsheet   # Codex
+git clone https://github.com/riffkit/riffsheet ~/riffsheet
+mkdir -p ~/.claude/skills && ln -s ~/riffsheet/skills/riffsheet ~/.claude/skills/riffsheet   # Claude Code
+mkdir -p ~/.agents/skills && ln -s ~/riffsheet/skills/riffsheet ~/.agents/skills/riffsheet   # Codex
 ```
 
-在 Claude Code 里也可以作为插件添加：`claude plugin marketplace add riffkit/riffsheet`，然后 `claude plugin install riffsheet@riffsheet`。其他 agent：把文件夹放在任意位置，然后对它说「Read SKILL.md in the riffsheet folder and follow it.」
+更新用 `git -C ~/riffsheet pull`。其他 agent：把仓库放在任意位置，然后对它说「Read skills/riffsheet/SKILL.md in the riffsheet folder and follow it.」
 
-**3. 或者用 skills 命令行工具**（需要 Node）：`npx skills add riffkit/riffsheet`
+如果你以前用 git 把整个仓库放进了 `~/.claude/skills/riffsheet`，把它移出来，再在原处链接技能文件夹：`mv ~/.claude/skills/riffsheet ~/riffsheet && git -C ~/riffsheet pull && ln -s ~/riffsheet/skills/riffsheet ~/.claude/skills/riffsheet`（Codex 把 `~/.claude/skills` 换成 `~/.agents/skills`）。
 
 ## 试一试
 
@@ -97,7 +104,7 @@ git clone https://github.com/riffkit/riffsheet ~/.agents/skills/riffsheet   # Co
 - **除了 ffmpeg 不用装别的。** 纯 Python，只用标准库。不需要下载模型；语音识别是可选的。
 - **解释视频为什么有效。** 逐个节拍说明每一部分对观众起什么作用，并给出复刻时要保住它必须通过的一项检验。
 
-agent 遵循的流程见 [`references/METHOD.md`](references/METHOD.md)；每条命令的说明见 [`references/TOOL.md`](references/TOOL.md)。
+agent 遵循的流程见 [`references/METHOD.md`](skills/riffsheet/references/METHOD.md)；每条命令的说明见 [`references/TOOL.md`](skills/riffsheet/references/TOOL.md)。
 
 ## 准确度
 
@@ -150,7 +157,7 @@ Swap 还能换的其他东西，例如外套的颜色，或者同时换衣服和
 
 **能离线用吗？** 工具能：装好可选的语音识别之后，它不再联网。你的 agent 仍然要和它自己的模型服务商通信。
 
-**支持哪些 agent？** 任何能执行 shell 命令、能打开图片的 agent：Claude Code 和 Codex 会把它识别为技能；其他 agent 可以让它去读 `SKILL.md`。
+**支持哪些 agent？** 任何能执行 shell 命令、能打开图片的 agent：Claude Code 和 Codex 会把它识别为技能；其他 agent 可以让它去读 `skills/riffsheet/SKILL.md`。
 
 **能直接给链接吗？** 不能。请自己下载视频，把文件交给 agent。
 
@@ -164,7 +171,7 @@ Swap 还能换的其他东西，例如外套的颜色，或者同时换衣服和
 - Python 3.9 或更新版本。工具本身只用标准库。
 - 识别说出的话（可选）：一份带词时间的转写。工具自带的做法是 `faster-whisper` 包和它的 `small` 语音模型；agent 也可以用别的识别器，或者用你提供的同样格式的转写，riffsheet 会写明转写是怎么来的。`python3 -I scripts/riffsheet.py check` 会告诉你它们在不在这台电脑上、要花多少（包约 64 MB 下载、占 207 MB 磁盘，在 macOS 上测得；模型 486 MB，只下载一次），并打印把它们装进单独虚拟环境 `~/.riffsheet/venv` 的命令（不改动系统自带的 Python），以及删除它们的命令。工具从不自行下载模型：`transcribe` 只有加上 `--download` 才会下载，存在通常的 Hugging Face 缓存里。agent 在做这些之前会先问你。没有语音识别时，分析照样覆盖所有画面内容，并写明说出的话没有转写。
 
-检查安装：进入仓库文件夹，运行 `python3 -I scripts/riffsheet.py check`；测试用 `python3 -B -m unittest` 运行（测试会用 ffmpeg 自己生成测试片段）。
+检查安装：进入技能文件夹（仓库里的 `skills/riffsheet`），运行 `python3 -I scripts/riffsheet.py check`；测试用 `python3 -B -m unittest` 运行（测试会用 ffmpeg 自己生成测试片段）。
 
 ## 参与贡献与许可
 

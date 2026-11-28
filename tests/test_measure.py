@@ -10,7 +10,7 @@ import unittest
 from tests import clips
 from tests.clips import CLIPS, FPS, SCANS, TOOL, H, W, cs, ff, index, jpeg_size, ok, read, scan
 
-sys.path.insert(0, os.path.join(clips.ROOT, "scripts"))
+sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib.constants  # noqa: E402
 import riffsheet_lib.layers  # noqa: E402
 import riffsheet_lib.media  # noqa: E402

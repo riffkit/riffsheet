@@ -18,4 +18,4 @@ labels: wrong reading
 **The view the statement named** (listed under `_local.confirmations` in `riffsheet.json`, or the name after the bar in its mark in the judgment file, such as `zoom_4.60_30-70-60-100`; or "none"). If you can, attach that picture from the scan folder's `look/` folder.
 
 
-**Versions:** `python3 -I scripts/riffsheet.py --version`, and which agent wrote it:
+**Versions:** `python3 -I scripts/riffsheet.py --version` (in the skill's folder), and which agent wrote it:

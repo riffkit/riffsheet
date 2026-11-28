@@ -21,7 +21,7 @@ Release 0.2.0 left the code that measures cuts, captions, stillness and loudness
 
 Ten short videos, 8 to 45 seconds long, in English, Chinese and Korean. They cover the common short-video formats: talking to the camera, product videos, screen recordings, outfit videos and fast-cut edits.
 
-Each video was analyzed blind: a coding agent followed `references/METHOD.md` with the tool, starting from the video file alone, and produced a riffsheet.
+Each video was analyzed blind: a coding agent followed `skills/riffsheet/references/METHOD.md` with the tool, starting from the video file alone, and produced a riffsheet.
 
 Each riffsheet was then checked statement by statement against the video's frames by a separate agent that had not written it. Each statement was marked correct or wrong, and things the frames show that the riffsheet left out were counted as missed.
 
@@ -36,7 +36,7 @@ For two of the videos, cuts and captions were also checked against frame-by-fram
 | caption on and off times (two videos with frame-by-frame ground truth) | exact to the frame |
 | agent time per video | about 4.5 to 8 minutes |
 
-Of the statements made, about 97 in 100 were judged correct. The known measurement limits are listed at the end of `references/TOOL.md`.
+Of the statements made, about 97 in 100 were judged correct. The known measurement limits are listed at the end of `skills/riffsheet/references/TOOL.md`.
 
 ## Test 2: a fact list made first, then the output scored against it
 

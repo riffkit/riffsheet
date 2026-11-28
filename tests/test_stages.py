@@ -13,7 +13,7 @@ import unittest
 from tests import clips
 from tests.clips import CLIPS, TOOL, cs, index, judgment, ok, read, refused
 
-sys.path.insert(0, os.path.join(clips.ROOT, "scripts"))
+sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib.capabilities as caps  # noqa: E402
 from riffsheet_lib import build, report, transcript  # noqa: E402
 

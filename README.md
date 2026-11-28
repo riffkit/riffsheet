@@ -20,22 +20,29 @@ You get a riffsheet: what happens, why it holds a viewer, and what your own vers
 
 You need ffmpeg 7 or newer and Python 3.9 or newer. Spoken words need a speech recognizer: the tool's own is the optional `faster-whisper` package and its speech model. When your agent judges that a video's speech matters and the recognizer is not set up, it tells you what it would add and what it costs (download, disk space, time, network), and sets it up only if you say yes (see [Requirements](#requirements)).
 
+The skill is the folder `skills/riffsheet` (`SKILL.md`, `scripts/`, `references/`, `schema/`); each way below puts that folder alone in your agent's skills folder, without the examples, pictures and tests.
+
 **1. Tell your agent** (Claude Code, Codex, or any agent that runs commands):
 
 ```text
 Install the riffsheet skill from https://github.com/riffkit/riffsheet, then break down ~/Downloads/clip.mp4
 ```
 
-**2. Or put it in your agent's skills folder with git:**
+**2. Or with the skills command line tool** (needs Node): `npx skills add riffkit/riffsheet`
+
+**3. Or in Claude Code, as a plugin:** `claude plugin marketplace add riffkit/riffsheet`, then `claude plugin install riffsheet@riffsheet`.
+
+**4. Or with git:** keep the repository anywhere and link its skill folder into your agent's skills folder:
 
 ```bash
-git clone https://github.com/riffkit/riffsheet ~/.claude/skills/riffsheet   # Claude Code
-git clone https://github.com/riffkit/riffsheet ~/.agents/skills/riffsheet   # Codex
+git clone https://github.com/riffkit/riffsheet ~/riffsheet
+mkdir -p ~/.claude/skills && ln -s ~/riffsheet/skills/riffsheet ~/.claude/skills/riffsheet   # Claude Code
+mkdir -p ~/.agents/skills && ln -s ~/riffsheet/skills/riffsheet ~/.agents/skills/riffsheet   # Codex
 ```
 
-In Claude Code you can also add it as a plugin: `claude plugin marketplace add riffkit/riffsheet`, then `claude plugin install riffsheet@riffsheet`. Other agents: put the folder anywhere and say "Read SKILL.md in the riffsheet folder and follow it."
+`git -C ~/riffsheet pull` updates it. Other agents: keep the repository anywhere and say "Read skills/riffsheet/SKILL.md in the riffsheet folder and follow it."
 
-**3. Or with the skills command line tool** (needs Node): `npx skills add riffkit/riffsheet`
+If you put the whole repository in `~/.claude/skills/riffsheet` with git before, move it out and link the skill folder in its place: `mv ~/.claude/skills/riffsheet ~/riffsheet && git -C ~/riffsheet pull && ln -s ~/riffsheet/skills/riffsheet ~/.claude/skills/riffsheet` (for Codex, the same with `~/.agents/skills`).
 
 ## Try it
 
@@ -95,7 +102,7 @@ The line quoted above, in `riffsheet.json`, with the agent's correction of a mis
 - **Nothing to install but ffmpeg.** Plain Python, standard library only. No model download is needed; speech recognition is optional.
 - **It explains why the video works.** Beat by beat, what each part does for the viewer, and one test a remake has to pass to keep it.
 
-The procedure the agent follows is [`references/METHOD.md`](references/METHOD.md); each command is described in [`references/TOOL.md`](references/TOOL.md).
+The procedure the agent follows is [`references/METHOD.md`](skills/riffsheet/references/METHOD.md); each command is described in [`references/TOOL.md`](skills/riffsheet/references/TOOL.md).
 
 ## How accurate it is
 
@@ -148,7 +155,7 @@ The tool itself uses no network (except the speech-model download you ask for), 
 
 **Does it work offline?** The tool does: once the optional speech recognition is set up, it uses no network. Your agent still talks to its own model provider.
 
-**Which agents does it work with?** Any agent that can run shell commands and open images: Claude Code and Codex find it as a skill; others can be told to read `SKILL.md`.
+**Which agents does it work with?** Any agent that can run shell commands and open images: Claude Code and Codex find it as a skill; others can be told to read `skills/riffsheet/SKILL.md`.
 
 **Can it take a link?** No. Download the video yourself and give the agent the file.
 
@@ -162,7 +169,7 @@ The tool itself uses no network (except the speech-model download you ask for), 
 - Python 3.9 or newer. The tool itself uses only the standard library.
 - For spoken words (optional): a word-timed transcript. The tool's own path is the `faster-whisper` package and its `small` speech model; your agent may use another recognizer, or a transcript you supply in the same format, and the riffsheet then says what made it. `python3 -I scripts/riffsheet.py check` says whether they are on this machine, what they would cost (the package about 64 MB to download and 207 MB on disk, measured on macOS; the model 486 MB, once) and prints the commands that set them up in a virtual environment of their own, `~/.riffsheet/venv`, leaving your system Python as it is, and the commands that remove them. The tool never downloads the model on its own: `transcribe` fetches it only with `--download`, into the usual Hugging Face cache. Your agent asks you before any of this. Without speech recognition the analysis still covers everything visual and says that the speech was not transcribed.
 
-To check an install, change into the repository folder and run `python3 -I scripts/riffsheet.py check`; the tests run with `python3 -B -m unittest` (they draw their own test clips with ffmpeg).
+To check an install, change into the skill's folder (`skills/riffsheet` in the repository) and run `python3 -I scripts/riffsheet.py check`; the tests run with `python3 -B -m unittest` (they draw their own test clips with ffmpeg).
 
 ## Contributing and license
 

@@ -11,7 +11,7 @@ import unittest
 from tests import clips
 from tests.clips import CLIPS, TOOL, cs, ok, refused, scan
 
-sys.path.insert(0, os.path.join(clips.ROOT, "scripts"))
+sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib  # noqa: E402
 import riffsheet_lib.constants  # noqa: E402
 
@@ -32,14 +32,23 @@ class Failures(unittest.TestCase):
         self.assertIsInstance(riffsheet_lib.FORMAT_VERSION, int)  # the output format's own number
 
     def test_plugin_manifest_carries_the_release_version(self):
-        """The Claude Code plugin manifest is a second place the release version is written."""
+        """The Claude Code plugin manifests, the skill folder's and the one kept at the repository root, are two more
+        places the release version is written."""
         import json
 
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        with open(os.path.join(root, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
+        with open(os.path.join(clips.SKILL, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
             manifest = json.load(fh)
         self.assertEqual(manifest["version"], riffsheet_lib.VERSION)
         self.assertEqual(manifest["name"], "riffsheet")
+        with open(os.path.join(clips.ROOT, ".claude-plugin", "marketplace.json"), encoding="utf-8") as fh:
+            market = json.load(fh)
+        # the marketplace installs the skill folder alone, so the examples, pictures and tests stay out
+        self.assertEqual([p["source"] for p in market["plugins"]], ["./skills/riffsheet"])
+        with open(os.path.join(clips.ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
+            legacy = json.load(fh)  # kept so a whole checkout in a skills folder (the 0.2.0 install) still loads
+        self.assertEqual(
+            {k: legacy[k] for k in ("name", "version")}, {"name": "riffsheet", "version": riffsheet_lib.VERSION}
+        )
 
     def test_ffmpeg_missing(self):
         empty = os.path.join(clips.WORK, "empty bin")

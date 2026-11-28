@@ -19,7 +19,7 @@ Output, in the folder `build --out` names (without `--out`, in `out/` inside the
 
 ## Commands
 
-Change into this skill's folder (the repository root) and run from there, or give the full path to `scripts/riffsheet.py`. Type each command with its boxes and arguments written out: a command, box or argument list kept in a shell variable reaches the program as one word in zsh and fails. A shell function is fine and saves typing: define `rs` once as below, then use it for every command. Every command runs on any Python 3.9 or newer; only `transcribe` needs the `faster-whisper` package, so if that is installed in a virtual environment, define `rs` with that environment's Python (`check` prints which one, as "run every riffsheet command with"). The ready-made commands the tool prints name the Python it ran under.
+Change into this skill's folder (the folder that holds this SKILL.md) and run from there, or give the full path to `scripts/riffsheet.py`. Type each command with its boxes and arguments written out: a command, box or argument list kept in a shell variable reaches the program as one word in zsh and fails. A shell function is fine and saves typing: define `rs` once as below, then use it for every command. Every command runs on any Python 3.9 or newer; only `transcribe` needs the `faster-whisper` package, so if that is installed in a virtual environment, define `rs` with that environment's Python (`check` prints which one, as "run every riffsheet command with"). The ready-made commands the tool prints name the Python it ran under.
 
 ```
 rs() { python3 -I scripts/riffsheet.py "$@"; }    # or: rs() { /path/to/venv/bin/python -I scripts/riffsheet.py "$@"; }

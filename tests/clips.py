@@ -21,11 +21,12 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOOL = os.path.join(ROOT, "scripts", "riffsheet.py")
-SCHEMA = os.path.join(ROOT, "schema", "riffsheet.schema.json")
-PACKAGE = os.path.join(ROOT, "scripts", "riffsheet_lib")
+SKILL = os.path.join(ROOT, "skills", "riffsheet")  # the skill folder: what an install puts in the skills folder
+TOOL = os.path.join(SKILL, "scripts", "riffsheet.py")
+SCHEMA = os.path.join(SKILL, "schema", "riffsheet.schema.json")
+PACKAGE = os.path.join(SKILL, "scripts", "riffsheet_lib")
 SOURCES = (TOOL,) + tuple(os.path.join(PACKAGE, f) for f in sorted(os.listdir(PACKAGE)) if f.endswith(".py"))
-sys.path.insert(0, os.path.join(ROOT, "scripts"))
+sys.path.insert(0, os.path.join(SKILL, "scripts"))
 import riffsheet_lib  # noqa: E402  (the package under test, for its constants and the schema checker)
 import riffsheet_lib.build  # noqa: E402
 import riffsheet_lib.constants  # noqa: E402
@@ -40,11 +41,11 @@ PUBLIC_TEXT = tuple(
     for p in (
         "README.md",
         "README.zh-CN.md",
-        "SKILL.md",
+        "skills/riffsheet/SKILL.md",
         "EVAL.md",
         "CHANGELOG.md",
-        "references/METHOD.md",
-        "references/TOOL.md",
+        "skills/riffsheet/references/METHOD.md",
+        "skills/riffsheet/references/TOOL.md",
     )
 )
 

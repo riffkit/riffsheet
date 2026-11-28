@@ -10,7 +10,7 @@ import unittest
 from tests import clips
 from tests.clips import PUBLIC_TEXT, ROOT, SCHEMA, SOURCES, read
 
-sys.path.insert(0, os.path.join(clips.ROOT, "scripts"))
+sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib  # noqa: E402
 import riffsheet_lib.schema  # noqa: E402
 
@@ -56,9 +56,11 @@ class Source(unittest.TestCase):
         self.assertEqual(
             on_disk,
             json.loads(json.dumps(riffsheet_lib.schema.ANALYSIS_SCHEMA)),
-            'schema/riffsheet.schema.json is out of date; rewrite it with: python3 -c "import json, sys; '
-            "sys.path.insert(0, 'scripts'); import riffsheet_lib.schema as s; print(json.dumps(s.ANALYSIS_SCHEMA, "
-            'indent=2))" > schema/riffsheet.schema.json',
+            "skills/riffsheet/schema/riffsheet.schema.json is out of date; rewrite it with: "
+            'python3 -c "import json, sys; '
+            "sys.path.insert(0, 'skills/riffsheet/scripts'); import riffsheet_lib.schema as s; "
+            "print(json.dumps(s.ANALYSIS_SCHEMA, "
+            'indent=2))" > skills/riffsheet/schema/riffsheet.schema.json',
         )
 
     def test_schema_uses_only_checked_keywords(self):

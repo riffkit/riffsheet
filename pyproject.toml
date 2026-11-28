@@ -1,5 +1,5 @@
 # Settings for the development tools only. The tool itself needs no install step and no packages:
-# run it as `python3 -I scripts/riffsheet.py`.
+# run it as `python3 -I skills/riffsheet/scripts/riffsheet.py`.
 
 [tool.ruff]
 line-length = 120

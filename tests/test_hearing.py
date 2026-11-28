@@ -13,7 +13,7 @@ import wave
 from tests import clips
 from tests.clips import CLIPS, cs, ok, read, refused
 
-sys.path.insert(0, os.path.join(clips.ROOT, "scripts"))
+sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 from riffsheet_lib import capabilities, hearing  # noqa: E402
 
 
@@ -407,7 +407,7 @@ class CheckReport(unittest.TestCase):
     def test_instructions(self):
         """SKILL.md: check covers the hearing check, a system package needs a yes, the need is judged from
         what pictures can show, and the check says how to open the file and what to answer."""
-        skill = read(os.path.join(clips.ROOT, "SKILL.md"))
+        skill = read(os.path.join(clips.SKILL, "SKILL.md"))
         self.assertIn("and whether the hearing check's sound can be made here", skill)
         self.assertIn("any system package it needs", skill)
         self.assertIn("`python3-venv`", skill)
@@ -439,7 +439,7 @@ class CheckReport(unittest.TestCase):
         interpreters, with the machine named (no rounded figure that a slower machine would make false)."""
         hc = capabilities.hearing_status()
         self.assertIn("marking an answer 0.38 to 0.61 s", hc["run_time"])
-        tool = read(os.path.join(clips.ROOT, "references", "TOOL.md"))
+        tool = read(os.path.join(clips.SKILL, "references", "TOOL.md"))
         self.assertIn("0.38 s with OpenSSL 3 (Python 3.14) and 0.61 s with the LibreSSL", tool)
         self.assertIn("4 to 7 days of one such core", tool)
         self.assertNotIn("trying all million takes days", tool)
