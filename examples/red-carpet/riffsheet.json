@@ -54,7 +54,7 @@
     ]
    },
    "_notes": [
-    "style not measured: fill #76ACDA (from motion): the measured layer reaches the left edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)"
+    "style withdrawn: fill #76ACDA (from motion): the measured layer reaches the left edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)"
    ]
   }
  ],

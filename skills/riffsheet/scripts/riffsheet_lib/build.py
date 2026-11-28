@@ -30,7 +30,7 @@ from .details import (
     written_colors,
 )
 from .hearing import HEARD_ABOUT, hearing_state, listen_clips
-from .layers import _near
+from .layers import _near, withdrawn
 from .picture import FLASHES
 from .report import fix_articles, report_md
 from .scandir import load_dir
@@ -581,10 +581,13 @@ def build_caption(s, c):
                 params.pop(key)
     if sty.get("shadow_color") and "outline_color" not in params:
         notes.append(f"measured a shadow {sty['shadow_color']}, not an outline")
-    if not sty.get("states_measured"):
-        notes.append("style not measured: " + "; ".join(sty.get("why", [])))
-    elif sty.get("size_why"):
-        notes.append("size and position not measured: " + "; ".join(sty["size_why"]))
+    if not sty.get("states_measured"):  # worded as `text` words each state (layers.layer_line)
+        for word, was in (("withdrawn", True), ("not measured", False)):
+            why = sorted({ly.get("why", "") for ly, _ in styles if withdrawn(ly) == was})
+            if why:
+                notes.append(f"style {word}: " + "; ".join(why))
+    elif sty.get("size_why"):  # each a size and place measured and not kept
+        notes.append("size and place withdrawn: " + "; ".join(sty["size_why"]))
     if c.get("uncertain"):
         notes += c["uncertain"]
     e = {

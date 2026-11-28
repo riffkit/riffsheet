@@ -563,12 +563,16 @@ def style_not_measured(rows, images):
     }
 
 
+def withdrawn(ly):
+    """A state's layer measured, then not kept (trust_styles, or reaching two opposite edges through motion):
+    its reason is said as withdrawn, so a fill named in it is not read as the caption's; a layer its evidence
+    could not measure is not measured."""
+    return not ly.get("measured") and bool(ly.get("untrusted") or ly.get("edges_reached"))
+
+
 def layer_line(ly):
     if not ly.get("measured"):
-        # a layer measured, then not kept (trust_styles, or reaching two opposite edges through motion):
-        # withdrawn, so a fill named in its reason is not read as the caption's
-        word = "withdrawn" if ly.get("untrusted") or ly.get("edges_reached") else "not measured"
-        return f"{word} (" + ly.get("why", "") + ")"
+        return ("withdrawn" if withdrawn(ly) else "not measured") + " (" + ly.get("why", "") + ")"
     parts = [f"[{ly.get('evidence')}] fill {ly['fill']}"]
     for k, lab in (
         ("outline_color", "outline"),
