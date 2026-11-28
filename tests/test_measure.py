@@ -62,6 +62,7 @@ class Measurements(unittest.TestCase):
         self.assertEqual(len(ix["shots"]), 1)
 
     def test_frame_times_are_decoder_timestamps(self):
+        truths = {}  # each clip's frame times as ffprobe reports them
         for name in ("main", "vfr"):
             d = scan(name) if name != "main" else scan("main", "--transcript", CLIPS["main_transcript"])
             with open(os.path.join(d, "frames.json")) as f:
@@ -86,13 +87,17 @@ class Measurements(unittest.TestCase):
             truth = [float(x.get("pts_time", x.get("best_effort_timestamp_time"))) for x in fr]
             self.assertEqual(len(pts), len(truth))
             self.assertLess(max(abs(a - b) for a, b in zip(pts, truth)), 1e-6)
+            truths[name] = truth
         ix = index(scan("vfr"))
         self.assertTrue(ix["facts"]["variable_frame_rate"])
-        self.assertEqual(ix["facts"]["frames"], 66)
-        # what a sheet prints under a cell is that frame's time: the frames sheet of the 12 fps part
+        # 30 + 12 + 24 frames are drawn, and the encoder may store one fewer (Ubuntu's ffmpeg 8.0.1 stores 65)
+        self.assertEqual(ix["facts"]["frames"], len(truths["vfr"]))
+        # what a sheet prints under a cell is that frame's time: the frames sheet of the 12 fps part (1.000,
+        # 1.083, 1.167 and 1.250 as drawn)
         r = cs("frames", scan("vfr"), "--from", "1.0", "--to", "1.3")
         ok(self, r)
-        self.assertIn("4 real frames 1.000–1.250", r.stdout)
+        part = [t for t in truths["vfr"] if 1.0 - 1e-6 <= t <= 1.3 + 1e-6]
+        self.assertIn(f"{len(part)} real frames {part[0]:.3f}–{part[-1]:.3f}", r.stdout)
 
     def test_element_box_and_times(self):
         d = scan("main", "--transcript", CLIPS["main_transcript"])
