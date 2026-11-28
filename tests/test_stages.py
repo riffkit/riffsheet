@@ -420,6 +420,50 @@ class PossiblyNotSpeech(unittest.TestCase):
             read(os.path.join(clips.scan("main", "--transcript", CLIPS["main_transcript"]), "summary.txt")),
         )
 
+    def test_words_set_aside_beside_a_spoken_line(self):
+        """A spoken line kept and words set aside from two other ranges: the paragraph names each set, on
+        one line of riffsheet.md whatever the reason or the words hold, and speaking_mode keeps the line's
+        mode, tagged as resting on the agent's judgment."""
+        t = os.path.join(clips.WORK, "t beside a line.json")
+        T = json.loads(read(CLIPS["main_transcript"]))  # hello world, 2.3-3.4 s: the line kept
+        hey = [{"start": 5.0, "end": 5.3, "word": " hey"}, {"start": 5.3, "end": 5.6, "word": " hey"}]
+        # a segment without words is one word, its text as written, line break included
+        T["segments"] += [{"start": 4.2, "end": 4.8, "text": "na na\nna"}, {"start": 5.0, "end": 5.6, "words": hey}]
+        with open(t, "w", encoding="utf-8") as f:
+            json.dump(T, f)
+        d = os.path.join(clips.WORK, "scan main beside a line")
+        for args in (
+            ("scan", CLIPS["main"], "--out", d, "--transcript", t),
+            ("text", d, "--box", "0.05,0.75,0.95,0.88", "--name", "cap"),
+            ("element", d, "--box", "0.05,0.10,0.45,0.32", "--at", "5.0", "--name", "red"),
+        ):
+            ok(self, cs(*args))
+
+        def set_aside(j):
+            j["music_words"] = [
+                {"words": "2", "why": "no mouth moves through them\n\n# while a face is in frame"},
+                {"words": "3-4", "why": "repeated like a refrain, as the caption “HEY HEY.”"},
+            ]
+
+        r, out = clips.build_judgment(d, clips.caption_ids(d), "beside a line", edit=set_aside)
+        ok(self, r)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        self.assertEqual(
+            (A["metadata"]["speaking_mode"], A["metadata"]["_src"]["speaking_mode"]), ("voiceover", "inferred")
+        )
+        self.assertEqual([v["text"] for v in A["audio"]["voice_segments"]], ["hello world"])
+        md = read(os.path.join(out, "riffsheet.md")).split("\n")
+        self.assertEqual(
+            md[4:6],
+            [
+                "**Set aside as not speech.** The agent judged these words, which the speech recognizer returned, "
+                "not to be speech, so no spoken line holds them: “na na na” (00:04.2–00:04.8). Its reason: No mouth "
+                "moves through them # while a face is in frame. “hey hey” (00:05.0–00:05.6). Its reason: Repeated "
+                "like a refrain, as the caption “HEY HEY.”",
+                "",
+            ],
+        )
+
     def test_each_line_of_a_rated_stretch_is_flagged(self):
         # the recognizer gives one value per stretch it decodes (up to 30 s), the same on every segment
         # from it: each of those lines is flagged with its own words

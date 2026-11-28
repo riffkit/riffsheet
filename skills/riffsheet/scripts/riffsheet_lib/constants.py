@@ -61,6 +61,7 @@ PACE_BANDS = {"words": (2.5, 3.5, 4.5), "characters": (3.5, 4.5, 6.0)}
 PACE_WORDS = ("unhurried", "measured", "brisk", "rapid-fire")
 LINE_PAUSE_S = 0.15  # a gap between words this long or longer is a pause (a line may end there)
 SENTENCE_ENDS = (".", "?", "!", "…", "。", "？", "！")
+CLOSING_QUOTES = "\"'”’)]»」』"  # stripped from a word before looking for the punctuation that ends it
 FORMULA_KEYS = (
     "funnel_stage",
     "function",

@@ -5,6 +5,7 @@ import os
 import re
 
 from .capabilities import sound_line, stage_lines, untested_lines
+from .constants import CLOSING_QUOTES
 from .util import mmss
 
 FORMAT_WORDS = {
@@ -26,14 +27,14 @@ ORDINALS = ("second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
 
 
 def _sentence(x, cap=True):
-    """A formula value as a sentence: closing full stop, and a capital first letter unless it
-    continues a sentence of the report."""
+    """A formula value as a sentence: closing full stop (none after a . ! or ? that ends it, closing quotes
+    after it included), and a capital first letter unless it continues a sentence of the report."""
     x = str(x or "").strip()
     if not x:
         return ""
     if cap:
         x = x[0].upper() + x[1:]
-    return x if x[-1] in ".!?" else x + "."
+    return x if x.rstrip(CLOSING_QUOTES).endswith((".", "!", "?")) else x + "."
 
 
 def fix_articles(text):
@@ -164,8 +165,9 @@ def report_md(idx, A, J):
         for x in music:
             a_, _, b_ = str(x["words"]).partition("-")
             span = f"{mmss(ws[int(a_)]['start'])}–{mmss(ws[int(b_ or a_)]['end'])}"
-            why = _sentence(x.get("why"))
-            told.append(f"“{x['text']}” ({span})." + (f" Its reason: {why}" if why else ""))
+            # one paragraph: a line break in the agent's reason or the recognizer's words would end it
+            why = _sentence(" ".join(str(x.get("why") or "").split()))
+            told.append(f"“{' '.join(x['text'].split())}” ({span})." + (f" Its reason: {why}" if why else ""))
         L += [
             "",
             "**Set aside as not speech.** The agent judged these words, which the speech recognizer returned, not to "

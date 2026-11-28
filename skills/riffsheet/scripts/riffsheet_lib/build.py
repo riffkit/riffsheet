@@ -9,6 +9,7 @@ from . import FORMAT_VERSION, util
 from .audio import PLURALS, change_noun, sound_at_picture, sound_at_summary
 from .capabilities import sound_line, stage_lines, stages_of, untested_lines
 from .constants import (
+    CLOSING_QUOTES,
     DESCENDERS,
     EXIT_REFUSED,
     FORMULA_KEYS,
@@ -247,7 +248,6 @@ NAMED_TIME_STEPS_S = (-0.1, -0.05, 0, 0.05, 0.1)  # a time is named in prose as 
 EDGE_TOL_S = 0.05  # a moment counts as inside a segment from this much before its start
 END_TOL_S = 0.06  # segment and slot ends match a boundary or the clip's end within this (rounding, a frame)
 MAX_SLOTS = 4  # the format's slots are funnel stages: hook, build, payoff, call to action at most
-CLOSING_QUOTES = "\"'”’)]»」』"  # stripped from a word before looking for the punctuation that ends it
 SPEAKING_MODES = ("on_camera_dialogue", "voiceover", "no_dialogue")
 MEANING_KEYS = {"attention_contract", "payoff_meaning", "proof_surface"}
 
