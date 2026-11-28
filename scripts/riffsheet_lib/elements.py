@@ -7,7 +7,7 @@ import statistics
 from .constants import EXACT_T, STILL_MOVING
 from .layers import state_samples
 from .media import _bbox, _grow, _open, decode_gray_all, decode_rgb, run
-from .picture import components
+from .picture import FLASHES, components
 from .scandir import load_dir, nearest_frame, parse_box, record_followup, scratch_dir
 from .util import _box_px, _overlap, _pc, above, at_most, even, write_json
 
@@ -600,7 +600,8 @@ def find_panes(video, info, pts, events, shots, tmp):
 def element_candidates(video, info, pts, shots, events, fixed, tmp, regions=(), panes=(), max_n=6):
     """Drawn elements the scan offers without being pointed at, only where the evidence is clear: a
     layer that holds while the picture behind it moves (a fixed layer, or what holds through every
-    frame of a shot whose whole picture moves), and a small area that changes on its own (a `local`
+    frame of a shot whose whole picture moves, on each side of a flash or dip in it, which changes every
+    pixel as a cut does), and a small area that changes on its own (a `local`
     change: a sticker, icon or card popping on). Each is measured like an `element` request
     and offered only when that measurement succeeds, the shape is solid (a caption's letters are read
     with `text`), it lives at least 8 frames and it shows something new (a part of the picture
@@ -616,13 +617,14 @@ def element_candidates(video, info, pts, shots, events, fixed, tmp, regions=(), 
     aw = even(min(180, W))
     ah = max(8, round(aw * H / W / 2) * 2)
     n = aw * ah
-    moving = [
-        sh
-        for sh in shots
-        if sh.get("still_share") is not None
-        and sh["still_share"] <= STILL_MOVING
-        and sh["frames"][1] - sh["frames"][0] >= 15
-    ]
+    flashes = sorted(e["span_frames"] for e in events if e["kind"] in FLASHES)
+    moving = []  # (first, last frame) of each stretch of a moving shot before, between and after flashes or dips
+    for sh in shots:
+        if sh.get("still_share") is not None and sh["still_share"] <= STILL_MOVING:
+            a, b = sh["frames"]
+            cut = [(s, e) for s, e in flashes if a < s <= b]
+            ends = [a] + [e for _, e in cut], [s - 1 for s, _ in cut] + [b]
+            moving += [(x, y) for x, y in zip(*ends) if y - x >= 15]
     if moving:
         r = run(
             [
@@ -647,9 +649,9 @@ def element_candidates(video, info, pts, shots, events, fixed, tmp, regions=(), 
         difs = [raw[i : i + n] for i in range(0, len(raw) - n + 1, n)]
         if len(difs) == N - 1:
             tabm = above(EXACT_T)
-            for sh in moving:
+            for a, b in moving:
                 acc = 0
-                for i in range(sh["frames"][0] + 2, sh["frames"][1] + 1):
+                for i in range(a + 2, b + 1):
                     acc |= int.from_bytes(difs[i - 1].translate(tabm), "big")
                 held = int.from_bytes(b"\x01" * n, "big") & ~acc
                 for comp in components(list(held.to_bytes(n, "big")), aw, ah):
@@ -657,10 +659,7 @@ def element_candidates(video, info, pts, shots, events, fixed, tmp, regions=(), 
                         ys = [q // aw for q in comp]
                         xs = [q % aw for q in comp]
                         cands.append(
-                            (
-                                (sh["frames"][0] + sh["frames"][1]) // 2,
-                                [min(xs) / aw, min(ys) / ah, (max(xs) + 1) / aw, (max(ys) + 1) / ah],
-                            )
+                            ((a + b) // 2, [min(xs) / aw, min(ys) / ah, (max(xs) + 1) / aw, (max(ys) + 1) / ah])
                         )
 
     def texty(box):

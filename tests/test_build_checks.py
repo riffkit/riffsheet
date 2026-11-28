@@ -1,6 +1,8 @@
 """Unit tests for the checks `build` runs on a judgment, one check at a time, on hand-made state.
 No video and no ffmpeg: each test builds the few parts of a BuildState the check reads."""
 
+import contextlib
+import io
 import os
 import sys
 import unittest
@@ -9,8 +11,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 from riffsheet_lib import build, report  # noqa: E402
 
 
-def state(J=None, cuts=(3.0,), dur=6.0, events=(), panes=None, words=()):
-    """A BuildState for a clip of `dur` seconds with cuts at `cuts`."""
+def state(J=None, cuts=(3.0,), dur=6.0, events=(), panes=None, words=(), in_by=None):
+    """A BuildState for a clip of `dur` seconds with cuts at `cuts` (or fades or dissolves: `in_by` names
+    how each of those shots comes in)."""
     starts = [0.0] + list(cuts)
     ends = list(cuts) + [dur]
     idx = {
@@ -18,6 +21,8 @@ def state(J=None, cuts=(3.0,), dur=6.0, events=(), panes=None, words=()):
         "shots": [{"id": f"S{k + 1}", "start": a, "end": b} for k, (a, b) in enumerate(zip(starts, ends))],
         "events": list(events),
     }
+    for sh, how in zip(idx["shots"][1:], in_by or ()):
+        sh["in_by"] = how
     if panes is not None:
         idx["panes"] = panes
     return build.BuildState(idx, pts=[], words=list(words), J=J or {})
@@ -72,6 +77,23 @@ class Prose(unittest.TestCase):
         s = prose(state(), (0.0, 3.05, "a"), (3.05, 6.0, "b"))  # a boundary within 0.1 s
         build.check_cuts_named(s)
         self.assertEqual(s.problems, [])
+
+    def test_fade_is_named_as_a_fade_and_a_flash_need_not_be(self):
+        flash = {"id": "E2", "kind": "flash", "t": 1.5}
+        s = prose(state(cuts=(3.0, 4.0), in_by=("fade", "cut"), events=[flash]), (0.0, 6.0, "Bars stand."))
+        build.check_cuts_named(s)
+        self.assertEqual(
+            s.problems,
+            [
+                "fade at 3.000 is neither a segment boundary nor named (00:03.0) in its segment",
+                "cut at 4.000 is neither a segment boundary nor named (00:04.0) in its segment",
+            ],
+        )
+        self.assertEqual(
+            build.changes_line(s.idx),
+            "cuts at 4.000; fades at 3.000; flashes at 1.500 (a flash or dip starts no shot)",
+        )
+        self.assertEqual(build.changes_line(state().idx), "cuts at 3.000")
 
     def test_panel_change_is_named(self):
         ev = {"id": "E1", "kind": "panel", "t": 1.5}
@@ -311,6 +333,19 @@ class Slots(unittest.TestCase):
         s.jj = build.Judgment(None, s.idx, [], [])
         build.build_slots(s)
         self.assertFalse([p for p in s.problems if "not after its start" in p])
+
+    def test_a_shot_the_scan_lacks_is_named(self):
+        """Shots are numbered by the scan: a judgment written against other shots (a flash that once started
+        one) names one this scan lacks, and build says so rather than calling the time malformed."""
+        jj = build.Judgment(None, state().idx, [], [])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            jj.t("S4.end", "segments[3].to")
+        self.assertEqual(
+            err.getvalue(),
+            "riffsheet: segments[3].to: time 'S4.end' names no shot of this scan (it has S1-S2); give seconds\n",
+        )
+        self.assertEqual(jj.t("S2.end", "x"), 6.0)
 
 
 class VideoFormat(unittest.TestCase):

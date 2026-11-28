@@ -228,6 +228,243 @@ class CaptionsAndFrames(unittest.TestCase):
         self.assertIn("frame 2.500 #75 is lighter than both neighbors (a flash)", summary)
         self.assertIn("frame 3.000 #90 is darker than both neighbors (a dip)", summary)
 
+    def test_flash_over_the_bars_is_no_cut_and_the_dip_into_the_pattern_is_a_fade(self):
+        ix = index(self.d)
+        self.assertEqual(
+            [(e["kind"], e.get("transition"), e["t"]) for e in ix["events"]][1:],
+            [
+                ("flash", None, 2.5),  # the bars come back after the white frame: the same picture
+                ("cut", "fade", 3.0),  # the black frame leads to another picture
+            ],
+        )
+        self.assertEqual(
+            [(sh["start"], sh["end"], sh.get("in_by")) for sh in ix["shots"]],
+            [(0.0, 2.0, None), (2.0, 3.0, "cut"), (3.0, 4.033, "fade")],
+        )
+        self.assertEqual(ix["shots"][1]["inner_events"], ["E2"])
+        summary = read(os.path.join(self.d, "summary.txt"))
+        self.assertIn(
+            "in by fade 3.000–3.033, peak 3.033 [scdet]; frame 3.000 #90 is nearly one level all over", summary
+        )
+        self.assertIn("E2 2.500 flash 2.500 #75, 0.00 of the picture changed", summary)  # its own frame
+        self.assertIsNone(ix["events"][1]["box"])
+        self.assertGreaterEqual(ix["events"][2]["changed_across"], 0.5)  # the whole picture: another one
+
+
+class FlashesAndFades(unittest.TestCase):
+    """A flash over one framing is no cut and starts no shot, also over a moving picture or camera; a white
+    or black frame between two pictures, or frames that mix them, start a new shot named for what they are
+    (a fade, a dissolve); a jump hidden by a flash is left to the agent, as a POSSIBLE JUMP CUT."""
+
+    @classmethod
+    def setUpClass(cls):
+        work = clips.WORK
+        white = "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable="
+        bars = f"smptehdbars=s={W}x{H}:r={FPS}:d=1"
+        # 3 s: cells of the game of life (the whole picture moves every frame), all white on part frames 30
+        # (1.000 s: a flash, the cells go on after it) and 59 (1.967 s, the last before the bars), then still
+        # bars; tone bursts at 1.0 (on the flash), 1.967 (on the white frame) and 2.5 (on no change)
+        cls.flash = os.path.join(work, "flash and fade.mp4")
+        on = "+".join(f"between(t,{x:g},{x + 0.2:g})" for x in (1.0, 1.967, 2.5))
+        ff(
+            "-f", "lavfi", "-i", clips.life(W, H, 3, "#3050C0", ",trim=duration=2"),
+            "-f", "lavfi", "-i", bars,
+            "-f", "lavfi", "-i", f"aevalsrc=exprs='0.5*sin(2*PI*700*t)*({on})':s=16000:d=3",
+            "-filter_complex", f"[0:v]setpts=PTS-STARTPTS,{white}'eq(n,30)+eq(n,59)'[a];[a][1:v]concat=n=2:v=1:a=0,"
+            "format=yuv420p[v]",
+            "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-crf", "18", "-c:a", "aac", cls.flash,
+        )  # fmt: skip
+        # 2 s: a still test pattern whose last frame (part frame 29, 0.967 s) is all white, then still bars
+        cls.white = os.path.join(work, "white between two pictures.mp4")
+        ff(
+            "-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r={FPS}:d=1", "-f", "lavfi", "-i", bars,
+            "-filter_complex", f"[0:v]{white}'eq(n,29)'[a];[a][1:v]concat=n=2:v=1:a=0,format=yuv420p[v]",
+            "-map", "[v]", "-c:v", "libx264", "-crf", "18", cls.white,
+        )  # fmt: skip
+        # 2 s on a still gray-blue background: a moving test pattern 100x180 at x 120, y 300 jumps to x 170,
+        # y 340 through one white frame (frame 29, 0.967 s): a jump cut inside one framing, with a flash
+        cls.jump = os.path.join(work, "jump through white.mp4")
+        ff(
+            "-f", "lavfi", "-i", f"color=c=0x506070:s={W}x{H}:r={FPS}:d=2",
+            "-f", "lavfi", "-i", f"testsrc2=s=100x180:r={FPS}:d=2",
+            "-filter_complex", "[1:v]split[p][q];[0:v][p]overlay=x=120:y=300:enable='lt(t,0.98)'[a];"
+            f"[a][q]overlay=x=170:y=340:enable='gte(t,0.98)',{white}'eq(n,29)',format=yuv420p[v]",
+            "-map", "[v]", "-c:v", "libx264", "-crf", "18", cls.jump,
+        )  # fmt: skip
+        # 3 s: a camera pans over one still frame of a test pattern at 8 px a frame; a white veil on frame 30
+        # (1.000 s) and on frames 60-61 (2.000 s, fading): each frame after a flash is 16 or 24 px on
+        cls.pan = os.path.join(work, "flash over a pan.mp4")
+        veil = "drawbox=x=0:y=0:w=iw:h=ih:color=white@{a}:t=fill:enable='eq(n,{n})'"
+        ff(
+            "-f", "lavfi", "-i", f"testsrc2=s=1200x{H}:r={FPS}:d=3",
+            "-vf", f"trim=end_frame=1,loop=loop=89:size=1:start=0,setpts=N/{FPS}/TB,crop={W}:{H}:'8*n':0,"
+            + ",".join(veil.format(a=a, n=n) for a, n in ((0.6, 30), (0.6, 60), (0.3, 61)))
+            + ",format=yuv420p",
+            "-r", str(FPS), "-c:v", "libx264", "-crf", "18", cls.pan,
+        )  # fmt: skip
+        # 3 s of a moving picture (game of life) with a caption 0.5-2.5 s (part frames 15-74) and a white veil
+        # over everything, caption too, on frame 45 (1.500 s)
+        cls.veiled = os.path.join(work, "flash over a caption.mp4")
+        ff(
+            "-f", "lavfi", "-i", clips.life(W, H, 3, "#3050C0", ",trim=duration=3"),
+            "-vf", clips.text_filter("HELLO THERE", 15, 74, 500) + "," + veil.format(a=0.7, n=45) + ",format=yuv420p",
+            "-c:v", "libx264", "-crf", "18", cls.veiled,
+        )  # fmt: skip
+        # 3 s of noise (every pixel changes every frame), a white veil on frame 45 (1.500 s), and a card
+        # x 40-160, y 60-120 from frame 46, right after it, to the end
+        cls.card = os.path.join(work, "card after a flash.mp4")
+        ff(
+            "-f", "lavfi", "-i", f"color=c=gray:s={W}x{H}:r={FPS}:d=3",
+            "-vf", "noise=alls=90:allf=t,drawbox=x=40:y=60:w=120:h=60:color=0x2040C0:t=fill:enable='gte(n,46)',"
+            "drawbox=x=60:y=75:w=80:h=30:color=red:t=fill:enable='gte(n,46)',"
+            + veil.format(a=0.7, n=45) + ",format=yuv420p",
+            "-c:v", "libx264", "-crf", "18", cls.card,
+        )  # fmt: skip
+        # 2 s: a test pattern, then bars, mixed over 0.1 s from 1.0 s (three frames, each a blend of the two)
+        cls.dissolve = os.path.join(work, "dissolve.mp4")
+        ff(
+            "-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r={FPS}:d=1.5", "-f", "lavfi", "-i", bars,
+            "-filter_complex", "[0:v][1:v]xfade=transition=fade:duration=0.1:offset=1.0,format=yuv420p[v]",
+            "-map", "[v]", "-c:v", "libx264", "-crf", "18", cls.dissolve,
+        )  # fmt: skip
+
+    def scan_of(self, clip, name):
+        d = os.path.join(clips.WORK, "scan " + name)
+        if not os.path.exists(os.path.join(d, "index.json")):
+            ok(self, cs("scan", clip, "--out", d))
+        return d
+
+    def test_flash_over_a_moving_picture_is_no_cut(self):
+        d = self.scan_of(self.flash, "flash and fade")
+        ix = index(d)
+        self.assertEqual(
+            [(e["id"], e["kind"], e.get("transition"), e["t"]) for e in ix["events"]],
+            [("E1", "flash", None, 1.0), ("E2", "cut", "fade", 1.967)],
+        )
+        self.assertEqual(ix["events"][0]["changed_across"], 0.0)
+        self.assertIsNone(ix["events"][0]["box"])
+        self.assertEqual(
+            [(sh["start"], sh["end"], sh.get("in_by")) for sh in ix["shots"]],
+            [(0.0, 1.967, None), (1.967, 3.0, "fade")],
+        )
+        self.assertEqual(ix["shots"][0]["inner_events"], ["E1"])
+        summary = read(os.path.join(d, "summary.txt"))
+        self.assertIn(
+            "E1 1.000 flash 1.000 #30, 0.00 of the picture changed from the frame before to the frame after", summary
+        )
+        self.assertIn(
+            "(the whole picture turns lighter and the same framing comes back: not a cut, no new shot)", summary
+        )
+        self.assertIn("in by fade 1.967–2.000", summary)
+        # the flash and the fade each land on a burst, counted on their own lines against their own chance
+        sc = ix["sound_at_cuts"]
+        self.assertEqual([(c["id"], c["kind"], bool(c["on"])) for c in sc["changes"]], [("E2", "fade", True)])
+        self.assertEqual(
+            [(c["id"], c["kind"], bool(c["on"])) for c in sc["flashes"]["changes"]], [("E1", "flash", True)]
+        )
+        self.assertIn("  1 of 1 fades land on a loudness peak or rise", summary)
+        self.assertIn("  1 of 1 flashes land on a loudness peak or rise", summary)
+        self.assertIn("(a flash or dip starts no shot)", summary)
+        self.assertIn("  E1 flash 1.000–1.033: on", summary)
+        r = cs("build", d)
+        ok(self, r)
+        self.assertIn("cuts at none; fades at 1.967; flashes at 1.000 (a flash or dip starts no shot)", r.stdout)
+
+    def test_two_pictures_joined_by_a_white_frame_stay_two_shots(self):
+        d = self.scan_of(self.white, "white between two pictures")
+        ix = index(d)
+        self.assertEqual([(e["kind"], e.get("transition"), e["t"]) for e in ix["events"]], [("cut", "fade", 0.967)])
+        self.assertGreaterEqual(ix["events"][0]["changed_across"], 0.5)
+        self.assertEqual([(sh["start"], sh.get("in_by")) for sh in ix["shots"]], [(0.0, None), (0.967, "fade")])
+        self.assertIn(
+            "of the picture changed from the frame before to the frame after, a whole-picture change",
+            read(os.path.join(d, "summary.txt")),
+        )
+
+    def test_a_jump_hidden_by_a_flash_is_a_possible_jump_cut(self):
+        """Under a white frame the pattern jumps inside one framing: the frames that would show whether it
+        moved or jumped are the flash's own, so the agent decides, on jumps.jpg."""
+        d = self.scan_of(self.jump, "jump through white")
+        ix = index(d)
+        (ev,) = ix["events"]
+        self.assertEqual((ev["kind"], ev["t"], ev.get("possible_jump_cut")), ("flash", 0.967, True))
+        self.assertEqual(len(ix["shots"]), 1)
+        b = ev["box"]  # holds both places of the pattern (x 120-270, y 300-520), to the grid cell
+        self.assertTrue(b[0] <= 120 / W and b[1] <= 300 / H and b[2] >= 270 / W and b[3] >= 490 / H, b)
+        self.assertLess(ev["changed_across"], 0.5)
+        self.assertIn("jumps.jpg", [im["path"] for im in ix["images"]])
+        summary = read(os.path.join(d, "summary.txt"))
+        self.assertIn(
+            "the same framing comes back, the box changed: not a cut, no new shot)  POSSIBLE JUMP CUT", summary
+        )
+        self.assertIn("On a flash or dip it is the part of the picture that changed from the frame before", summary)
+
+    def test_flash_over_a_camera_move_is_no_cut(self):
+        ix = index(self.scan_of(self.pan, "flash over a pan"))
+        self.assertEqual([(e["kind"], e["t"]) for e in ix["events"]], [("flash", 1.0), ("flash", 2.0)])
+        self.assertEqual(len(ix["shots"]), 1)
+
+    def test_caption_under_a_flash_stays_measured(self):
+        """A flash over everything, caption too, changes the picture behind the caption as a cut does: the
+        caption is still on after it."""
+        d = self.scan_of(self.veiled, "flash over a caption")
+        self.assertEqual([(e["kind"], e["t"]) for e in index(d)["events"]], [("flash", 1.5)])
+        ok(self, cs("text", d, "--box", "0.05,0.74,0.95,0.86", "--name", "cap"))
+        with open(os.path.join(d, "look", "cap.json"), encoding="utf-8") as f:
+            states = json.load(f)["states"]
+        shown = [(s["on"], s["off"]) for s in states if 0.5 <= s["on"] < 2.5]
+        self.assertEqual(shown, [(0.5, 1.5), (1.5, 2.5)])
+        self.assertFalse([s for s in states if 0.5 <= s["on"] < 2.5 and s.get("empty")], states)
+
+    def test_card_that_comes_with_a_flash_is_offered(self):
+        """What holds through a moving shot is looked for on each side of a flash in it."""
+        ix = index(self.scan_of(self.card, "card after a flash"))
+        self.assertIn(("flash", 1.5), [(e["kind"], e["t"]) for e in ix["events"]])
+        self.assertEqual(ix["fixed_layers"].get("layers", []), [])
+        self.assertEqual(
+            [(m["box"], m["on"], m["off"]) for m in ix["elements"]],
+            [([round(40 / W, 4), round(60 / H, 4), round(160 / W, 4), round(120 / H, 4)], 1.533, 3.0)],
+        )
+
+    def test_frames_that_mix_two_pictures_are_a_dissolve(self):
+        ix = index(self.scan_of(self.dissolve, "dissolve"))
+        self.assertEqual([(e["kind"], e.get("transition")) for e in ix["events"]], [("cut", "dissolve")])
+        self.assertEqual([sh.get("in_by") for sh in ix["shots"]], [None, "dissolve"])
+
+    def test_a_judgment_need_not_name_a_flash_and_may_end_a_segment_on_it(self):
+        d = self.scan_of(self.flash, "flash and fade")
+        formula = {k: "x" for k in riffsheet_lib.constants.FORMULA_KEYS}
+        for k, first in enumerate(("S2", 1.0)):
+            j = {
+                "video_format": "single_shot",
+                "language": "en",
+                "segments": [
+                    {"to": first, "text": "Cells swarm."},
+                    {"to": "end", "text": "Cells swarm, then bars after a white frame at 00:02.0."},
+                ],
+                "slots": [{"to": "end", "formula": formula}],
+                "report": {"what_happens": "x", "why_it_holds": "x", "swappable": []},
+            }
+            p = os.path.join(clips.WORK, f"j_flash{k}.json")
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(j, f)
+            out = os.path.join(clips.WORK, f"build flash {k}")
+            r = cs("build", d, "--judgment", p, "--out", out)
+            ok(self, r)
+            self.assertIn("CHECKS: all passed", r.stdout)
+            self.assertIn("2 shot(s)", r.stdout)
+            with open(os.path.join(out, "riffsheet.json"), encoding="utf-8") as f:
+                A = json.load(f)
+            self.assertEqual(A["_local"]["cuts"], [1.967])
+            self.assertEqual(A["_local"]["non_cut_changes"], [{"id": "E1", "t": 1.0, "kind": "flash", "box": None}])
+            sp = A["_local"]["sound_at_picture"]
+            self.assertTrue(sp["cuts"]["summary"].startswith("1 of 1 fades land on"))
+            self.assertTrue(sp["flashes"]["summary"].startswith("1 of 1 flashes land on"))
+            md = read(os.path.join(out, "riffsheet.md"))
+            self.assertIn("3.0 s · 2 shots", md)
+            self.assertIn("1 of 1 fades land on", md)
+            self.assertIn("1 of 1 flashes land on", md)
+
 
 class CaptionGapAndEndCard(unittest.TestCase):
     def test_caption_after_a_one_frame_gap_is_its_own_state(self):

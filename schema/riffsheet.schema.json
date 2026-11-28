@@ -779,10 +779,12 @@
           "type": "array",
           "items": {
             "type": "number"
-          }
+          },
+          "description": "the start of each shot after the first, where a cut, fade or dissolve brings another picture (earlier riffsheet versions also started a shot at a flash or dip over one framing)"
         },
         "non_cut_changes": {
           "type": "array",
+          "description": "picture changes that start no shot: a change in part of the picture (panel, band, local) or a flash or dip of the whole picture over one framing",
           "items": {
             "type": "object",
             "required": [
@@ -803,7 +805,9 @@
                 "enum": [
                   "panel",
                   "band",
-                  "local"
+                  "local",
+                  "flash",
+                  "dip"
                 ]
               },
               "box": {
@@ -834,7 +838,7 @@
           }
         },
         "sound_at_picture": {
-          "description": "tool-measured: which cuts and caption appearances a loudness peak, rise or drop falls on, within tolerance_s (one frame interval plus 10 ms), and how many would by chance; times only, not what the sound is; null without an audio track (absent in files written before it)",
+          "description": "tool-measured: which shot changes (under cuts: the cuts, fades and dissolves), flashes and dips over one framing (under flashes; absent in earlier files) and caption appearances a loudness peak, rise or drop falls on, within tolerance_s (one frame interval plus 10 ms), and how many of each would by chance; times only, not what the sound is; null without an audio track (absent in files written before it)",
           "anyOf": [
             {
               "type": "null"
@@ -890,8 +894,139 @@
                           "kind": {
                             "enum": [
                               "cut",
+                              "fade",
+                              "dissolve",
+                              "flash",
+                              "dip",
                               "caption"
+                            ],
+                            "description": "a shot change is a cut, fade or dissolve, a flash or dip over one framing starts no shot (earlier riffsheet versions wrote cut for every whole-picture change, flashes and dips included)"
+                          },
+                          "span": {
+                            "type": "array",
+                            "items": {
+                              "type": "number"
+                            },
+                            "minItems": 2,
+                            "maxItems": 2
+                          },
+                          "on": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "type",
+                                "t",
+                                "dt",
+                                "db"
+                              ],
+                              "additionalProperties": false,
+                              "properties": {
+                                "type": {
+                                  "enum": [
+                                    "peak",
+                                    "cliff_rise",
+                                    "cliff_drop"
+                                  ]
+                                },
+                                "t": {
+                                  "type": "number",
+                                  "description": "the event's onset, refined to 10 ms"
+                                },
+                                "dt": {
+                                  "type": "number",
+                                  "description": "onset minus the change's first frame, in seconds"
+                                },
+                                "db": {
+                                  "type": "number"
+                                }
+                              }
+                            }
+                          },
+                          "nearest": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "required": [
+                                  "type",
+                                  "t",
+                                  "dt",
+                                  "db"
+                                ],
+                                "additionalProperties": false,
+                                "properties": {
+                                  "type": {
+                                    "enum": [
+                                      "peak",
+                                      "cliff_rise",
+                                      "cliff_drop"
+                                    ]
+                                  },
+                                  "t": {
+                                    "type": "number",
+                                    "description": "the event's onset, refined to 10 ms"
+                                  },
+                                  "dt": {
+                                    "type": "number",
+                                    "description": "onset minus the change's first frame, in seconds"
+                                  },
+                                  "db": {
+                                    "type": "number"
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
                             ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "flashes": {
+                  "type": "object",
+                  "required": [
+                    "summary",
+                    "by_chance",
+                    "changes"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "summary": {
+                      "type": "string"
+                    },
+                    "by_chance": {
+                      "type": "number",
+                      "description": "how many of these would land on a peak or rise at random"
+                    },
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "kind",
+                          "span",
+                          "on",
+                          "nearest"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "cut",
+                              "fade",
+                              "dissolve",
+                              "flash",
+                              "dip",
+                              "caption"
+                            ],
+                            "description": "a shot change is a cut, fade or dissolve, a flash or dip over one framing starts no shot (earlier riffsheet versions wrote cut for every whole-picture change, flashes and dips included)"
                           },
                           "span": {
                             "type": "array",
@@ -1011,8 +1146,13 @@
                           "kind": {
                             "enum": [
                               "cut",
+                              "fade",
+                              "dissolve",
+                              "flash",
+                              "dip",
                               "caption"
-                            ]
+                            ],
+                            "description": "a shot change is a cut, fade or dissolve, a flash or dip over one framing starts no shot (earlier riffsheet versions wrote cut for every whole-picture change, flashes and dips included)"
                           },
                           "span": {
                             "type": "array",

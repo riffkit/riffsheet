@@ -49,7 +49,12 @@ _SOUND_AT = {
                 "additionalProperties": False,
                 "properties": {
                     "id": {"type": "string"},
-                    "kind": {"enum": ["cut", "caption"]},
+                    "kind": {
+                        "enum": ["cut", "fade", "dissolve", "flash", "dip", "caption"],
+                        "description": "a shot change is a cut, fade or dissolve, a flash or dip over one framing "
+                        "starts no shot (earlier riffsheet versions wrote cut for every whole-picture change, "
+                        "flashes and dips included)",
+                    },
                     "span": _PAIR,
                     "on": {"type": "array", "items": _SOUND},
                     "nearest": {"anyOf": [_SOUND, {"type": "null"}]},
@@ -362,9 +367,17 @@ ANALYSIS_SCHEMA = {
                     },
                 },
                 "tags": {"type": "string"},
-                "cuts": {"type": "array", "items": _NUM},
+                "cuts": {
+                    "type": "array",
+                    "items": _NUM,
+                    "description": "the start of each shot after the first, where a cut, fade or dissolve brings "
+                    "another picture (earlier riffsheet versions also started a shot at a flash or dip over one "
+                    "framing)",
+                },
                 "non_cut_changes": {
                     "type": "array",
+                    "description": "picture changes that start no shot: a change in part of the picture (panel, "
+                    "band, local) or a flash or dip of the whole picture over one framing",
                     "items": {
                         "type": "object",
                         "required": ["id", "t", "kind", "box"],
@@ -372,17 +385,18 @@ ANALYSIS_SCHEMA = {
                         "properties": {
                             "id": {"type": "string"},
                             "t": _NUM,
-                            "kind": {"enum": ["panel", "band", "local"]},
+                            "kind": {"enum": ["panel", "band", "local", "flash", "dip"]},
                             "box": {"anyOf": [_BOX, {"type": "null"}]},
                         },
                     },
                 },
                 "camera_still_share": {"type": "object", "additionalProperties": {"type": ["number", "null"]}},
                 "sound_at_picture": {
-                    "description": "tool-measured: which cuts and caption appearances a loudness peak, rise or drop "
-                    "falls on, within tolerance_s (one frame interval plus 10 ms), and how many would by chance; "
-                    "times only, not what the sound is; null without an audio track (absent in files written "
-                    "before it)",
+                    "description": "tool-measured: which shot changes (under cuts: the cuts, fades and dissolves), "
+                    "flashes and dips over one framing (under flashes; absent in earlier files) and caption "
+                    "appearances a loudness peak, rise or drop falls on, within tolerance_s (one frame interval plus "
+                    "10 ms), and how many of each would by chance; times only, not what the sound is; null without "
+                    "an audio track (absent in files written before it)",
                     "anyOf": [
                         {"type": "null"},
                         {
@@ -393,6 +407,7 @@ ANALYSIS_SCHEMA = {
                                 "tolerance_s": _NUM,
                                 "peaks_and_rises": {"type": "integer"},
                                 "cuts": _SOUND_AT,
+                                "flashes": _SOUND_AT,
                                 "captions": _SOUND_AT,
                             },
                         },

@@ -167,8 +167,8 @@ def report_md(idx, A, J):
     if other:  # a stage that ran by the agent's choice of means, not the tool's tested path
         L += ["", "**Outside the tool's tested path.** " + " ".join(other)]
     sp = A["_local"].get("sound_at_picture")
-    if sp:  # measured coincidence of sound events with cuts and caption appearances (times, not hearing)
-        parts = [g["summary"] for g in (sp["cuts"], sp["captions"]) if g["changes"]]
+    if sp:  # measured coincidence of sound events with picture changes and caption appearances (times only)
+        parts = [g["summary"] for g in (sp["cuts"], sp.get("flashes"), sp["captions"]) if g and g["changes"]]
         if parts:
             L += ["", "Sound and picture (measured times, not what the sound is): " + "; ".join(parts) + "."]
     if R.get("what_happens"):

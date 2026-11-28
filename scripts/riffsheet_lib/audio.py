@@ -471,6 +471,19 @@ def sound_at_picture(changes, events, tol, dur):
     }
 
 
+PLURALS = {"cut": "cuts", "fade": "fades", "dissolve": "dissolves", "flash": "flashes", "dip": "dips"}
+
+
+def change_noun(changes, empty, mixed):
+    """What a summary line calls these picture changes: the plural of their one kind ("cuts"), or `mixed`
+    with the count of each kind ("shot changes (1 cut, 1 fade)"); `empty` when there are none."""
+    kinds = [k for k in PLURALS if any(c["kind"] == k for c in changes)]
+    if len(kinds) <= 1:
+        return PLURALS[kinds[0]] if kinds else empty
+    n = {k: sum(1 for c in changes if c["kind"] == k) for k in kinds}
+    return f"{mixed} (" + ", ".join(f"{n[k]} {k if n[k] == 1 else PLURALS[k]}" for k in kinds) + ")"
+
+
 def sound_at_summary(res, what="cuts"):
     """One line: how many of the changes land on a peak or rise, against chance."""
     n = len(res["changes"])

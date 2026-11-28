@@ -13,6 +13,7 @@ from .audio import (
     BED_UP_DB,
     ONSET_BLOCK_S,
     SOUND_WORDS,
+    change_noun,
     measure_audio,
     sound_at_picture,
     sound_at_summary,
@@ -24,12 +25,16 @@ from .hearing import forget
 from .media import extract_cells, probe, run, run_timeout_for, set_timeout
 from .picture import (
     FIX_MOVING,
+    FLASHES,
     between_frames,
     between_line,
     find_events,
     fixed_layers,
+    flat_line,
+    inside_frames,
     jump_cuts,
     measure_picture,
+    name_changes,
     region_settles,
     still_of_shot,
     text_regions,
@@ -79,8 +84,9 @@ def frame_facts(info, pts):
 
 
 def find_shots(M, events, info):
-    """Shots = spans between whole-picture changes, each with a representative frame (the stillest one
-    in its middle part) and how still its camera is."""
+    """Shots = spans between whole-picture changes of picture (a flash or dip over one framing starts
+    none), each with how it comes in (`in_by`: cut, fade or dissolve), a representative frame (the
+    stillest one in its middle part) and how still its camera is."""
     pts, g = M["pts"], M["g"]
     N = len(pts)
     cuts = [e for e in events if e["kind"] == "cut"]
@@ -104,6 +110,7 @@ def find_shots(M, events, info):
                 "id": f"S{k + 1}",
                 "start": round(pts[s], 3),
                 "end": round(end_t, 3),
+                **({"in_by": cuts[k - 1]["transition"]} if k > 0 else {}),
                 "frames": [s, e - 1],
                 "rep_frame": rep,
                 "rep_t": round(pts[rep], 3),
@@ -112,6 +119,21 @@ def find_shots(M, events, info):
             }
         )
     return shots
+
+
+def flash_words(e, box):
+    """A flash or dip's row under the changes that are not cuts: its own frames (the lighter or darker
+    ones), the share of the picture that changed across it, and what that means."""
+    rows = e["between"]
+    a, b = rows[0], rows[-1]
+    own = f"{fmt_t(a['t'])} #{a['frame']}" if a is b else f"{fmt_t(a['t'])}–{fmt_t(b['t'])} #{a['frame']}–#{b['frame']}"
+    across = f"{own}, {e['changed_across']:.2f} of the picture changed from the frame before to the frame after"
+    back = "the same framing comes back" + (", the box changed" if e["box"] else "")
+    turns = "lighter" if e["kind"] == "flash" else "darker"
+    return (
+        across + (f", {box}" if e["box"] else ""),
+        f"the whole picture turns {turns} and {back}: not a cut, no new shot",
+    )
 
 
 def jump_words(e):
@@ -124,23 +146,32 @@ def jump_words(e):
 
 
 def sound_at_cuts(audio, events, info, pts):
-    """Which cuts a sound event falls on (audio.sound_at), within one frame interval plus the 10 ms the
-    onsets are refined to: a cut is known to the frame, an onset to 10 ms."""
+    """Which shot changes (cuts, fades, dissolves) a sound event falls on (audio.sound_at), and under
+    `flashes` the same for the flashes and dips, within one frame interval plus the 10 ms the onsets are
+    refined to: a change is known to the frame, an onset to 10 ms."""
     if not audio:
         return None
     fi = statistics.median(pts[i] - pts[i - 1] for i in range(1, len(pts)))
-    cuts = [{"id": e["id"], "kind": "cut", "span": e["span"]} for e in events if e["kind"] == "cut"]
-    return sound_at_picture(cuts, audio["events"], round(fi + ONSET_BLOCK_S, 3), info["duration_video_s"])
+    tol, dur = round(fi + ONSET_BLOCK_S, 3), info["duration_video_s"]
+    cuts = [{"id": e["id"], "kind": e["transition"], "span": e["span"]} for e in events if e["kind"] == "cut"]
+    flashes = [{"id": e["id"], "kind": e["kind"], "span": e["span"]} for e in events if e["kind"] in FLASHES]
+    res = sound_at_picture(cuts, audio["events"], tol, dur)
+    res["flashes"] = sound_at_picture(flashes, audio["events"], tol, dur)
+    return res
 
 
 def sound_at_lines(res):
     """The scan summary's lines for sound_at_cuts."""
+    fl = res.get("flashes") or {"changes": []}
     L = [
         "SOUND AT THE CUTS (measured: a sound event's onset, refined to 10 ms, within one frame interval plus "
-        "10 ms of the cut; times only, not what the sound is)",
-        "  " + sound_at_summary(res),
+        "10 ms of the change; times only, not what the sound is)",
+        "  " + sound_at_summary(res, change_noun(res["changes"], "cuts", "shot changes")),
     ]
-    for c in res["changes"]:
+    if fl["changes"]:
+        noun = change_noun(fl["changes"], "flashes or dips", "flashes and dips")
+        L.append("  " + sound_at_summary(fl, noun) + " (a flash or dip starts no shot)")
+    for c in sorted(res["changes"] + fl["changes"], key=lambda c: c["span"][0]):
         a, b = c["span"]
         when = fmt_t(a) if a == b else f"{fmt_t(a)}–{fmt_t(b)}"
         if c["on"]:
@@ -150,7 +181,7 @@ def sound_at_lines(res):
             what = f"no sound event on it; nearest {SOUND_WORDS[x['type']]} {x['t']:.2f} ({x['dt']:+.2f} s)"
         else:
             what = "no sound event within 1 s"
-        L.append(f"  {c['id']} cut {when}: {what}")
+        L.append(f"  {c['id']} {c['kind']} {when}: {what}")
     return L
 
 
@@ -279,7 +310,11 @@ def event_sheets(video, info, pts, events, words, out, tmp):
         for i in fr:
             mark = i == ev["peak_frame"]
             l1 = f"{fmt_t(pts[i])} #{i}"
-            l2 = f"{ev['id']} {ev['kind']}" if mark else (label_word(words, pts[i]) if words else "")
+            l2 = (
+                f"{ev['id']} {ev.get('transition') or ev['kind']}"
+                if mark
+                else (label_word(words, pts[i]) if words else "")
+            )
             cells.append(
                 {
                     "path": cellmap[i],
@@ -296,21 +331,33 @@ def event_sheets(video, info, pts, events, words, out, tmp):
     return imgs
 
 
+def jump_frames(ev):
+    """The frame before and the frame after a possible jump cut: around its one changed frame, or, under a
+    flash or dip, the frames either side of it."""
+    if ev["kind"] in FLASHES:
+        return ev["span_frames"][0] - 1, ev["span_frames"][1]
+    return max(0, ev["peak_frame"] - 1), ev["peak_frame"]
+
+
 def jump_sheets(video, info, pts, events, words, out, tmp):
     """Possible jump cuts: a small area changes in one frame (a hand or object jumps) while the rest of
-    the picture holds. Not classified: the agent compares the frame before and after."""
-    jumps = [ev for ev in events if ev["kind"] == "local" and ev["onset"] == "abrupt"]
+    the picture holds, or part of the picture changed under a flash or dip. Not classified: the agent
+    compares the frame before and after."""
+    jumps = [
+        ev
+        for ev in events
+        if (ev["kind"] == "local" and ev["onset"] == "abrupt") or (ev["kind"] in FLASHES and ev["box"])
+    ]
     for ev in jumps:
         ev["possible_jump_cut"] = True
     if not jumps:
         return []
     jw, jh, _ = cell_dims(info, None, JUMP_LONG_SIDE)
-    need = sorted({i for ev in jumps for i in (max(0, ev["peak_frame"] - 1), ev["peak_frame"])})
+    need = sorted({i for ev in jumps for i in jump_frames(ev)})
     cellmap = extract_cells(video, need, None, jw, jh, tmp, "jc", info)
     cells = []
     for ev in jumps:
-        p = ev["peak_frame"]
-        for i, tag in ((max(0, p - 1), "before"), (p, "after")):
+        for i, tag in zip(jump_frames(ev), ("before", "after")):
             cells.append(
                 {
                     "path": cellmap[i],
@@ -354,7 +401,9 @@ def cmd_scan(a):
     frame_facts(info, pts)
     events, base = find_events(M, info)
     jump_cuts(video, info, events, tmp)
-    between_frames(video, info, M, events, tmp)
+    F = inside_frames(video, info, events, tmp)
+    between_frames(M, events, F)
+    name_changes(video, info, M, events, F, tmp)
     regions = region_settles(video, info, text_regions(M, events, base, info), N)
     fixed = fixed_layers(video, info, M["pts"], tmp)
     audio = measure_audio(video, words) if info["has_audio"] else None
@@ -451,8 +500,11 @@ def summary_text(ix, out):
     L.append("Times are true frame timestamps in seconds; #n = decoder frame number (0-based).")
     L.append("")
     L.append(
-        "SHOTS (a cut = the whole picture changes, or a jump cut: in one frame a tenth of the picture or more "
-        "changes while the rest holds, and its colors stay alike). still = share of the picture whose pixels hold "
+        "SHOTS (a shot starts where the whole picture changes to another picture: by a cut; a fade, through a "
+        "frame of one level or a frame lighter or darker than both pictures; or a dissolve, each frame inside a "
+        "mix of the two; or at a jump cut: in one frame a tenth of the picture or more changes while the rest "
+        "holds, and its colors stay alike. A flash or dip after which the same framing comes back starts none: it "
+        "is listed with the changes below). still = share of the picture whose pixels hold "
         f"through the shot: >= {STILL_LOCKED} locked camera or frozen picture, <= {STILL_MOVING} the whole "
         "picture moves every frame (handheld or a camera move), between = mixed: look"
     )
@@ -463,16 +515,29 @@ def summary_text(ix, out):
             ce = [e for e in ix["events"] if e["kind"] == "cut" and e["frame"] == sh["frames"][0]]
             if ce:
                 e = ce[0]
+                word = {"fade": "fade", "dissolve": "dissolve"}.get(e.get("transition"), "gradual change")
                 came = (
                     jump_words(e)
                     if e.get("jump_cut")
                     else "cut"
                     if e["onset"] == "abrupt"
-                    else f"gradual change {fmt_t(e['span'][0])}–{fmt_t(e['span'][1])}, peak {fmt_t(e['peak_t'])}"
+                    else f"{word} {fmt_t(e['span'][0])}–{fmt_t(e['span'][1])}, peak {fmt_t(e['peak_t'])}"
                 )
                 how = f"  in by {came} [{'+'.join(e['found_by'])}]"
+                for r in e.get("flat_frames", []):
+                    how += "; " + flat_line(r) + " (measured)"
                 for r in e.get("between", []):
                     how += "; " + between_line(r) + " (measured)"
+                if "changed_across" in e:
+                    how += (
+                        f"; {e['changed_across']:.2f} of the picture changed from the frame before to the frame "
+                        "after, a whole-picture change (measured): another picture"
+                    )
+                if "mix_residual_max" in e and not e.get("between"):
+                    how += (
+                        "; every frame inside is a mix of the frames either side, residual "
+                        f"{e['mix_residual_max']:.2f} at most (measured)"
+                    )
         inner = ""
         if sh["inner_events"]:
             inner = "  inner: " + ", ".join(f"{x} {evid[x]['kind']}@{fmt_t(evid[x]['t'])}" for x in sh["inner_events"])
@@ -498,14 +563,23 @@ def summary_text(ix, out):
     for e in other:
         b = e["box"]
         bs = f"box {b[0]:.2f},{b[1]:.2f},{b[2]:.2f},{b[3]:.2f}" if b else ""
+        what = meaning.get(e["kind"])
+        if e["kind"] in FLASHES:
+            bs, what = flash_words(e, bs)
         flag = "  POSSIBLE JUMP CUT, check on jumps.jpg" if e.get("possible_jump_cut") else ""
-        L.append(f"  {e['id']} {fmt_t(e['t'])} {e['kind']:<5} {bs}  ({meaning[e['kind']]}){flag}")
+        L.append(f"  {e['id']} {fmt_t(e['t'])} {e['kind']:<5} {bs}  ({what}){flag}")
         L += [f"      {between_line(r)} (measured)" for r in e.get("between", [])]
     if any(e.get("possible_jump_cut") for e in other):
         L.append(
             "A POSSIBLE JUMP CUT is a small area that changes completely in one frame while the rest holds: an "
             "edit inside a still frame (a hand or object jumps) or a sticker popping. Not classified: compare "
             "the frames before and after on jumps.jpg (red box = the change) and decide."
+            + (
+                " On a flash or dip it is the part of the picture that changed from the frame before the flash "
+                "to the frame after it: the frames that would show whether it moved or jumped are the flash's own."
+                if any(e.get("possible_jump_cut") and e["kind"] in FLASHES for e in other)
+                else ""
+            )
         )
     L.append("Not found = not proven absent: same-background outfit swaps, composites and slow dissolves can slip.")
     L.append("")

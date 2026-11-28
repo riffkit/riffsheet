@@ -23,8 +23,8 @@ from .constants import (
     STILL_LOCKED,
     STILL_MOVING,
 )
-from .media import decode_rgb, run
-from .util import _box_px, _pc, above, die, even, fmt_t
+from .media import decode_rgb, run, select_graph
+from .util import _box_px, _pc, above, die, even, fmt_t, write_text
 
 
 # ----------------------------------------------------------------------------- frame index + change grid
@@ -218,6 +218,20 @@ def classify(mask, C, R, W, H):
     return "local", frac, box
 
 
+def baseline_window(pts, p):
+    """The frames lo .. hi-1 within +-BASELINE_S of frame p, where a change's usual change is measured."""
+    return bisect.bisect_left(pts, pts[p] - BASELINE_S), bisect.bisect_right(pts, pts[p] + BASELINE_S)
+
+
+def usual_change(M, s, e, p):
+    """Each cell's usual change from one frame to the next around a change over frames s..e with its
+    peak at p: the median over +-BASELINE_S of the peak, outside the change and the frame either side."""
+    pts, grid, n = M["pts"], M["grid"], M["cols"] * M["rows"]
+    lo, hi = baseline_window(pts, p)
+    idx = [k for k in range(max(1, lo), hi) if k < s - 1 or k > e + 1]
+    return [statistics.median([grid[k][c] for k in idx]) if idx else 0.0 for c in range(n)]
+
+
 def find_events(M, info):
     pts, g, grid, C, R = M["pts"], M["g"], M["grid"], M["cols"], M["rows"]
     N = len(pts)
@@ -260,11 +274,7 @@ def find_events(M, info):
     for ev in merged:
         s, e, p = ev["s"], ev["e"], ev["p"]
         mask = [False] * (C * R)
-        # usual change measured outside the event span
-        lo = bisect.bisect_left(pts, pts[p] - BASELINE_S)
-        hi = bisect.bisect_right(pts, pts[p] + BASELINE_S)
-        idx = [k for k in range(max(1, lo), hi) if k < s - 1 or k > e + 1]
-        bl = [statistics.median([grid[k][c] for k in idx]) if idx else 0.0 for c in range(C * R)]
+        bl = usual_change(M, s, e, p)
         for k in range(s, e + 1):
             mask = [a or b for a, b in zip(mask, changed_mask(grid, k, bl))]
         kind, frac, box = classify(mask, C, R, info["width"], info["height"])
@@ -336,19 +346,36 @@ BETWEEN_TINT = 6  # change of mean V-U (0-255 chroma) that counts as warmer or c
 BETWEEN_MIX = 0.25  # a frame within this share of the change from a mix of its neighbors is a mix
 
 
-def between_frames(video, info, M, events, tmp):
+def short_change(ev):
+    """A change that takes two or three frames, with a frame before it (between_frames measures it)."""
+    return 1 <= ev["span_frames"][1] - ev["span_frames"][0] <= 2 and ev["span_frames"][0] >= 1
+
+
+def inside_frames(video, info, events, tmp):
+    """The frames of each change that between_frames or name_changes measures (one of two or three
+    frames, or a gradual whole-picture change), with the frame before and the frame after it, on a 32x32
+    color view: one decode for both."""
+    fr = {
+        k
+        for ev in events
+        if short_change(ev) or (ev["kind"] == "cut" and ev["onset"] == "gradual")
+        for k in range(ev["span_frames"][0] - 1, ev["span_frames"][1] + 1)
+    }
+    return decode_rgb(video, fr, (0, 0, even(info["width"]), even(info["height"])), 32, 32, tmp) if fr else None
+
+
+def between_frames(M, events, F):
     """The one or two frames inside a change that takes two or three frames (a flash, a dip, a tinted
     or blended frame between two pictures): each one's mean brightness and tint against the frame
     before the change and the frame after it, measured, and whether it is a mix of those two
-    (a dissolve step) or not. Written onto each such event as `between`."""
+    (a dissolve step) or not (F = inside_frames). Written onto each such event as `between`."""
     means = M.get("means") or []
-    want = [ev for ev in events if 1 <= ev["span_frames"][1] - ev["span_frames"][0] <= 2 and ev["span_frames"][0] >= 1]
+    want = [ev for ev in events if short_change(ev)]
     if not want or len(means) != len(M["pts"]):
         return
     fr = sorted({k for ev in want for k in range(ev["span_frames"][0] - 1, ev["span_frames"][1] + 1)})
     if any(means[k] is None for k in fr):
         return
-    F = decode_rgb(video, fr, (0, 0, even(info["width"]), even(info["height"])), 32, 32, tmp)
     for ev in want:
         s, e = ev["span_frames"]
         b, a = s - 1, e
@@ -367,16 +394,23 @@ def between_frames(video, info, M, events, tmp):
                 row["tint_vs_before"] = (
                     "warmer" if tk - tb >= BETWEEN_TINT else "cooler" if tb - tk >= BETWEEN_TINT else "same"
                 )
-            if F and all(x in F for x in (b, k, a)):
-                pb, pk, pa = F[b], F[k], F[a]
-                dd = sum((x - y) ** 2 for x, y in zip(pa, pb))
-                if dd:
-                    al = min(1.0, max(0.0, sum((z - y) * (x - y) for x, y, z in zip(pa, pb, pk)) / dd))
-                    res = sum((z - (1 - al) * y - al * x) ** 2 for x, y, z in zip(pa, pb, pk))
-                    row["mix_of_neighbors"] = (res / dd) ** 0.5 <= BETWEEN_MIX
-                    row["mix_residual"] = round((res / dd) ** 0.5, 2)
+            res = mix_residual(F[b], F[k], F[a]) if F and all(x in F for x in (b, k, a)) else None
+            if res is not None:
+                row["mix_of_neighbors"] = res <= BETWEEN_MIX
+                row["mix_residual"] = round(res, 2)
             rows.append(row)
         ev["between"] = rows
+
+
+def mix_residual(pb, pk, pa):
+    """How far frame pk is from the best blend of frames pb and pa (RGB bytes), as a share of the change
+    from pb to pa; None when pb and pa are the same."""
+    dd = sum((x - y) ** 2 for x, y in zip(pa, pb))
+    if not dd:
+        return None
+    al = min(1.0, max(0.0, sum((z - y) * (x - y) for x, y, z in zip(pa, pb, pk)) / dd))
+    res = sum((z - (1 - al) * y - al * x) ** 2 for x, y, z in zip(pa, pb, pk))
+    return (res / dd) ** 0.5
 
 
 def between_line(r):
@@ -403,6 +437,170 @@ def between_line(r):
             else "; not a mix of the frames either side"
         )
     return out
+
+
+# A flash or dip over one framing (a camera flash, a flash effect) turns the whole picture lighter or
+# darker for a frame or two and the framing comes back; a fade through a white or black frame leaves for
+# another picture. They are told apart by the change from the frame before to the frame after, measured
+# cell by cell as scan measures any change (CELL_FLOOR, CELL_JUMP_X against each cell's usual change,
+# here over as many frames: in two or three frames a moving camera or subject moves two or three times
+# as far as in one) and classified as any change is (classify): a whole-picture change is another
+# picture, so a fade; anything less is the same framing, so a flash. On the example videos the two
+# flashes over one framing measured 0.00 and 0.01 of the picture changed; on drawn test clips a flash
+# over a picture that changes everywhere every frame 0.00, a white frame between two pictures 0.99 and
+# 1.00, and a jump inside one framing through a white frame 0.14 (local: a flash).
+FLASHES = ("flash", "dip")  # the kinds a whole-picture change over one framing takes (name_changes)
+# A part of the picture that changed under a flash keeps its box and is marked POSSIBLE JUMP CUT
+# (scan.jump_sheets), since the frames that would show whether it moved or jumped are the flash's own;
+# but only when it would have stood out as a change on its own: its cells' change, spread over the
+# whole picture, reaches the smallest whole-picture change taken as a one-frame cut (SPIKE_FLOOR). On
+# the example videos the one part that changed under a flash (a chandelier's lights, 2 cells) came to
+# 0.0006; on the drawn jump through a white frame (a test pattern 50 px across and 40 down) to 0.026.
+FLASH_PART_MIN = SPIKE_FLOOR
+# A fade takes the picture through one level (white, black or a single color): a frame of the change,
+# or the frame just before or after it, whose luma spreads (standard deviation, on the 32x32 view)
+# over at most this many of 255 levels. On the example videos the filmed frames outside the fade spread
+# over 44 levels and more, the two frames at the fade through white over 7.8 and 11.6; the drawn test
+# pictures with the least contrast spread over 14.5 and more.
+FADE_FLAT = 12
+
+
+def flash_shape(rows):
+    """'flash' when every frame inside a change (its `between` rows) is lighter than both the frame
+    before and the frame after the change, 'dip' when every one is darker than both, else None."""
+    for shape, word in (("flash", "lighter"), ("dip", "darker")):
+        if rows and all(r["vs_before"] == r["vs_after"] == word for r in rows):
+            return shape
+    return None
+
+
+def cell_frames(video, frames, C, R, tmp):
+    """Chosen frames as scan's change grid sees them: scaled (area) to C*8 x R*8, gray 0-65535."""
+    fr = sorted(set(frames))
+    script = os.path.join(tmp, "cells_x.txt")
+    write_text(script, select_graph(fr) + f",scale={C * 8}:{R * 8}:flags=area,format=gray16le[o]")
+    r = run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-i",
+            video,
+            "-an",
+            "-/filter_complex",
+            script,
+            "-map",
+            "[o]",
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray16le",
+            "-",
+        ]
+    )
+    n = C * 8 * R * 8
+    raw = r.stdout[: len(r.stdout) // 2 * 2]
+    vals = struct.unpack("<%dH" % (len(raw) // 2), raw)
+    got = [vals[i * n : (i + 1) * n] for i in range(len(vals) // n)]
+    # the exit status is not needed: a decode that failed or stopped early gives fewer frames than asked
+    return dict(zip(fr, got)) if len(got) == len(fr) else None
+
+
+def cell_change(fa, fb, C):
+    """Each cell's mean absolute difference between two cell_frames frames, 0 to 1, as in the grid."""
+    out = [0] * (len(fa) // 64)
+    w = C * 8
+    for k, (x, y) in enumerate(zip(fa, fb)):
+        out[(k // w // 8) * C + (k % w) // 8] += abs(x - y)
+    return [v / (64 * 65535) for v in out]
+
+
+def across_window(pts, ev):
+    """The frames whose cell_frames usual_change_across needs for a change: its baseline window, and the
+    frame before and the frame after the change."""
+    s, e = ev["span_frames"]
+    lo, hi = baseline_window(pts, ev["peak_frame"])
+    return set(range(max(0, lo - 1), hi)) | {s - 1, e}
+
+
+def usual_change_across(M, G, s, e, p):
+    """Each cell's usual change over as many frames as a change over frames s..e takes (from frame s-1
+    to frame e), around its peak p: the median over +-BASELINE_S of the peak of the change from a frame
+    to the frame as many frames on, outside the change and the frame either side (G = cell_frames). Over
+    one frame this is usual_change."""
+    pts, C, d = M["pts"], M["cols"], e - s + 1
+    lo, hi = baseline_window(pts, p)
+    rows = [cell_change(G[a], G[a + d], C) for a in range(max(0, lo - 1), hi - d) if a + d <= s - 2 or a >= e + 1]
+    return [statistics.median([r[c] for r in rows]) if rows else 0.0 for c in range(C * M["rows"])]
+
+
+def name_changes(video, info, M, events, F, tmp):
+    """What each whole-picture change is. A gradual one whose frames inside are all lighter than the
+    frames either side (or all darker), across which less than the whole picture changed (see FLASHES),
+    is a flash (or dip) over one framing: its kind becomes "flash" (or "dip"), it starts no shot, and its
+    `box` is the part that changed across it (None when none stands out: FLASH_PART_MIN). For each such change,
+    `changed_across` = the share of the picture that changed from the frame before it to the frame after
+    it. Every other whole-picture change starts a shot and gets `transition`: "cut" (in one frame, or
+    gradually: blur, a whip or a punch-in), "fade" (through a frame of one level, listed as `flat_frames`,
+    or through a frame lighter or darker than both pictures) or "dissolve" (each frame inside it a mix of
+    the frames either side; `mix_residual_max` = the largest residual). F = inside_frames."""
+    C, R = M["cols"], M["rows"]
+    means = M.get("means") or []
+    shots = [ev for ev in events if ev["kind"] == "cut"]
+    for ev in shots:
+        ev["transition"] = "cut"
+    flashy = [ev for ev in shots if ev["onset"] == "gradual" and flash_shape(ev.get("between"))]
+    need = set().union(*[across_window(M["pts"], ev) for ev in flashy])
+    G = cell_frames(video, need, C, R, tmp) if need else None
+    for ev in flashy if G else []:
+        s, e = ev["span_frames"]
+        d = cell_change(G[s - 1], G[e], C)
+        u = usual_change_across(M, G, s, e, ev["peak_frame"])
+        mask = [x >= CELL_FLOOR and x >= CELL_JUMP_X * b for x, b in zip(d, u)]
+        kind, frac, box = classify(mask, C, R, info["width"], info["height"])
+        ev["changed_across"] = round(frac, 2)
+        if kind != "cut":  # the same framing came back
+            part = sum(d[k] for comp in components(mask, C, R) if len(comp) >= 2 for k in comp) / len(d)
+            ev["kind"] = flash_shape(ev["between"])
+            ev["box"] = box if part >= FLASH_PART_MIN else None
+            del ev["transition"]
+    grad = [ev for ev in shots if ev["kind"] == "cut" and ev["onset"] == "gradual"]
+    for ev in grad if F else []:
+        s, e = ev["span_frames"]
+        flat = []
+        for k in range(s - 1, e + 1):
+            p = F[k]
+            y = [0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2] for i in range(0, len(p), 3)]
+            spread = statistics.pstdev(y)
+            if spread <= FADE_FLAT:
+                row = {"t": round(M["pts"][k], 3), "frame": k, "spread": round(spread, 1)}
+                if len(means) == len(M["pts"]) and means[k] is not None:
+                    row["luma"] = round(means[k][0])
+                flat.append(row)
+        res = [mix_residual(F[s - 1], F[k], F[e]) for k in range(s, e)]
+        if flat or any(r["vs_before"] == r["vs_after"] != "same" for r in ev.get("between", [])):
+            ev["transition"] = "fade"
+            if flat:
+                ev["flat_frames"] = flat
+        elif res and None not in res and max(res) <= BETWEEN_MIX:
+            ev["transition"] = "dissolve"
+            ev["mix_residual_max"] = round(max(res), 2)
+
+
+def picture_change_frames(events):
+    """The first frame of every whole-picture change: each shot change, and each flash or dip, which
+    starts no shot but changes the picture behind a caption as a cut does (the `text` command's cuts)."""
+    return sorted(ev["frame"] for ev in events if ev["kind"] in ("cut",) + FLASHES)
+
+
+def flat_line(r):
+    """One measured sentence about a frame of one level in a fade, for the summary."""
+    luma = f", mean luma {r['luma']}" if "luma" in r else ""
+    return f"frame {fmt_t(r['t'])} #{r['frame']} is nearly one level all over (luma spread {r['spread']} of 255{luma})"
 
 
 def still_share(grid, frames):
@@ -437,7 +635,7 @@ def text_regions(M, events, base, info):
     pts, grid, C, R = M["pts"], M["grid"], M["cols"], M["rows"]
     skip = set()
     for ev in events:
-        if ev["kind"] in ("cut", "panel"):
+        if ev["kind"] in ("cut", "panel") + FLASHES:
             a, b = ev["span_frames"]
             skip.update(range(a - 1, b + 2))
     counts = [0] * (C * R)

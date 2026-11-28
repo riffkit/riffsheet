@@ -7,6 +7,7 @@ import statistics
 from .constants import CELL_FLOOR, CELL_JUMP_X, EXACT_T, HOLD_T, STEP_X, STILL_LOCKED
 from .layers import LAYER_MAX_W, layer_frames, layer_line, layer_style, style_not_measured, trust_styles
 from .media import decode_rgb, extract_cells, run
+from .picture import picture_change_frames
 from .scandir import frames_between, load_dir, parse_box, record_followup, scratch_dir
 from .sheets import cell_dims, compose, label_fs, report_images, wrap
 from .transcript import join_words, words_in
@@ -563,7 +564,7 @@ def cmd_text(a):
         sel,
         len(pts),
         tmp,
-        cuts=[sh["frames"][0] for sh in idx["shots"][1:]],
+        cuts=picture_change_frames(idx["events"]),
         moving_frames={
             i
             for sh in idx["shots"]

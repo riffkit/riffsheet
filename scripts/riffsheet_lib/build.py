@@ -6,7 +6,7 @@ import re
 import sys
 
 from . import FORMAT_VERSION, util
-from .audio import sound_at_picture, sound_at_summary
+from .audio import PLURALS, change_noun, sound_at_picture, sound_at_summary
 from .capabilities import sound_line, stage_lines, stages_of, untested_lines
 from .constants import (
     DESCENDERS,
@@ -31,6 +31,7 @@ from .details import (
 )
 from .hearing import HEARD_ABOUT, hearing_state, listen_clips
 from .layers import _near
+from .picture import FLASHES
 from .report import fix_articles, report_md
 from .scandir import load_dir
 from .schema import ANALYSIS_SCHEMA, validate
@@ -110,6 +111,8 @@ class Judgment:
         if m and m.group(1) in self.shots:
             sh = self.shots[m.group(1)]
             return sh["end"] if m.group(2) else sh["start"]
+        if m:  # shots are numbered by the scan: a judgment written for another scan can name one it lacks
+            die(f"{what}: time '{v}' names no shot of this scan (it has S1-S{len(self.shots)}); give seconds")
         try:
             return float(v)
         except ValueError:
@@ -257,6 +260,8 @@ class BuildState:
         self.jj, self.views = jj, views or {}
         self.dur = idx["facts"]["duration_video_s"]
         self.cuts = [sh["start"] for sh in idx["shots"][1:]]
+        self.cut_word = {sh["start"]: sh.get("in_by", "cut") for sh in idx["shots"][1:]}  # cut, fade, dissolve
+        self.flashes = [(e["t"], e["kind"]) for e in idx["events"] if e["kind"] in FLASHES]  # no new shot
         self.problems, self.warnings = [], []
         self.confirmed, self.unconfirmed = [], []  # unconfirmed: statements without a confirming view
         self.vsegs, self.line_facts = [], []
@@ -286,6 +291,14 @@ class BuildState:
     def boundaries(self):
         return [p["window"][0] for p in self.psegs[1:]]
 
+    def changes_at(self, times, word="cut", at=""):
+        """Shot changes at these times in words: `word` and the times when all are cuts ("cut 2.000,
+        4.000"), else each with its own word ("fade 4.250, cut 6.375"); `at` goes after each word."""
+        ws = [self.cut_word.get(c, "cut") for c in times]
+        if all(w == "cut" for w in ws):
+            return f"{word}{at} " + ", ".join(fmt_t(c) for c in times)
+        return ", ".join(f"{w}{at} {fmt_t(c)}" for w, c in zip(ws, times))
+
     def person_ids(self):
         return {e["id"] for e in self.ents if e["kind"] in ("person", "source_image")}
 
@@ -311,7 +324,7 @@ def sentence_pause_warnings(k, a_, ws):
     return out
 
 
-def line_fact(k, ws, pace, crosses, low, text, doubt, span):
+def line_fact(k, ws, pace, crossing, low, text, doubt, span):
     """The LINES row `build` prints for one spoken line."""
     return (
         f"  vs{k} {fmt_t(ws[0]['start'])}–{fmt_t(ws[-1]['end'])} {pace['per_s']} {pace['unit']}/s "
@@ -319,9 +332,9 @@ def line_fact(k, ws, pace, crosses, low, text, doubt, span):
         + (f", {pace['trend']}" if pace["trend"] and pace["trend"] != "even" else "")
         + (f", pauses {pace['pauses_over_0_4s']}" if pace["pauses_over_0_4s"] else "")
         + (
-            f", crosses cut {', '.join(fmt_t(c) for c in crosses)}: its [voice:vs{k}] goes in the "
-            f"segment holding {fmt_t(ws[0]['start'])}, where it starts"
-            if crosses
+            f", crosses {crossing}: its [voice:vs{k}] goes in the segment holding {fmt_t(ws[0]['start'])}, "
+            "where it starts"
+            if crossing
             else ""
         )
         + (f", low-prob: {' '.join(low)}" if low else "")
@@ -372,7 +385,7 @@ def build_lines(s):
         if low:
             notes.append("low-probability words: " + ", ".join(low))
         if crosses:
-            notes.append("line runs across cut(s) at " + ", ".join(fmt_t(c) for c in crosses))
+            notes.append("line runs across " + s.changes_at(crosses, "cut(s)", " at"))
         if ln.get("uncertain"):
             notes.append("uncertain: " + "; ".join(ln["uncertain"]))
         if notes:
@@ -385,7 +398,8 @@ def build_lines(s):
         tm = s.idx.get("transcript_meta") or {}
         doubts = [t for t in tm.get("lines", []) if t["i"] in {w["seg"] for w in ws} and speech_doubt(t, tm)]
         doubt = speech_doubt(max(doubts, key=lambda t: t["no_speech_prob"]), tm) if doubts else None
-        s.line_facts.append(line_fact(k, ws, pace, crosses, low, seg["text"], doubt, f"{a_}-{b_}"))
+        crossing = s.changes_at(crosses) if crosses else ""
+        s.line_facts.append(line_fact(k, ws, pace, crossing, low, seg["text"], doubt, f"{a_}-{b_}"))
     s.speaking = speaking_mode(s.vsegs)
 
 
@@ -765,7 +779,8 @@ def build_prose(s):
         ):
             if val:
                 tags[lab] = val
-        meas = [f"cut at {mmss(c)}" for c in s.cuts if t0 - EDGE_TOL_S <= c <= t1 + EDGE_TOL_S]
+        changes = sorted([(c, s.cut_word[c]) for c in s.cuts] + s.flashes)
+        meas = [f"{w} at {mmss(c)}" for c, w in changes if t0 - EDGE_TOL_S <= c <= t1 + EDGE_TOL_S]
         meas += [
             f"{e['type']} {e['db']} dB at {mmss(e['t'])}"
             for e in (s.idx.get("audio") or {}).get("events", [])
@@ -1083,14 +1098,17 @@ def named_in(t, text):
 
 
 def check_cuts_named(s):
-    """Every cut is a segment boundary or is named in its segment."""
+    """Every shot change (cut, fade or dissolve) is a segment boundary or is named in its segment; a flash
+    or dip over one framing starts no shot and need not be."""
     bounds = s.boundaries()
     for c in s.cuts:
         if any(abs(c - b) <= BOUNDARY_TOL_S for b in bounds):
             continue
         seg = s.segment_at(c)
         if seg and not named_in(c, seg["text"]):
-            s.problems.append(f"cut at {fmt_t(c)} is neither a segment boundary nor named ({mmss(c)}) in its segment")
+            s.problems.append(
+                f"{s.cut_word[c]} at {fmt_t(c)} is neither a segment boundary nor named ({mmss(c)}) in its segment"
+            )
 
 
 def check_panel_changes_named(s):
@@ -1337,8 +1355,9 @@ def music_words(s):
 
 
 def sound_at_picture_doc(s):
-    """Which cuts and caption appearances a sound event falls on, as scan measured for the cuts and the
-    same way for each caption's measured on time (tool-measured: times only, not what the sound is)."""
+    """Which shot changes, flashes and dips, and caption appearances a sound event falls on, as scan
+    measured for the picture changes and the same way for each caption's measured on time (tool-measured:
+    times only, not what the sound is)."""
     sc, au = s.idx.get("sound_at_cuts"), s.idx.get("audio")
     if not sc or not au:
         return None
@@ -1348,16 +1367,28 @@ def sound_at_picture_doc(s):
         if e["kind"] == "subtitle" and e.get("_src", {}).get("time_range") == "measured"
     ]
     cap = sound_at_picture(caps, au["events"], sc["tolerance_s"], sc["duration_s"])
-    return {
+    doc = {
         "tolerance_s": sc["tolerance_s"],
         "peaks_and_rises": sc["rises"],
-        "cuts": {"summary": sound_at_summary(sc), "by_chance": sc["by_chance"], "changes": sc["changes"]},
-        "captions": {
-            "summary": sound_at_summary(cap, "caption appearances"),
-            "by_chance": cap["by_chance"],
-            "changes": cap["changes"],
+        "cuts": {
+            "summary": sound_at_summary(sc, change_noun(sc["changes"], "cuts", "shot changes")),
+            "by_chance": sc["by_chance"],
+            "changes": sc["changes"],
         },
     }
+    fl = sc.get("flashes")
+    if fl is not None:
+        doc["flashes"] = {
+            "summary": sound_at_summary(fl, change_noun(fl["changes"], "flashes or dips", "flashes and dips")),
+            "by_chance": fl["by_chance"],
+            "changes": fl["changes"],
+        }
+    doc["captions"] = {
+        "summary": sound_at_summary(cap, "caption appearances"),
+        "by_chance": cap["by_chance"],
+        "changes": cap["changes"],
+    }
+    return doc
 
 
 def analysis_of(s, d, out_dir):
@@ -1515,11 +1546,27 @@ def cmd_build(a):
         sys.exit(EXIT_REFUSED)
 
 
+def changes_line(idx):
+    """The build sheet's picture changes: the shot changes by kind (cuts, fades, dissolves), then the
+    flashes and dips, which start no shot."""
+    at = {}
+    for sh in idx["shots"][1:]:
+        at.setdefault(sh.get("in_by", "cut"), []).append(sh["start"])
+    for e in idx["events"]:
+        if e["kind"] in FLASHES:
+            at.setdefault(e["kind"], []).append(e["t"])
+    out = "cuts at " + (", ".join(fmt_t(c) for c in at.get("cut", [])) or "none")
+    for k in ("fade", "dissolve") + FLASHES:
+        if at.get(k):
+            out += f"; {PLURALS[k]} at " + ", ".join(fmt_t(c) for c in at[k])
+    return out + (" (a flash or dip starts no shot)" if any(at.get(k) for k in FLASHES) else "")
+
+
 def build_sheet(d, idx, words, cuts):
     """Without a judgment file: the measured facts the judgment is written against."""
     tm = idx.get("transcript_meta") or {}
     print(f"build sheet for {d} (no judgment file given: nothing written)")
-    print(f"duration {idx['facts']['duration_video_s']} s; cuts at " + (", ".join(fmt_t(c) for c in cuts) or "none"))
+    print(f"duration {idx['facts']['duration_video_s']} s; " + changes_line(idx))
     if not words:
         st = stages_of(idx)["speech_recognition"]
         if st["state"] == "ran":
@@ -1535,7 +1582,7 @@ def build_sheet(d, idx, words, cuts):
             print("TRANSCRIPT: " + line)
         print(
             f"WORDS language {tm.get('language')}: index:word@start (seconds), '?' = probability < 0.5, "
-            f"'|gap|' = pause of {LINE_PAUSE_S} s or more, '✂' = cut (a line of yours that crosses one: its "
+            f"'|gap|' = pause of {LINE_PAUSE_S} s or more, '✂' = a new shot (a line of yours that crosses one: its "
             f"[voice:X] goes in the segment where its first word starts). Lines L0, L1 ... are the transcriber's, "
             f"not yours (`mouth --line N` takes N; `mouth --words A-B` takes one of your own lines). PACE "
             f"below gives the measured band for each sentence as the transcript punctuates it"

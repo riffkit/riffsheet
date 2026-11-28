@@ -136,6 +136,24 @@ class SoundAtPicture(unittest.TestCase):
         self.assertTrue(audio.sound_at_summary(res).startswith("2 of 4 cuts land on a loudness peak or rise"))
         self.assertEqual(audio.sound_at_summary(audio.sound_at_picture([], events, 0.043, 10.0)), "no cuts to compare")
 
+    def test_changes_named_by_kind(self):
+        """A summary line names its changes for what they are: a fade or a flash is not counted as a cut."""
+
+        def named(*kinds, empty="cuts", mixed="shot changes"):
+            return audio.change_noun([{"kind": k} for k in kinds], empty, mixed)
+
+        self.assertEqual(named("cut", "cut"), "cuts")
+        self.assertEqual(named("fade"), "fades")
+        self.assertEqual(named("fade", "cut", "dissolve", "cut"), "shot changes (2 cuts, 1 fade, 1 dissolve)")
+        self.assertEqual(named(), "cuts")
+        self.assertEqual(
+            named("dip", "flash", empty="flashes or dips", mixed="flashes and dips"),
+            "flashes and dips (1 flash, 1 dip)",
+        )
+        changes = [{"id": "E1", "kind": "fade", "span": [1.0, 1.1]}]
+        res = audio.sound_at_picture(changes, [ev("peak", 1.05)], 0.043, 10.0)
+        self.assertTrue(audio.sound_at_summary(res, named("fade")).startswith("1 of 1 fades land on a loudness peak"))
+
     def test_chance_baseline(self):
         # 19 rises, one every 0.5 s over 10 s, tolerance 0.05 s: a moment is within reach of one on 0.1 s
         # around each, so 3 changes land on one 3 x 19 x 0.1 / 10 times by chance (the drop does not count)
