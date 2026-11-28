@@ -373,13 +373,13 @@ def pause_verdict(db, words):
                 pauses.append([round(g0, 2), round(g1, 2), round(fl, 1), kind])
     n = len(pauses)
     ns = sum(1 for p in pauses if p[3] == "silent")
-    nc = sum(1 for p in pauses if p[3] == "continues")
-    res = {"speech_db": round(sp, 1), "pauses": pauses, "silent": ns, "continues": nc}
+    n_cont = sum(1 for p in pauses if p[3] == "continues")
+    res = {"speech_db": round(sp, 1), "pauses": pauses, "silent": ns, "continues": n_cont}
     if n < 3:
         res["verdict"] = "too_few_pauses"
-    elif nc == 0 and ns * 2 >= n:
+    elif n_cont == 0 and ns * 2 >= n:
         res["verdict"] = "no_continuous_bed"
-    elif nc * 2 >= n:
+    elif n_cont * 2 >= n:
         res["verdict"] = "something_continues"
     else:
         res["verdict"] = "unclear"
