@@ -171,7 +171,11 @@ The tool itself uses no network (except the speech-model download you ask for), 
 
 ## Requirements
 
-- ffmpeg and ffprobe, version 7 or newer, on your `PATH` (`brew install ffmpeg` on macOS, your package manager on Linux).
+- ffmpeg and ffprobe, version 7 or newer, built with freetype (the labels on every sheet use its `drawtext` filter), on your `PATH`. On Linux, use your package manager (Debian's and Ubuntu's ffmpeg have it). On macOS, Homebrew's `ffmpeg` formula lacks it: install `ffmpeg-full`, which Homebrew keeps out of its own `bin` folder (keg-only), and put its `bin` folder first on your `PATH`, as the second line does in the startup file of zsh, the macOS shell; then open a new terminal and start your agent again:
+  ```
+  brew install ffmpeg-full
+  echo 'export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"' >> ~/.zshrc
+  ```
 - Python 3.9 or newer. The tool itself uses only the standard library.
 - For spoken words (optional): a word-timed transcript. The tool's own path is the `faster-whisper` package and its `small` speech model; your agent may use another recognizer, or a transcript you supply in the same format, and the riffsheet then says what made it. `python3 -I scripts/riffsheet.py check`, run in the skill's folder, says whether they are on this machine, what they would cost (the package about 64 MB to download and 207 MB on disk, measured on macOS; the model 486 MB, once) and prints the commands that set them up in a virtual environment of their own, `~/.riffsheet/venv`, leaving your system Python as it is, and the commands that remove them. The tool never downloads the model on its own: `transcribe` fetches it only with `--download`, into the usual Hugging Face cache. Your agent asks you before any of this. Without speech recognition the analysis still covers everything visual and says that the speech was not transcribed.
 

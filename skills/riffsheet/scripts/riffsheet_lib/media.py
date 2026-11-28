@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 
 from .constants import FFMPEG_MIN_MAJOR
 from .util import _box_px, die, write_text
@@ -19,6 +20,13 @@ def set_timeout(seconds):
     """The per-call limit, raised once a video's duration is known (run_timeout_for)."""
     global RUN_TIMEOUT
     RUN_TIMEOUT = seconds
+
+
+def drawtext_needs():
+    """What the drawtext filter (it labels every sheet) needs of an ffmpeg build, in one clause; on macOS with
+    the Homebrew formula that has it, since Homebrew's ffmpeg formula is built without freetype."""
+    mac = ", as Homebrew's ffmpeg-full formula is on macOS and its ffmpeg formula is not"
+    return "drawtext needs ffmpeg built with freetype" + (mac if sys.platform == "darwin" else "")
 
 
 def _check_exe(exe):

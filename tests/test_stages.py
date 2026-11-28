@@ -120,6 +120,25 @@ class Check(unittest.TestCase):
         for f in caps.FFMPEG_FILTERS:
             self.assertRegex(src, r"[\"',;\]\[ ]%s[=,;\[\"]" % re.escape(f), f)
 
+    def test_a_missing_drawtext_says_what_the_build_lacks(self):
+        """An ffmpeg without drawtext (as Homebrew's ffmpeg formula is built) is told what it lacks: freetype."""
+        fake = tempfile.mkdtemp(prefix="riffsheet-ffmpeg-", dir=clips.WORK)
+        listed = "".join(f" ... {f} V->V x\n" for f in caps.FFMPEG_FILTERS if f != "drawtext")
+        with open(os.path.join(fake, "ffmpeg"), "w", encoding="utf-8") as f:
+            # its -version line, or its -filters list after the --- line, without drawtext
+            script = ["#!/bin/sh", 'case "$*" in', "*-version*) echo 'ffmpeg version 8.0';;"]
+            f.write("\n".join(script + [f"*) printf ' ---\\n{listed}';;", "esac", ""]))
+        os.chmod(os.path.join(fake, "ffmpeg"), 0o755)
+        os.symlink(shutil.which("ffprobe"), os.path.join(fake, "ffprobe"))
+        r = cs("check", "--json", env=dict(os.environ, PATH=fake + os.pathsep + os.environ["PATH"]))
+        ok(self, r)
+        ff = json.loads(r.stdout)["ffmpeg"]
+        self.assertEqual((ff["state"], ff["filters_missing"]), ("missing", ["drawtext"]))
+        why = "this ffmpeg lacks the filter(s) drawtext: drawtext needs ffmpeg built with freetype"
+        if sys.platform == "darwin":
+            why += ", as Homebrew's ffmpeg-full formula is on macOS and its ffmpeg formula is not"
+        self.assertEqual(ff["problems"], [why])
+
 
 class Stages(unittest.TestCase):
     """Every optional stage ends ran, failed or not_run, and the riffsheet says so."""

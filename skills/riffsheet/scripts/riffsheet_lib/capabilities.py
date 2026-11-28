@@ -22,13 +22,13 @@ import sys
 from . import VERSION, util
 from .constants import FFMPEG_MIN_MAJOR
 from .hearing import SYNTHESIZERS, synthesizer
-from .media import probe
+from .media import drawtext_needs, probe
 from .transcript import TRANSCRIBE_MODEL
 from .util import this_python
 
 # Every ffmpeg filter (and the one lavfi source, color) the tool's commands use. A build of ffmpeg without
 # one of them fails on the command that needs it, so `check` names any that are missing. drawtext is the
-# one most often missing: it needs ffmpeg built with freetype.
+# one most often missing: it needs ffmpeg built with freetype, which Homebrew's ffmpeg formula is not.
 FFMPEG_FILTERS = (
     "ametadata",
     "aresample",
@@ -129,7 +129,11 @@ def ffmpeg_status():
         have = {ln.split()[1] for ln in lines[start:] if len(ln.split()) > 1}
         out["filters_missing"] = [f for f in FFMPEG_FILTERS if f not in have]
         if out["filters_missing"]:
-            problems.append("this ffmpeg lacks the filter(s) " + ", ".join(out["filters_missing"]))
+            problems.append(
+                "this ffmpeg lacks the filter(s) "
+                + ", ".join(out["filters_missing"])
+                + (": " + drawtext_needs() if "drawtext" in out["filters_missing"] else "")
+            )
     out["state"] = "missing" if problems else "ready"
     out["problems"] = problems
     return out

@@ -173,7 +173,11 @@ Swap 还能换的其他东西，例如外套的颜色，或者同时换衣服和
 
 ## 环境要求
 
-- ffmpeg 和 ffprobe，版本 7 或更新，放在 `PATH` 上（macOS 上用 `brew install ffmpeg`，Linux 上用你的包管理器）。
+- ffmpeg 和 ffprobe，版本 7 或更新，编译时带 freetype（每张图上的标注要用它的 `drawtext` 滤镜），放在 `PATH` 上。Linux 上用你的包管理器（Debian 和 Ubuntu 的 ffmpeg 都带）。macOS 上 Homebrew 的 `ffmpeg` formula 不带：请安装 `ffmpeg-full`。Homebrew 不把它放进自己的 `bin` 文件夹（keg-only），所以要把它的 `bin` 文件夹放到 `PATH` 最前面，第二行就是把这一步写进 macOS 的 shell（zsh）的启动文件；然后打开一个新终端，重新启动你的 agent：
+  ```
+  brew install ffmpeg-full
+  echo 'export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"' >> ~/.zshrc
+  ```
 - Python 3.9 或更新版本。工具本身只用标准库。
 - 识别说出的话（可选）：一份带词时间的转写。工具自带的做法是 `faster-whisper` 包和它的 `small` 语音模型；agent 也可以用别的识别器，或者用你提供的同样格式的转写，riffsheet 会写明转写是怎么来的。在技能文件夹里运行 `python3 -I scripts/riffsheet.py check`，它会告诉你它们在不在这台电脑上、要花多少（包约 64 MB 下载、占 207 MB 磁盘，在 macOS 上测得；模型 486 MB，只下载一次），并打印把它们装进单独虚拟环境 `~/.riffsheet/venv` 的命令（不改动系统自带的 Python），以及删除它们的命令。工具从不自行下载模型：`transcribe` 只有加上 `--download` 才会下载，存在通常的 Hugging Face 缓存里。agent 在做这些之前会先问你。没有语音识别时，分析照样覆盖所有画面内容，并写明说出的话没有转写。
 

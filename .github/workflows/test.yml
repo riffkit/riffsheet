@@ -50,8 +50,12 @@ jobs:
           sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng
       - name: ffmpeg (macOS)
         if: runner.os == 'macOS'
-        run: brew install ffmpeg
-      - run: ffmpeg -version | head -1
+        # Homebrew's ffmpeg formula is built without freetype, so it has no drawtext, which labels every sheet;
+        # ffmpeg-full has it and is keg-only, so its bin folder goes first on the PATH of the later steps
+        run: |
+          brew install ffmpeg-full
+          echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
+      - run: command -v ffmpeg && ffmpeg -version | head -1
       - name: speech synthesizer
         run: command -v say || espeak-ng --version
       - run: python -I skills/riffsheet/scripts/riffsheet.py --version

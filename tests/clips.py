@@ -522,7 +522,8 @@ def setUpModule():
     filters = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True).stdout
     for f in ("drawtext", "life", "testsrc2", "smptehdbars"):
         if not re.search(r"\s%s\s" % f, filters):
-            raise skip(f"this ffmpeg lacks the {f} filter needed to draw the test clips")
+            why = ": " + riffsheet_lib.media.drawtext_needs() if f == "drawtext" else ""
+            raise skip(f"this ffmpeg lacks the {f} filter needed to draw the test clips{why}")
     WORK = os.path.join(tempfile.mkdtemp(prefix="riffsheet-test-"), "clips l'été")
     os.makedirs(WORK)
     make_clips()

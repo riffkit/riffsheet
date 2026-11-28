@@ -5,7 +5,7 @@ import os
 import re
 
 from .constants import FONT_CANDIDATES, MAX_PIXELS, MAX_SIDE, PAD
-from .media import concat_q, fq, run
+from .media import concat_q, drawtext_needs, fq, run
 from .transcript import is_wide
 from .util import die, write_text
 
@@ -180,7 +180,10 @@ def compose(cells, cell_w, cell_h, n_lines, out_prefix, tmp, grid=False, cols_hi
             ]
         )
         if r.returncode != 0:
-            die("compose failed: " + r.stderr.decode()[-600:])
+            err = r.stderr.decode()[-600:]
+            if "No such filter: 'drawtext'" in err:
+                err = err.rstrip() + ". " + drawtext_needs()
+            die("compose failed: " + err)
         w, h = image_size(out)
         if w > MAX_SIDE or h > MAX_SIDE or w * h > MAX_PIXELS:
             die(f"internal: {out} is {w}x{h}, over the cap")

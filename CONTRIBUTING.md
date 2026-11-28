@@ -4,7 +4,7 @@ Bug reports and fixes are welcome. Please open an issue first for a larger chang
 
 ## Running the tests
 
-You need Python 3.9 or newer and ffmpeg 7 or newer built with libx264, freetype (the `drawtext` filter) and the lavfi test sources; the tests draw their own clips, so there are no video files in the repository. From the repository root:
+You need Python 3.9 or newer and ffmpeg 7 or newer built with libx264, freetype (the `drawtext` filter) and the lavfi test sources (on macOS, Homebrew's `ffmpeg-full`, put first on your `PATH` as the README says; its `ffmpeg` has no freetype); the tests draw their own clips, so there are no video files in the repository. From the repository root:
 
 ```
 RIFFSHEET_REQUIRE_FFMPEG=1 python3 -B -m unittest
