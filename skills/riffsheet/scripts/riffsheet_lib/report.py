@@ -157,6 +157,20 @@ def report_md(idx, A, J):
     title = os.path.splitext(os.path.basename(idx["video"]))[0]
     n_lines = len(A["audio"]["voice_segments"])
     L = [f"# {title}", "", headline(m, len(idx["shots"]), n_lines)]
+    music = A["_local"].get("dropped_as_music") or []
+    if music:  # words the agent judged not speech (music_words): the line above rests on that judgment
+        ws = idx.get("_words") or []
+        told = []
+        for x in music:
+            a_, _, b_ = str(x["words"]).partition("-")
+            span = f"{mmss(ws[int(a_)]['start'])}–{mmss(ws[int(b_ or a_)]['end'])}"
+            why = _sentence(x.get("why"))
+            told.append(f"“{x['text']}” ({span})." + (f" Its reason: {why}" if why else ""))
+        L += [
+            "",
+            "**Set aside as not speech.** The agent judged these words, which the speech recognizer returned, not to "
+            "be speech, so no spoken line holds them: " + " ".join(told),
+        ]
     hearing = A["_local"].get("hearing")
     if hearing and hearing["state"] != "no_audio_track":  # what the sound is: heard, or not judged and why
         L += ["", "**Sound.** " + sound_line(hearing)]

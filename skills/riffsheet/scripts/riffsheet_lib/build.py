@@ -1299,8 +1299,11 @@ def build_metadata(s):
         "_src": {
             "duration_seconds": "measured",
             # with the speech not transcribed nothing measured whether anyone speaks: "none" only means
-            # that the analysis has no spoken lines
-            "speaking_mode": "cannot_judge_locally" if speech_unknown(s) else "measured",
+            # that the analysis has no spoken lines; with words set aside as not speech (music_words) the
+            # value rests on the agent's judgment of them
+            "speaking_mode": (
+                "cannot_judge_locally" if speech_unknown(s) else "inferred" if J.get("music_words") else "measured"
+            ),
             "video_format": "seen" if J.get("video_format") else "default",
             "language": "seen" if J.get("language") else "measured",
         },

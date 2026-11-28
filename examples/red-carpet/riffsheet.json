@@ -177,7 +177,7 @@
   "speaking_mode": "none",
   "_src": {
    "duration_seconds": "measured",
-   "speaking_mode": "measured",
+   "speaking_mode": "inferred",
    "video_format": "seen",
    "language": "seen"
   }

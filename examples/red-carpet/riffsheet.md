@@ -2,6 +2,8 @@
 
 12.042 s · 3 shots · one picture at a time · no speech · on-screen text in en
 
+**Set aside as not speech.** The agent judged these words, which the speech recognizer returned, not to be speech, so no spoken line holds them: “구독과 좋아요 부탁드립니다!” (00:06.0–00:07.2). Its reason: Not taken as speech. Her lips stay closed in a smile through every frame from 5.92 to 6.33 s while the recognizer places its first word (mouth view, every frame), and her face is too small to read for the rest; the words are Korean while the only on-screen text is English; they sit inside continuous sound with no word under it (0.0-6.0 s at -18 dB, 7.3-12.1 s at -14 dB), the first word has probability under 0.5 and the last two share one start time. Whether this is a sung lyric, a voice in the track or a misrecognition of music cannot be judged without hearing.
+
 **Sound.** Not judged: no hearing check was taken for this analysis. Nothing in this file that says what the sound is was heard: `build` lists each such statement it finds (music, a song, a sound effect, a tone of voice and like words) as an open check. Times and loudness are measured by the tool.
 
 Sound and picture (measured times, not what the sound is): 2 of 2 shot changes (1 cut, 1 fade) land on a loudness peak or rise (within 0.052 s); about 0.5 would by chance, with 17 peaks and rises in 12.0 s; 2 of 2 flashes land on a loudness peak or rise (within 0.052 s); about 0.5 would by chance, with 17 peaks and rises in 12.0 s; 0 of 1 caption appearances land on a loudness peak or rise (within 0.052 s); about 0.1 would by chance, with 17 peaks and rises in 12.0 s.

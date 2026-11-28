@@ -276,7 +276,9 @@ ANALYSIS_SCHEMA = {
                     "enum": ["none", "on_camera", "voiceover", "mixed"],
                     "description": "from the spoken lines; none with _src.speaking_mode cannot_judge_locally means "
                     "the speech was not transcribed (_local.stages says why): the analysis has no spoken lines, "
-                    "and whether anyone speaks is not known",
+                    "and whether anyone speaks is not known; _src.speaking_mode inferred means the agent set words "
+                    "the transcript holds aside as not speech (_local.dropped_as_music), and the value rests on "
+                    "that judgment",
                 },
                 "_src": _SRC,
             },

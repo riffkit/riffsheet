@@ -366,6 +366,31 @@ class PossiblyNotSpeech(unittest.TestCase):
             r.stdout,
         )
         self.assertNotIn("no_speech", read(os.path.join(out, "riffsheet.json")))  # printed, not recorded
+        self.assertEqual(
+            json.loads(read(os.path.join(out, "riffsheet.json")))["metadata"]["_src"]["speaking_mode"], "measured"
+        )
+        self.assertNotIn("Set aside as not speech", read(os.path.join(out, "riffsheet.md")))
+
+        # the same words set aside as not speech: riffsheet.md names them with the agent's reason, and
+        # speaking_mode rests on that judgment
+        def set_aside(j):
+            j["lines"] = []
+            j["music_words"] = [{"words": "0-1", "why": "flagged POSSIBLY NOT SPEECH at 0.41, and no face is in frame"}]
+            j["captions"][0]["voice_anchor"] = None
+            j["segments"][1]["text"] = "Bars stand still; a hard cut at 00:04.0."
+
+        r, out = clips.build_judgment(d, clips.caption_ids(d), "doubted set aside", edit=set_aside)
+        ok(self, r)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        self.assertEqual((A["metadata"]["speaking_mode"], A["metadata"]["_src"]["speaking_mode"]), ("none", "inferred"))
+        md = read(os.path.join(out, "riffsheet.md")).split("\n")
+        self.assertIn(" · no speech · ", md[2])
+        self.assertRegex(
+            md[4],
+            r"^\*\*Set aside as not speech\.\*\* The agent judged these words, which the speech recognizer returned, "
+            r"not to be speech, so no spoken line holds them: “[^”]+” \(00:02\.3–00:03\.4\)\. Its reason: Flagged "
+            r"POSSIBLY NOT SPEECH at 0\.41, and no face is in frame\.$",
+        )
         # under the threshold, or from a recognizer that gives no such estimate: nothing is printed
         ok(self, fake_transcribe(t, no_speech=0.011))
         r = cs("scan", CLIPS["main"], "--out", d, "--transcript", t)
