@@ -66,7 +66,11 @@ def main(argv=None, entry=None):
     p.add_argument("--model-dir", help="model cache folder (default: the Hugging Face cache)")
     p.add_argument("--download", action="store_true", help="allow fetching the model over the network")
     p.add_argument("--language", help="language code; default: detected")
-    p.add_argument("--hint", help="names and terms read on screen (brand, product, key terms), to bias spelling")
+    p.add_argument(
+        "--hint",
+        help="words written on screen, to bias spelling: names and terms (brand, product), or the whole text "
+        "of the captions that transcribe lines",
+    )
     p.add_argument("--compare", help="an earlier transcript JSON: print the words that differ")
     p.set_defaults(fn=cmd_transcribe)
     p = sub.add_parser("scan", help="measure + default pictures")

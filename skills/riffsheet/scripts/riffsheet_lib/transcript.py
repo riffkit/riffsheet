@@ -63,10 +63,10 @@ def _is_prob(x):
 
 
 # A transcript line whose no-speech probability is this or more is flagged POSSIBLY NOT SPEECH. The value is
-# the recognizer's own estimate that the stretch it decoded the line from holds no speech: faster-whisper, as
-# openai-whisper, computes it once per decode window of up to 30 s and gives it to every segment of that
-# window, so it rates the window (in a short video often all of it), not the line, and words over music in a
-# window that also holds speech carry the speech's low value (0.04 on 26 such words, measured). Its own
+# the recognizer's own estimate that the stretch it decoded the line from holds no speech: faster-whisper
+# computes it once per decode window of up to 30 s and gives it to every segment of that window, so it rates
+# the window (in a short video often all of it), not the line, and words over music in a window that also
+# holds speech carry the speech's low value (0.04 on 26 such words, measured). Its own
 # cutoff, 0.6 (no_speech_threshold), skips the whole window as silence only when the window also decoded with
 # an average log probability under -1.0, so the windows it returns are under 0.6 or were decoded confidently:
 # the phrase it returned over music where nobody speaks measured 0.41 (small model), under that cutoff. Clear
