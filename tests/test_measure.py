@@ -528,6 +528,36 @@ class CaptionGapAndEndCard(unittest.TestCase):
             self.assertEqual((g["params"]["x_ratio"], g["params"]["width_ratio"]), (0.2, 0.6))
 
 
+class CaptionLeavingOverAPictureOfItsGray(unittest.TestCase):
+    """A caption that leaves over a moving picture close to its own gray moves most of its strokes by less
+    than the change threshold, yet they stop holding to within compression noise: it left there. Seen on
+    red-carpet, where the caption left over a light shoe sole 5 frames before the state ended."""
+
+    def test_off_time_where_the_strokes_stop_holding(self):
+        clip = os.path.join(clips.WORK, "caption over its gray.mp4")
+        font = riffsheet_lib.sheets.font_path()
+        fo = f"fontfile={riffsheet_lib.media.fq(font)}:" if font else ""
+        # 3 s of light noise (every pixel changes every frame) with a still flat band y 340-349 (a still
+        # part of the picture, which the state's picture-held layer then mostly is), and a white caption
+        # with a thin gray border on frames 0-44 (0.000-1.500 s), a hair fainter on frame 20 so that it does
+        # not hold exactly through the whole state: at frame 45 a quarter of its strokes change by more than
+        # 40 levels, and nearly none hold
+        ff(
+            "-f", "lavfi", "-i", f"color=c=0xE0E0E0:s={W}x{H}:r={FPS}:d=3",
+            "-vf", f"noise=alls=32:allf=t,drawbox=x=0:y=340:w=iw:h=10:color=0xC8C8C8:t=fill,"
+            f"drawtext={fo}text=gone soon:fontsize=40:fontcolor=white:borderw=1:bordercolor=0x606060:"
+            "alpha='if(eq(n,20),0.96,1)':x=(w-tw)/2:y=300:enable='between(n,0,44)',format=yuv420p",
+            "-c:v", "libx264", "-crf", "18", clip,
+        )  # fmt: skip
+        d = os.path.join(clips.WORK, "scan caption over its gray")
+        r = cs("scan", clip, "--out", d)
+        ok(self, r)
+        ok(self, cs("text", d, "--box", "0.05,0.42,0.95,0.56", "--name", "cap"))
+        with open(os.path.join(d, "look", "cap.json"), encoding="utf-8") as f:
+            st = json.load(f)["states"]
+        self.assertEqual((st[0]["on"], st[0]["off"]), (0.0, 1.5), st)  # not 3.0: the state ran on to the end
+
+
 class LoneCaptionState(unittest.TestCase):
     """A caption measured from one state alone has no other state to agree with, so its style stands only
     when its own pixels are separated from the picture: a layer that reaches an edge of the box may be a

@@ -2,6 +2,11 @@
 
 The tool's version is printed by `python3 -I scripts/riffsheet.py --version`, run in the skill's folder, with the version of the `riffsheet.json` format it writes (`format_version`).
 
+## 0.3.1
+
+- A caption that leaves over a moving picture close to its own gray gets its true off time (#12). Such a caption moves many of its strokes by less than 40 gray levels, so `text` saw under half of them change and ran the state on to the next change it found: on red-carpet the opening caption's off time was 4.042 s where the frames show it gone from 3.833 s, 5 frames late. A one-frame change that moves more than 12% of the strokes in hand by more than 40 levels, while most of them no longer hold to within compression noise, now ends the state, once those strokes have held through the 9 frames before it in the state (a moving picture can hold a few frames, so strokes that held for fewer may be the picture). A test draws such a caption.
+- The two examples are rebuilt by replaying their commands with 0.3.1. On red-carpet the caption reads `00:00.0–00:03.8` instead of `00:00.0–00:04.0`, and on outfit-rules the caption “ajustado con holgado” reads `00:00.0–00:02.3` instead of `00:00.0–00:02.4`: the frames show it gone one frame before the cut, at 2.333 s, where 0.3.0 gave 2.375 s, the same miss by one frame.
+
 ## 0.3.0
 
 A flash over one framing no longer counts as a cut, and each shot change is named a cut, fade or dissolve. Where the tool cannot measure a caption, it says which seconds or states it could not test and why, instead of giving the picture's colors as the caption's. Words the speech recognizer itself rates as possibly not speech are flagged. The skill is now a folder of its own, so an install takes the skill without the examples, their pictures and the tests. `riffsheet.json` is `format_version` 2.

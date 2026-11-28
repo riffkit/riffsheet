@@ -356,6 +356,16 @@ class RegionStates:
             return False, lay2, why + f"; vetoed: the drawn layer held ({hit}/{nL} strokes changed, {_pc(Nw)} new)"
         if not keep and nL >= T // 2 and hit >= LAYER_GONE * nL:
             return True, lay2, why + f"; overruled: {hit}/{nL} of the drawn layer's strokes changed"
+        # a layer leaving over a picture close to its own gray moves many of its strokes by less than
+        # CHG_T, but they stop holding to within compression noise: the drawn layer did not hold (more
+        # than STEP_HIT_MAX of it changed) and most of it no longer holds, so it left or changed. Only
+        # strokes that held through the whole lookback inside this state are the layer (a moving
+        # picture can hold a few frames), and one frame only: over a run of frames a moving picture
+        # behind stops anything filmed holding
+        whole = t0 == t1 and t0 - DRAWN_LOOKBACK >= max(self.first, s0)
+        stay = _pc(L8 & ~self.tight[t0]) if whole else nL
+        if not keep and nL >= T // 2 and hit > STEP_HIT_MAX * nL and stay < LAYER_GONE * nL:
+            return True, lay2, why + f"; overruled: {hit}/{nL} of the drawn layer's strokes changed, {stay} held"
         return keep, lay2, why + f"; drawn layer {hit}/{nL} changed, {_pc(Nw)} new, own {own}"
 
     def decide_picture(self, t0, t1, D, nD, still, spike, locstill, s0, lay, proven):

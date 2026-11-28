@@ -22,7 +22,7 @@ It promises a complete little rule in its first word and then fills in a two-by-
 
 Also on screen: Approval stamp for the first rule, popping on as the spoken yes arrives (00:01.7–00:02.4).
 
-Captions of the spoken words: “acuérdate...” (00:00.0–00:08.0); “ajustado con holgado” (00:00.0–00:02.4).
+Captions of the spoken words: “acuérdate...” (00:00.0–00:08.0); “ajustado con holgado” (00:00.0–00:02.3).
 
 **What it does for the viewer.** Announces in one spoken word that a short rule set to memorize is coming, then states the first rule and stamps it approved on a body that shows it. A memory cue sets up a checklist whose remaining items the viewer cannot predict, so leaving means missing the rest of the rule. Before this beat: Knows nothing; sees a person facing the lens in a styled outfit. After it: Knows the format is a pair-of-fits rule with a yes or no verdict and has seen one approved example; waits for the other combinations.
 

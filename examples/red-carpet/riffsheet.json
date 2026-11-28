@@ -30,7 +30,7 @@
    "semantic": "static hook: a first-person excuse line in lowercase over the opening shot; matches no spoken line",
    "time_range": [
     0.0,
-    4.042
+    3.833
    ],
    "attributes": {},
    "params": {
@@ -50,11 +50,11 @@
     "states_measured": 0,
     "states": 1,
     "why": [
-     "fill #76ACDA (from motion): the measured layer reaches the left edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)"
+     "fill #79ADDB (from motion): the measured layer reaches the left edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)"
     ]
    },
    "_notes": [
-    "style withdrawn: fill #76ACDA (from motion): the measured layer reaches the left edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)"
+    "style withdrawn: fill #79ADDB (from motion): the measured layer reaches the left edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)"
    ]
   }
  ],

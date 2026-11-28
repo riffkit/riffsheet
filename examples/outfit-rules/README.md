@@ -10,6 +10,8 @@ The agent ran on a file called `video.mp4`, and the report's heading is taken fr
 
 With riffsheet 0.3.0 the result was rebuilt the same way, with a fresh transcript and the judgment file unchanged. No line of `riffsheet.md` changed. In `riffsheet.json`, `format_version` is 2; the header caption (`caption_hook`) no longer carries the fill #3C2011, the place (0.462, 0.369) and the size `very_small` that `text` had measured from the woman's hair, which the tool now withdraws, and its `_measured_style` gives the reason for each state; the reasons the rule captions `caption_vs2`, `caption_vs3` and `caption_vs5` give for their unmeasured style now say what was measured; the captions' notes give the states whose measured style the tool withdrew under `style withdrawn:` and those nothing could measure under `style not measured:`, where one `style not measured:` note held both; and `_local.sound_at_picture` gains a `flashes` group with nothing in it ("no flashes or dips to compare"). The pictures in `pictures/` are the ones the agent saw.
 
+With riffsheet 0.3.1 the result was rebuilt the same way. One line of `riffsheet.md` changed: the caption “ajustado con holgado” reads `00:00.0–00:02.3` instead of `00:00.0–00:02.4`, since the frames show it gone at 2.333 s, one frame before the first cut, where 0.3.0 gave 2.375 s (#12). In `riffsheet.json` its time range ends at 2.333, and the withdrawn fill #77C682 of the state that now ends a frame earlier is no longer among its notes, which say instead that nothing could measure that state.
+
 | file | what it is |
 |---|---|
 | `riffsheet.md` | the account a person reads, beat by beat |
@@ -41,15 +43,15 @@ A version of this video on a beach boardwalk was made with [Riffkit](https://rif
 
 ![The original in a sunny white room and the Swap version on a beach boardwalk, frame by frame](../../docs/media/swap_background.jpg)
 
-We ran riffsheet's measuring commands on that version (`scan`, then `text` with the agent's two caption boxes) and set its times next to the original's. Both are 8.042 s at 24 frames per second; one frame is 0.042 s. The version we measured is at half resolution and has no sound.
+We ran riffsheet's measuring commands on that version (`scan`, then `text` with the agent's two caption boxes) and set its times next to the original's, both measured with 0.3.1 (on the Swap version 0.3.0 gave the same times). Both are 8.042 s at 24 frames per second; one frame is 0.042 s. The version we measured is at half resolution and has no sound.
 
 | measured | original | Swap version |
 |---|---|---|
 | cuts | 2.375, 4.125, 6.167 | 2.375, 4.167, 6.167 |
 | header "acuérdate..." | 0.000–8.042 | 0.000–8.042 |
-| "ajustado con holgado" | 0.000–2.375 | 0.000–2.292 |
+| "ajustado con holgado" | 0.000–2.333 | 0.000–2.292 |
 | "holgado con ajustado" | 2.542–4.125 | 2.542–4.167 |
 | "ajustado con ajustado" | 4.208–5.917 | 4.250–5.917 |
 | "holgado con holgado" | 6.167–8.042 | 6.167–8.042 |
 
-Caption times are on and off: the first frame showing it and the first frame not showing it. Two of the three cuts, and 7 of the 10 caption on and off times, fall on the same frame in both. The second cut comes one frame later in the new version, and the second caption leaves with it; the first caption leaves two frames before the first cut instead of with it; the third caption appears one frame later.
+Caption times are on and off: the first frame showing it and the first frame not showing it. Two of the three cuts, and 7 of the 10 caption on and off times, fall on the same frame in both. The second cut comes one frame later in the new version, and the second caption leaves with it; the first caption leaves two frames before the first cut instead of one; the third caption appears one frame later.

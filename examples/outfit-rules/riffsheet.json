@@ -204,7 +204,7 @@
    "semantic": "Rule label: transcribes the fit pair of vs2 (without the spoken verdict)",
    "time_range": [
     0.0,
-    2.375
+    2.333
    ],
    "attributes": {},
    "params": {
@@ -227,15 +227,15 @@
     "states_measured": 0,
     "states": 4,
     "why": [
-     "fill #77C682 (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
      "fill #89524D (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
      "nothing separates the layer from the picture: the picture behind held still (49% of the region held through the state; holding through motion needs at most 35%); there is no frame before it; where it left, 17% of the region changed and only 6% of that had held through the state (under 40%: the picture changing, not the layer alone)",
+     "nothing separates the layer from the picture: the picture behind held still (89% of the region held through the state; holding through motion needs at most 35%); only 11 pixels changed both where it appeared and where it left and held through the state (20 are needed)",
      "nothing separates the layer from the picture: the picture behind held still (90% of the region held through the state; holding through motion needs at most 35%); no pixel changed both where it appeared and where it left and held through the state (20 are needed)"
     ]
    },
    "_notes": [
-    "style withdrawn: fill #77C682 (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it); fill #89524D (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
-    "style not measured: nothing separates the layer from the picture: the picture behind held still (49% of the region held through the state; holding through motion needs at most 35%); there is no frame before it; where it left, 17% of the region changed and only 6% of that had held through the state (under 40%: the picture changing, not the layer alone); nothing separates the layer from the picture: the picture behind held still (90% of the region held through the state; holding through motion needs at most 35%); no pixel changed both where it appeared and where it left and held through the state (20 are needed)"
+    "style withdrawn: fill #89524D (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
+    "style not measured: nothing separates the layer from the picture: the picture behind held still (49% of the region held through the state; holding through motion needs at most 35%); there is no frame before it; where it left, 17% of the region changed and only 6% of that had held through the state (under 40%: the picture changing, not the layer alone); nothing separates the layer from the picture: the picture behind held still (89% of the region held through the state; holding through motion needs at most 35%); only 11 pixels changed both where it appeared and where it left and held through the state (20 are needed); nothing separates the layer from the picture: the picture behind held still (90% of the region held through the state; holding through motion needs at most 35%); no pixel changed both where it appeared and where it left and held through the state (20 are needed)"
    ]
   },
   {
