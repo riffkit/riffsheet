@@ -20,7 +20,7 @@ You get a riffsheet: what happens, why it holds a viewer, and what your own vers
 
 You need ffmpeg 7 or newer and Python 3.9 or newer. Spoken words need a speech recognizer: the tool's own is the optional `faster-whisper` package and its speech model. When your agent judges that a video's speech matters and the recognizer is not set up, it tells you what it would add and what it costs (download, disk space, time, network), and sets it up only if you say yes (see [Requirements](#requirements)).
 
-The skill is the folder `skills/riffsheet` (`SKILL.md`, `scripts/`, `references/`, `schema/`); each way below puts that folder alone in your agent's skills folder, without the examples, pictures and tests.
+The skill is the folder `skills/riffsheet` (`SKILL.md`, `scripts/`, `references/`, `schema/`); each way below puts that folder alone in your agent's skills folder, without the examples, their pictures and the tests.
 
 **1. Tell your agent** (Claude Code, Codex, or any agent that runs commands):
 
@@ -35,14 +35,20 @@ Install the riffsheet skill from https://github.com/riffkit/riffsheet, then brea
 **4. Or with git:** keep the repository anywhere and link its skill folder into your agent's skills folder:
 
 ```bash
-git clone https://github.com/riffkit/riffsheet ~/riffsheet
-mkdir -p ~/.claude/skills && ln -s ~/riffsheet/skills/riffsheet ~/.claude/skills/riffsheet   # Claude Code
-mkdir -p ~/.agents/skills && ln -s ~/riffsheet/skills/riffsheet ~/.agents/skills/riffsheet   # Codex
+git clone https://github.com/riffkit/riffsheet ~/src/riffsheet
+mkdir -p ~/.claude/skills && ln -s ~/src/riffsheet/skills/riffsheet ~/.claude/skills/riffsheet   # Claude Code
+mkdir -p ~/.agents/skills && ln -s ~/src/riffsheet/skills/riffsheet ~/.agents/skills/riffsheet   # Codex
 ```
 
-`git -C ~/riffsheet pull` updates it. Other agents: keep the repository anywhere and say "Read skills/riffsheet/SKILL.md in the riffsheet folder and follow it."
+`git -C ~/src/riffsheet pull` updates it. Other agents: keep the repository anywhere and say "Read skills/riffsheet/SKILL.md in the riffsheet folder and follow it."
 
-If you put the whole repository in `~/.claude/skills/riffsheet` with git before, move it out and link the skill folder in its place: `mv ~/.claude/skills/riffsheet ~/riffsheet && git -C ~/riffsheet pull && ln -s ~/riffsheet/skills/riffsheet ~/.claude/skills/riffsheet` (for Codex, the same with `~/.agents/skills`).
+If you put the whole repository in `~/.claude/skills/riffsheet` with git before, move it out and link the skill folder in its place:
+
+```bash
+mkdir -p ~/src && mv ~/.claude/skills/riffsheet ~/src/riffsheet && git -C ~/src/riffsheet pull && ln -s ~/src/riffsheet/skills/riffsheet ~/.claude/skills/riffsheet
+```
+
+For Codex, the same with `~/.agents/skills`. If you had it in both, move one as above; the other is then not needed: set it aside and link the skill folder in its place with `mv ~/.agents/skills/riffsheet ~/riffsheet-old && ln -s ~/src/riffsheet/skills/riffsheet ~/.agents/skills/riffsheet`, and remove `~/riffsheet-old` once the skill works.
 
 ## Try it
 
@@ -167,9 +173,9 @@ The tool itself uses no network (except the speech-model download you ask for), 
 
 - ffmpeg and ffprobe, version 7 or newer, on your `PATH` (`brew install ffmpeg` on macOS, your package manager on Linux).
 - Python 3.9 or newer. The tool itself uses only the standard library.
-- For spoken words (optional): a word-timed transcript. The tool's own path is the `faster-whisper` package and its `small` speech model; your agent may use another recognizer, or a transcript you supply in the same format, and the riffsheet then says what made it. `python3 -I scripts/riffsheet.py check` says whether they are on this machine, what they would cost (the package about 64 MB to download and 207 MB on disk, measured on macOS; the model 486 MB, once) and prints the commands that set them up in a virtual environment of their own, `~/.riffsheet/venv`, leaving your system Python as it is, and the commands that remove them. The tool never downloads the model on its own: `transcribe` fetches it only with `--download`, into the usual Hugging Face cache. Your agent asks you before any of this. Without speech recognition the analysis still covers everything visual and says that the speech was not transcribed.
+- For spoken words (optional): a word-timed transcript. The tool's own path is the `faster-whisper` package and its `small` speech model; your agent may use another recognizer, or a transcript you supply in the same format, and the riffsheet then says what made it. `python3 -I scripts/riffsheet.py check`, run in the skill's folder, says whether they are on this machine, what they would cost (the package about 64 MB to download and 207 MB on disk, measured on macOS; the model 486 MB, once) and prints the commands that set them up in a virtual environment of their own, `~/.riffsheet/venv`, leaving your system Python as it is, and the commands that remove them. The tool never downloads the model on its own: `transcribe` fetches it only with `--download`, into the usual Hugging Face cache. Your agent asks you before any of this. Without speech recognition the analysis still covers everything visual and says that the speech was not transcribed.
 
-To check an install, change into the skill's folder (`skills/riffsheet` in the repository) and run `python3 -I scripts/riffsheet.py check`; the tests run with `python3 -B -m unittest` (they draw their own test clips with ffmpeg).
+To check an install, change into the skill's folder (`skills/riffsheet` in the repository) and run `python3 -I scripts/riffsheet.py check`. The tests are in the repository, not in the skill's folder: in a checkout, they run from its root with `RIFFSHEET_REQUIRE_FFMPEG=1 python3 -B -m unittest` (they draw their own test clips with ffmpeg; see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Contributing and license
 

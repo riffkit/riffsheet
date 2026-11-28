@@ -42,13 +42,16 @@ class Failures(unittest.TestCase):
         self.assertEqual(manifest["name"], "riffsheet")
         with open(os.path.join(clips.ROOT, ".claude-plugin", "marketplace.json"), encoding="utf-8") as fh:
             market = json.load(fh)
-        # the marketplace installs the skill folder alone, so the examples, pictures and tests stay out
+        # the marketplace installs the skill folder alone, so the examples, their pictures and the tests stay out
         self.assertEqual([p["source"] for p in market["plugins"]], ["./skills/riffsheet"])
         with open(os.path.join(clips.ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
             legacy = json.load(fh)  # kept so a whole checkout in a skills folder (the 0.2.0 install) still loads
         self.assertEqual(
             {k: legacy[k] for k in ("name", "version")}, {"name": "riffsheet", "version": riffsheet_lib.VERSION}
         )
+        # the skill folder's manifest is the root one with the skill folder named as its skill
+        self.assertEqual(manifest.pop("skills"), ["./"])
+        self.assertEqual(manifest, legacy)
 
     def test_ffmpeg_missing(self):
         empty = os.path.join(clips.WORK, "empty bin")
