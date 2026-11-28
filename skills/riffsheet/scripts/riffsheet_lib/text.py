@@ -738,7 +738,8 @@ def cmd_text(a):
             )
     print(
         "  layer = colors, box and row height from pixels, kept only when they agree with the "
-        "region's other states; '-' = withdrawn, with the reason"
+        "region's other states; withdrawn = measured but not kept, with the reason: the state's own value it "
+        "names is no measurement of the caption"
     )
     for st in rows:
         tr = (

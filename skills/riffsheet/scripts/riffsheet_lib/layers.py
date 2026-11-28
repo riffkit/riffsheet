@@ -565,7 +565,10 @@ def style_not_measured(rows, images):
 
 def layer_line(ly):
     if not ly.get("measured"):
-        return "not measured (" + ly.get("why", "") + ")"
+        # a layer measured, then not kept (trust_styles, or reaching two opposite edges through motion):
+        # withdrawn, so a fill named in its reason is not read as the caption's
+        word = "withdrawn" if ly.get("untrusted") or ly.get("edges_reached") else "not measured"
+        return f"{word} (" + ly.get("why", "") + ")"
     parts = [f"[{ly.get('evidence')}] fill {ly['fill']}"]
     for k, lab in (
         ("outline_color", "outline"),
@@ -582,7 +585,7 @@ def layer_line(ly):
         parts.append(f"box {b[0]:.3f},{b[1]:.3f},{b[2]:.3f},{b[3]:.3f}")
         parts.append(f"{ly['rows']} row(s), row height {ly['row_px_1080w']} px at 1080 wide")
     else:
-        parts.append("size and place not given: " + ly.get("size_withdrawn", ""))
+        parts.append("size and place withdrawn: " + ly.get("size_withdrawn", ""))
     if ly.get("note"):
         parts.append(ly["note"])
     return "; ".join(parts)
