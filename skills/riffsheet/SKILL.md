@@ -79,7 +79,7 @@ Follow `references/METHOD.md` from start to finish; read `references/TOOL.md` on
 
 Batch independent commands and images into one step: each step costs a full re-read of the conversation.
 
-Then report to the person (below), and say what the analysis lacks: anything that did not run or ran by other means, and whether the sound was heard (the paragraphs under the first line of `riffsheet.md`), and what it could not judge.
+Then report to the person (below), and say what the analysis lacks: anything that did not run or ran by other means, and whether the sound was heard (the paragraphs under the line under the title of `riffsheet.md`), and what it could not judge.
 
 ## Telling the person
 

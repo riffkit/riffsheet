@@ -1496,9 +1496,9 @@ def print_report(s):
         f"{len(s.ents)} entit(ies), {len(s.psegs)} prose segment(s), {len(s.slots)} slot(s)"
     )
     for line in stage_lines(stages_of(s.idx), s.idx["facts"]):
-        print("NOT IN THIS ANALYSIS: " + line + " riffsheet.md says so under its first line.")
+        print("NOT IN THIS ANALYSIS: " + line + " riffsheet.md says so under the line under its title.")
     for line in untested_lines(stages_of(s.idx)):
-        print("OUTSIDE THE TESTED PATH: " + line + " riffsheet.md says so under its first line.")
+        print("OUTSIDE THE TESTED PATH: " + line + " riffsheet.md says so under the line under its title.")
     if s.hearing and s.hearing["state"] != "no_audio_track":
         print(f"SOUND: {sound_line(s.hearing)} riffsheet.md says so near the top.")
     if s.line_facts:
