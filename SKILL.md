@@ -38,7 +38,7 @@ rs build DIR                                # the sheet your judgment is written
 rs build DIR --judgment J.json --out OUT   # write and check the riffsheet into OUT
 ```
 
-One folder per video keeps things apart. For `~/Downloads/ad.mp4`, a folder such as `~/riffsheet/ad/` holds `T.json` (the transcript), `scan/` (DIR: the tool's pictures and measurements; follow-up pictures land in `scan/look/`), `J.json` (your judgment) and `result/` (from `build ~/riffsheet/ad/scan --judgment ~/riffsheet/ad/J.json --out ~/riffsheet/ad/result`). Keep your own files out of the scan folder.
+One folder per video keeps things apart. For `~/Downloads/ad.mp4`, a folder such as `~/riffsheet/ad/` holds `T.json` (the transcript), `scan/` (DIR: the tool's pictures and measurements; follow-up pictures land in `scan/look/`), `J.json` (your judgment) and `result/` (from `build ~/riffsheet/ad/scan --judgment ~/riffsheet/ad/J.json --out ~/riffsheet/ad/result`). Keep your own files out of the scan folder. A new `scan` into a scan folder (to add a transcript later, say) starts its analysis over: it removes what the follow-up commands wrote there and the hearing check, so run them again after it.
 
 Boxes are fractions of the frame, `x0,y0,x1,y1`, `0,0` at the top left. Every time shown is the true time of that frame.
 

@@ -33,7 +33,7 @@ from .picture import (
     still_of_shot,
     text_regions,
 )
-from .scandir import label_word, nearest_frame, scratch_dir
+from .scandir import forget_followups, label_word, nearest_frame, scratch_dir
 from .sheets import cell_dims, compose, fit_cell, label_fs, wrap
 from .transcript import join_words, load_words, words_in
 from .util import die, even, fmt_t, warn, write_json, write_text
@@ -361,10 +361,6 @@ def cmd_scan(a):
     # ---- split layouts and drawn elements, measured (offered to the agent as ready regions)
     panes = find_panes(video, info, pts, events, shots, tmp)
     elements = element_candidates(video, info, pts, shots, events, fixed, tmp, regions=regions, panes=panes)
-    for m in elements:
-        write_json(
-            os.path.join(out, "look", m["id"] + ".json"), element_record(m, m["id"]), indent=1, ensure_ascii=False
-        )
     # ---- the default pictures
     step = overview_step(info["duration_video_s"])
     images = overview_sheets(video, info, pts, shots, words, out, tmp, step)
@@ -398,6 +394,12 @@ def cmd_scan(a):
         "_words": words,
     }
     forget(out)  # a hearing record and cut sound files belong to the video they were made for
+    # so do the records and pictures follow-up commands wrote, and the earlier scan's element records and pictures
+    forget_followups(out, keep=[im["path"] for im in images])
+    for m in elements:  # written after them: an element of this scan may have the id of an earlier one
+        write_json(
+            os.path.join(out, "look", m["id"] + ".json"), element_record(m, m["id"]), indent=1, ensure_ascii=False
+        )
     write_json(os.path.join(out, "frames.json"), {"pts": pts})
     index["scan_seconds"] = round(time.time() - t0, 2)
     write_json(os.path.join(out, "index.json"), index, indent=1, ensure_ascii=False)
@@ -405,6 +407,15 @@ def cmd_scan(a):
     write_text(os.path.join(out, "summary.txt"), summ)
     shutil.rmtree(tmp, ignore_errors=True)
     print(summ)
+    # build's default output is a finished result, kept; said here because until the next build it reads as
+    # this scan's (printed only: summary.txt would go on saying it after that build)
+    built = [f for f in ("riffsheet.json", "riffsheet.md") if os.path.isfile(os.path.join(out, "out", f))]
+    if built:
+        print(
+            f"EARLIER RESULT: {os.path.join(out, 'out')} holds {' and '.join(built)} built before this scan, not "
+            f"from it; a `build` that writes there replaces them, one REFUSED or whose output breaks the format "
+            f"removes them, and any other that stops on an error leaves them"
+        )
 
 
 def summary_text(ix, out):

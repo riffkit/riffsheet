@@ -14,6 +14,7 @@ import riffsheet_lib  # noqa: E402
 import riffsheet_lib.build  # noqa: E402
 import riffsheet_lib.details  # noqa: E402
 import riffsheet_lib.report  # noqa: E402
+import riffsheet_lib.scandir  # noqa: E402
 import riffsheet_lib.schema  # noqa: E402
 import riffsheet_lib.sheets  # noqa: E402
 
@@ -139,6 +140,149 @@ class Build(unittest.TestCase):
             "Also on screen: a marker (00:04.5–00:05.5).",
         ):
             self.assertEqual([k for k, x in enumerate(parts, 1) if words in x], [2], words)
+
+    def test_a_new_scan_forgets_what_follow_up_commands_wrote(self):
+        """Caption states, element records and pictures measured on one video belong to it: scanning another
+        video into the folder removes them, so build reads none; the person's own files and build's finished
+        result stay, and scan says that result is an earlier one."""
+        d = os.path.join(clips.WORK, "rescanned look")
+        r = cs("scan", CLIPS["main"], "--out", d, "--transcript", CLIPS["main_transcript"])
+        ok(self, r)
+        self.assertNotIn("EARLIER RESULT", r.stdout)
+        for args in (
+            ("text", d, "--box", "0.05,0.75,0.95,0.88", "--name", "cap"),
+            ("element", d, "--box", "0.05,0.10,0.45,0.32", "--at", "5.0", "--name", "red"),
+            ("zoom", d, "--at", "3.0"),
+            ("frames", d, "--from", "2.3", "--to", "2.6"),
+            ("mouth", d, "--box", "0.3,0.3,0.7,0.5", "--words", "0-1"),
+        ):
+            ok(self, cs(*args))
+        look = os.path.join(d, "look")
+        written = {"cap.json", "red.json"} | {
+            os.path.basename(im["path"]) for f in index(d)["followups"] for im in f.get("images", [])
+        }
+        self.assertEqual(len(written), 6)  # the two records and a picture from each of text, zoom, frames, mouth
+        self.assertEqual(set(os.listdir(look)), written)
+        mine = [os.path.join(look, "my notes.txt"), os.path.join(look, "mine.json"), os.path.join(d, "notes.txt")]
+        for p in mine:
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("the person's own file\n")
+        J = judgment("Bars stand still.", *clips.caption_ids(d))
+        j = os.path.join(clips.WORK, "j rescanned.json")
+        with open(j, "w", encoding="utf-8") as f:
+            json.dump(J, f)
+        ok(self, cs("build", d, "--judgment", j))  # into DIR/out
+        # another video into the same folder (its scan offers an element, G1)
+        pictures = self.scan_pictures(d)
+        r = cs("scan", CLIPS["jumpcut"], "--out", d)
+        ok(self, r)
+        self.assertEqual(sorted(os.listdir(look)), ["G1.json", "mine.json", "my notes.txt"])
+        self.assertTrue(all(os.path.exists(p) for p in mine))
+        # the earlier scan's pictures that this one did not write again (a shot this video does not have) go too
+        self.assertEqual(self.scan_pictures(d), {im["path"] for im in index(d)["images"]})
+        self.assertTrue(pictures - self.scan_pictures(d))
+        out = os.path.join(d, "out")
+        built = [os.path.join(out, f) for f in ("riffsheet.json", "riffsheet.md")]
+        self.assertTrue(all(os.path.exists(p) for p in built))
+        self.assertIn(
+            f"EARLIER RESULT: {out} holds riffsheet.json and riffsheet.md built before this scan, not from it; a "
+            f"`build` that writes there replaces them, one REFUSED or whose output breaks the format removes them, "
+            f"and any other that stops on an error leaves them\n",
+            r.stdout,
+        )
+        del J["lines"]  # the new video has no transcript: the judgment's caption region is what is read
+        with open(j, "w", encoding="utf-8") as f:
+            json.dump(J, f)
+        refused(self, cs("build", d, "--judgment", j, "--out", out), "text region 'cap' not found")
+        self.assertTrue(all(os.path.exists(p) for p in built))  # a build stopped by an error leaves them
+        self.assertIn("TEXT REGIONS read so far (use the name in the judgment file): G1, mine\n", cs("build", d).stdout)
+        # the same video again: its element record is written anew after the earlier one is removed
+        ok(self, cs("scan", CLIPS["jumpcut"], "--out", d))
+        self.assertEqual(sorted(os.listdir(look)), ["G1.json", "mine.json", "my notes.txt"])
+
+    @staticmethod
+    def scan_pictures(d):
+        """The pictures in a scan folder itself and in its shots/, as paths inside it."""
+        return {
+            os.path.relpath(os.path.join(w, f), d)
+            for w in (d, os.path.join(d, "shots"))
+            for f in os.listdir(w)
+            if f.endswith(".jpg")
+        }
+
+    def test_a_new_scan_forgets_records_an_earlier_version_left_unrecorded(self):
+        """A scan by an earlier version wrote an index without the follow-up records made before it, and left
+        them in look/: a new scan knows the text and element records by their content and removes them, with
+        the pictures a text record lists."""
+        d = os.path.join(clips.WORK, "rescanned by an earlier version")
+        ok(self, cs("scan", CLIPS["main"], "--out", d, "--transcript", CLIPS["main_transcript"]))
+        for args in (
+            ("text", d, "--box", "0.05,0.75,0.95,0.88", "--name", "cap"),
+            ("element", d, "--box", "0.05,0.10,0.45,0.32", "--at", "5.0", "--name", "red"),
+            ("zoom", d, "--at", "3.0"),
+        ):
+            ok(self, cs(*args))
+        idx = index(d)
+        zoomed = [os.path.basename(im["path"]) for f in idx["followups"] if f["cmd"] == "zoom" for im in f["images"]]
+        del idx["followups"]  # as that scan wrote it
+        with open(os.path.join(d, "index.json"), "w", encoding="utf-8") as f:
+            json.dump(idx, f)
+        ok(self, cs("scan", CLIPS["jumpcut"], "--out", d))
+        # a zoom picture only that earlier index knew of stays; build takes no view from it
+        self.assertEqual(sorted(os.listdir(os.path.join(d, "look"))), sorted(["G1.json"] + zoomed))
+        self.assertIn("TEXT REGIONS read so far (use the name in the judgment file): G1\n", cs("build", d).stdout)
+
+    def test_a_moved_video_is_scanned_again_and_the_analysis_starts_over(self):
+        d = os.path.join(clips.WORK, "video moved")
+        os.makedirs(d)
+        for name, rec in (("index.json", {"video": os.path.join(d, "gone.mp4"), "facts": {}}), ("frames.json", {})):
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                json.dump(rec, f)
+        refused(
+            self,
+            cs("build", d),
+            f"the video this scan was made from is no longer at {os.path.join(d, 'gone.mp4')}; scan it again (a new "
+            f"scan into this folder starts its analysis over: run the follow-up commands and the hearing check again)",
+        )
+
+    def test_a_new_scan_removes_only_files_the_tool_recorded_in_look(self):
+        """A record naming a file outside look/ (a hand-edited or damaged index) removes nothing there, and an
+        earlier scan's picture goes only from the folder itself or shots/, when this scan did not write it."""
+        d = os.path.join(clips.WORK, "forget only look")
+        os.makedirs(os.path.join(d, "look", "sub"))
+        os.makedirs(os.path.join(d, "shots"))
+        records = {
+            "look/t.json": {"cmd": "text", "images": [{"path": "look/t_1.jpg"}, {"path": "notes.txt"}, {"path": 7}]},
+            "look/e.json": {"cmd": "element", "name": "e"},
+            "look/k.json": {"cmd": "color"},
+            "look/sub/s.json": {"cmd": "text"},
+        }
+        gone = ["look/a.json", "look/b.jpg", "look/t.json", "look/t_1.jpg", "look/e.json"]
+        gone += ["overview_02.jpg", "shots/shot_03.jpg"]
+        kept = ["look/sub/c.json", "look/k.json", "look/sub/s.json", "shots/shot_01.jpg", "notes.txt", "x/y.jpg"]
+        kept += ["index.json"]
+        for rel in gone + kept[:-1]:
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            with open(os.path.join(d, rel), "w", encoding="utf-8") as f:
+                f.write(json.dumps(records[rel]) if rel in records else "x\n")
+        record = {
+            "elements": [{"id": "a"}, {"id": "../notes"}, "G9"],
+            "followups": [
+                {"cmd": "text", "json": "look/../notes.txt", "images": [{"path": "look/b.jpg"}, {"path": 7}]},
+                {"cmd": "zoom", "images": [{"path": "shots/shot_01.jpg"}, {"path": "look/sub/c.json"}]},
+                {"cmd": "element", "json": os.path.join(d, "index.json")},
+                "not a record",
+            ],
+            "images": [{"path": p} for p in ("overview_02.jpg", "shots/shot_01.jpg", "shots/shot_03.jpg", "x/y.jpg")],
+        }
+        with open(os.path.join(d, "index.json"), "w", encoding="utf-8") as f:
+            json.dump(record, f)
+        riffsheet_lib.scandir.forget_followups(d, keep=["shots/shot_01.jpg"])
+        self.assertEqual([rel for rel in gone + kept if os.path.exists(os.path.join(d, rel))], kept)
+        with open(os.path.join(d, "index.json"), "w", encoding="utf-8") as f:
+            f.write("{not json")
+        riffsheet_lib.scandir.forget_followups(d)  # an index it cannot read: no error
+        self.assertEqual([rel for rel in gone + kept if os.path.exists(os.path.join(d, rel))], kept)
 
     def test_output_that_breaks_the_format_is_not_written(self):
         j = judgment("Bars stand on a {table|shot_02}.", *self.ids)

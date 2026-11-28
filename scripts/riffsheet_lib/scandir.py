@@ -2,6 +2,7 @@
 
 import bisect
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -22,7 +23,10 @@ def load_dir(d):
     fr = read_json(os.path.join(d, "frames.json"), "scan frame list")
     words = idx.get("_words", [])
     if not os.path.exists(idx.get("video", "")):
-        die(f"the video this scan was made from is no longer at {idx.get('video')}; scan it again")
+        die(
+            f"the video this scan was made from is no longer at {idx.get('video')}; scan it again (a new scan "
+            f"into this folder starts its analysis over: run the follow-up commands and the hearing check again)"
+        )
     set_timeout(run_timeout_for(idx["facts"].get("duration_video_s", 0)))
     return idx, fr["pts"], words
 
@@ -96,6 +100,48 @@ def locked(path):
         os.close(fd)
         with contextlib.suppress(OSError):
             os.remove(path)
+
+
+def _json_object(p):
+    """The JSON object in file p, or {} when there is none (no file, not JSON, not an object)."""
+    try:
+        with open(p, encoding="utf-8") as f:
+            x = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return x if isinstance(x, dict) else {}
+
+
+def forget_followups(d, keep=()):
+    """Remove what a scan folder holds for the video it held before: `scan` calls it whenever it writes the
+    folder, since that belongs to the video it was measured on and `build` reads look/ records by name.
+    In look/: the files the earlier index.json records (`text` and `element` records, `text`, `zoom`, `frames`
+    and `mouth` pictures, the earlier scan's element records), and every `text` or `element` record, known by
+    its content, with the pictures a `text` record lists (a scan by an earlier version wrote an index that no
+    longer lists the records made before it). In the folder itself and shots/: the earlier scan's pictures
+    this scan did not write again (`keep`: the paths of those it wrote). Nothing else: a file the tool did not
+    write stays."""
+
+    def items(x):
+        return [y for y in x if isinstance(y, dict)] if isinstance(x, list) else []
+
+    d = os.path.abspath(d)
+    old = _json_object(os.path.join(d, "index.json"))
+    look = os.path.join(d, "look")
+    written = [f"look/{m.get('id')}.json" for m in items(old.get("elements"))]
+    for f in items(old.get("followups")):
+        written += [f.get("json")] + [im.get("path") for im in items(f.get("images"))]
+    for name in sorted(os.listdir(look)) if os.path.isdir(look) else []:
+        rec = _json_object(os.path.join(look, name)) if name.endswith(".json") else {}
+        if rec.get("cmd") in ("text", "element"):
+            written += [f"look/{name}"] + [im.get("path") for im in items(rec.get("images"))]
+    kept = {os.path.normpath(os.path.join(d, rel)) for rel in keep}
+    pictures = [im.get("path") for im in items(old.get("images"))]
+    for rel, where in [(x, {look}) for x in written] + [(x, {d, os.path.join(d, "shots")}) for x in pictures]:
+        p = os.path.normpath(os.path.join(d, rel)) if isinstance(rel, str) else None
+        if p and os.path.dirname(p) in where and p not in kept and os.path.isfile(p):
+            with contextlib.suppress(OSError):
+                os.remove(p)
 
 
 def record_followup(d, entry):
