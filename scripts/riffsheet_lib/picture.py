@@ -636,8 +636,28 @@ def fixed_layers(video, info, pts, tmp):
                 cur, curm, t0 = 0, 0, pts[k]
     moving = [(a_, b_, m) for a_, b_, m, mm in blocks if _pc(mm) >= FIX_MOVING * npx]
     res = {"blocks_used": len(moving), "blocks": len(blocks), "layers": []}
-    if len(moving) < 2:
-        res["note"] = "the picture never moved enough to separate a fixed layer from it"
+    # the seconds the test does not cover, joined where they touch: those where too much of the picture
+    # held (a caption held there cannot be told from the picture that held with it), or every second when
+    # fewer than two blocks moved (the test does not run); the last block ends with the video, not with the
+    # start of its last frame. The summary names them
+    runs = len(moving) >= 2
+    untested = []
+    for k, (a_, b_, _, mm) in enumerate(blocks):
+        if runs and _pc(mm) >= FIX_MOVING * npx:
+            continue
+        if k == len(blocks) - 1:
+            b_ = info["duration_video_s"]
+        if untested and untested[-1][1] == a_:
+            untested[-1][1] = b_
+        else:
+            untested.append([a_, b_])
+    if untested:
+        res["untested"] = [[round(a_, 3), round(b_, 3)] for a_, b_ in untested]
+    if not runs:
+        res["note"] = (
+            f"{len(moving)} of {len(blocks)} one-second blocks had a moving picture to test against, and the "
+            f"test needs two"
+        )
         return res
     counts = bytearray(npx)
     for _, _, m in moving:

@@ -634,6 +634,38 @@ class ScanOffersLayersAndJumps(unittest.TestCase):
         self.assertEqual(el["box"], [round(40 / W, 4), round(60 / H, 4), round(160 / W, 4), round(120 / H, 4)])
         self.assertEqual((el["on"], el["off"]), (0.0, 3.0))
         self.assertTrue(os.path.exists(os.path.join(d, "look", el["id"] + ".json")))
+        self.assertNotIn("untested", ix["fixed_layers"])  # every second of it moved
+        self.assertNotIn("not tested:", read(os.path.join(d, "summary.txt")))
+
+    def test_seconds_the_fixed_layer_test_cannot_use_are_named(self):
+        # the main clip's still bars from 2.0 to 4.0: the second from 2.0 holds no cut (the one at 4.0 falls
+        # in the next), so too much of the picture holds in it to tell a held caption from it
+        d = scan("main", "--transcript", CLIPS["main_transcript"])
+        ix = index(d)
+        fl = ix["fixed_layers"]
+        self.assertIn([2.0, 3.0], fl["untested"])
+        self.assertEqual(fl["untested"][-1][1], ix["facts"]["duration_video_s"])  # the last ends with the video
+        summary = read(os.path.join(d, "summary.txt"))
+        line = [ln for ln in summary.splitlines() if ln.startswith("  not tested: ")]
+        self.assertEqual(len(line), 1, summary)
+        self.assertIn("2.000–3.000", line[0])
+        self.assertIn("less than 85% of the picture changed", line[0])
+        self.assertIn("take its box from the overview, with a margin, and read it with `text`", line[0])
+
+    def test_whole_video_is_untested_when_the_fixed_layer_test_cannot_run(self):
+        # the gap clip: only one of its seconds moves enough, and the test needs two such seconds, so it runs
+        # over none of the video, the moving second included
+        d = scan("gap")
+        ix = index(d)
+        fl = ix["fixed_layers"]
+        self.assertEqual(fl["blocks_used"], 1, fl)
+        self.assertEqual(fl["untested"], [[0.0, ix["facts"]["duration_video_s"]]])
+        summary = read(os.path.join(d, "summary.txt"))
+        line = [ln for ln in summary.splitlines() if ln.startswith("  not tested: ")]
+        self.assertEqual(len(line), 1, summary)
+        self.assertIn("the whole video, since the test did not run", line[0])
+        self.assertNotIn("less than 85%", line[0])
+        self.assertIn("take its box from the overview, with a margin, and read it with `text`", line[0])
 
     def test_one_frame_change_in_a_still_picture_is_a_possible_jump_cut(self):
         d = os.path.join(clips.WORK, "scan jump")

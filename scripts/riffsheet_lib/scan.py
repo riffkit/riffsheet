@@ -23,6 +23,7 @@ from .elements import element_candidates, element_line, element_record, find_pan
 from .hearing import forget
 from .media import extract_cells, probe, run, run_timeout_for, set_timeout
 from .picture import (
+    FIX_MOVING,
     between_frames,
     between_line,
     find_events,
@@ -549,6 +550,20 @@ def summary_text(ix, out):
         L.append(
             "  Skip one whose box shows no lettering, logo or drawn shape on the overview (leaves, an edge of "
             "furniture, a still object): say so under tool_gaps"
+        )
+    span = ", ".join(f"{fmt_t(a_)}–{fmt_t(b_)}" for a_, b_ in fl.get("untested", []))
+    if span and fl.get("note"):  # the test did not run
+        L.append(
+            f"  not tested: {span} s, the whole video, since the test did not run: a caption that stays up is not "
+            "listed here. A caption the overview shows: take its box from the overview, with a margin, and read it "
+            "with `text`"
+        )
+    elif span:
+        L.append(
+            f"  not tested: {span} s. In each of those seconds less than {FIX_MOVING:.0%} of the picture changed: a "
+            f"caption held there cannot be told from the picture that held with it, so it is not listed here. A "
+            f"caption the overview shows in those seconds{' and not listed above' if fl.get('layers') else ''}: take "
+            f"its box from the overview, with a margin, and read it with `text`"
         )
     L.append("SPLIT LAYOUTS (a straight seam with one side changing while the other holds; boxes measured)")
     if not ix.get("panes"):
