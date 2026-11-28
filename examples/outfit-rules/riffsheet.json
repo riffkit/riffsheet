@@ -1,5 +1,5 @@
 {
- "format_version": 1,
+ "format_version": 2,
  "prose": "[00:00.0-00:02.4] [image:protagonist] stands facing the lens at the center of the frame in a static, locked eye-level medium-wide shot that runs from just above her head to her knees, her figure taking about a third of the frame width. She wears a fitted dark brown long-sleeve top with a wide square neckline and a gold curb chain necklace, tucked into high-waisted wide-leg mid-blue jeans with a silver button. She stands in a bright room with white walls, a light oak plank floor, a pale rounded bouclé pouf behind her on the left and a white-framed glass door with a silver handle at the right edge; low sun from the right lays hard-edged warm patches on the left wall, and the image is sharp, natural and phone-like. In direct address, eyes on the lens and smiling with her mouth wide open, she lifts both open palms to shoulder height between 00:00.2 and 00:00.8, then drops her arms back to her sides by 00:01.2, a moderate tempo. [image:protagonist] calls out on camera, unhurried, eyebrows raised and mouth wide, [voice:vs1]; the loudest point of the clip, -10 dB at 00:00.4, falls under this word. [image:protagonist] goes on on camera at a measured pace, arms now still at her sides and a broad smile spreading as she finishes, [voice:vs2]. A continuous sound sits under the voice: in 3 of 6 pauses between words the level stays within 20 dB of the -22 dB speech median. After her last word the level drops to -44 dB at 00:02.4 with no word under it, -16 dB in 0.3 s, as the shot ends.\n\n[00:02.4-00:04.1] At 00:02.375 a hard cut (checked on frames: no motion blur, nothing covering the lens, no blended, faded or white frame between) changes her clothes while the static, locked eye-level medium-wide framing and the place hold: [image:protagonist] stands at the center, head to knees, about a third of the frame width. She now wears an oversized white crew-neck sweatshirt printed with one large photographic red apple across the front over mid-blue skinny jeans. Behind her are the same white walls lit by low sun from the right, the pale bouclé pouf at the left, the light oak floor and the white-framed glass door at the right edge. Her expression turns disapproving: brows drawn together, lips rounded, eyes on the lens in direct address. From 00:02.4 she swings her right forearm up and raises one index finger beside her shoulder, and keeps the finger raised to 00:04.08, tipping it left and right, a slow tempo. SOUND AT THE CUTS measures no sound event on the cut at 00:02.375; the nearest is a drop at 00:02.25, 0.12 s before. [image:protagonist] says on camera at a measured pace, frowning with the finger raised, [voice:vs3]. Just before the next cut, [image:protagonist] starts the next line on camera, unhurried, [voice:vs4]; the level reaches its lowest point of the clip, -46 dB at 00:04.1, under that word.\n\n[00:04.1-00:06.2] At 00:04.125 a hard cut (checked on frames: no motion blur, nothing covering the lens, no blended, faded or white frame between) changes her clothes again in the same static, locked eye-level medium-wide framing: [image:protagonist] stands at the center, head to knees, about a third of the frame width. She wears a fitted white ribbed sleeveless top with a high round neck, the gold curb chain necklace and a gold chain bracelet on her left wrist, tucked into high-waisted fitted mid-blue jeans with two square patch pockets on the front and a silver button. The same white-walled room surrounds her: the pale bouclé pouf at the left, the light oak floor, the white-framed glass door at the right edge, low sun from the right. Still mid-line, she smiles with her mouth wide open, eyes on the lens in direct address; she raises both fists to chest height with thumbs out at the cut, then from 00:04.5 points both index fingers down toward her waist and keeps pointing to 00:06.1, a moderate tempo. The cut lands on no sound event; the nearest is a rise at 00:04.25, 0.12 s after. [image:protagonist] finishes the line on camera, unhurried, ending on a wide smile with teeth showing. After her last word comes the quietest stretch with no word, -44 dB from 00:05.9 to 00:06.2, and the deepest drop, to -46 dB at 00:06.1, -23 dB in 0.3 s.\n\n[00:06.2-00:08.0] At 00:06.167 a hard cut (checked on frames: no motion blur, nothing covering the lens, no blended, faded or white frame between) brings the last change of clothes in the same static, locked eye-level medium-wide framing: [image:protagonist] stands at the center, head to knees, about a third of the frame width. She wears an oversized light gray crew-neck sweatshirt with a busy multicolor illustrated print in blue, yellow and orange and large yellow-to-orange block letters across the front, over loose light-wash blue straight-leg jeans. The same white-walled room holds behind her: the pale bouclé pouf at the left, the light oak floor, the white-framed glass door at the right edge, low sun from the right. The SOUND AT THE CUTS line puts the nearest sound event to this cut at a drop at 00:06.02, 0.15 s before. Eyes on the lens in direct address, mouth open in a wide smile, she has both thumbs up beside her chest from the cut, lifts them toward her shoulders around 00:07.3 and keeps them up to the end, a moderate tempo. [image:protagonist] says on camera at a measured pace, beaming, [voice:vs5]. In the last half second the level falls to -43 dB.",
  "audio": {
   "voice_segments": [
@@ -164,42 +164,37 @@
    "attributes": {},
    "params": {
     "text": "acuérdate...",
-    "position_y_ratio": 0.369,
-    "position_x_ratio": 0.462,
-    "approximate_size": "very_small",
     "cue_max_words": 1,
     "voice_anchor": "vs1"
    },
    "_src": {
     "time_range": "measured",
     "params.cue_max_words": "measured",
-    "params.position_y_ratio": "measured",
-    "params.position_x_ratio": "measured",
-    "params.approximate_size": "measured",
     "params.color": "seen",
     "params.outline_color": "seen"
    },
    "_measured_style": {
-    "states_measured": 3,
+    "states_measured": 0,
     "states": 16,
-    "fill": "#3C2011",
-    "fill_agree": 1.0,
-    "frames_measured_share": 0.11,
-    "center": [
-     0.462,
-     0.369
-    ],
-    "box": [
-     0.319,
-     0.36,
-     0.604,
-     0.378
-    ],
-    "row_px_1080w": 16,
-    "rows": 2
+    "why": [
+     "fill #1A120B (from two edges): the measured layer reaches the top edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
+     "fill #301F15 (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
+     "fill #321B12 (from one edge): the measured layer reaches the top and bottom and left and right edges of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
+     "fill #3C2011 (from one edge): the measured layer reaches the top and bottom edges of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
+     "fill #63362B (from two edges) has no other state to agree with: it may be the picture behind",
+     "fill #6C4B39 (from one edge): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
+     "fill #99958C (from one edge): the measured layer reaches the top and bottom and left and right edges of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
+     "fill #B78265 (from two edges): the measured layer reaches the top edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
+     "fill #D7CDC3 (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
+     "no text rows in the layer",
+     "nothing separates the layer from the picture: the picture behind held still (54% of the region held through the state; holding through motion needs at most 35%); where it appeared, 11% of the region changed and only 34% of that had held through the state (under 40%: the picture changing, not the layer alone); where it left, 5% of the region changed and only 8% of that had held through the state (under 40%: the picture changing, not the layer alone)",
+     "nothing separates the layer from the picture: the picture behind held still (54% of the region held through the state; holding through motion needs at most 35%); where it appeared, 21% of the region changed and only 14% of that had held through the state (under 40%: the picture changing, not the layer alone); where it left, 15% of the region changed and only 36% of that had held through the state (under 40%: the picture changing, not the layer alone)",
+     "nothing separates the layer from the picture: the picture behind held still (91% of the region held through the state; holding through motion needs at most 35%); only 13 pixels changed both where it appeared and where it left and held through the state (20 are needed)",
+     "the measured layer reaches the top and bottom and left and right edges of the box: the picture got in or the box cuts the text (a box holding the text with a margin can measure it)"
+    ]
    },
    "_notes": [
-    "color: measured #3C2011, set to None by reading (Every text image shows plain white letters with a faint dark shadow; the measured brown fills come from the hair and necklace behind the thin letters)"
+    "style not measured: fill #1A120B (from two edges): the measured layer reaches the top edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it); fill #301F15 (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it); fill #321B12 (from one edge): the measured layer reaches the top and bottom and left and right edges of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it); fill #3C2011 (from one edge): the measured layer reaches the top and bottom edges of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it); fill #63362B (from two edges) has no other state to agree with: it may be the picture behind; fill #6C4B39 (from one edge): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it); fill #99958C (from one edge): the measured layer reaches the top and bottom and left and right edges of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it); fill #B78265 (from two edges): the measured layer reaches the top edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it); fill #D7CDC3 (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it); no text rows in the layer; nothing separates the layer from the picture: the picture behind held still (54% of the region held through the state; holding through motion needs at most 35%); where it appeared, 11% of the region changed and only 34% of that had held through the state (under 40%: the picture changing, not the layer alone); where it left, 5% of the region changed and only 8% of that had held through the state (under 40%: the picture changing, not the layer alone); nothing separates the layer from the picture: the picture behind held still (54% of the region held through the state; holding through motion needs at most 35%); where it appeared, 21% of the region changed and only 14% of that had held through the state (under 40%: the picture changing, not the layer alone); where it left, 15% of the region changed and only 36% of that had held through the state (under 40%: the picture changing, not the layer alone); nothing separates the layer from the picture: the picture behind held still (91% of the region held through the state; holding through motion needs at most 35%); only 13 pixels changed both where it appeared and where it left and held through the state (20 are needed); the measured layer reaches the top and bottom and left and right edges of the box: the picture got in or the box cuts the text (a box holding the text with a margin can measure it)"
    ]
   },
   {
@@ -231,14 +226,14 @@
     "states_measured": 0,
     "states": 4,
     "why": [
-     "fill #77C682 (from two edges) has no other state to agree with: it may be the picture behind",
-     "fill #89524D (from two edges) has no other state to agree with: it may be the picture behind",
-     "no layer pixels",
-     "picture behind changed when it left"
+     "fill #77C682 (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
+     "fill #89524D (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
+     "nothing separates the layer from the picture: the picture behind held still (49% of the region held through the state; holding through motion needs at most 35%); there is no frame before it; where it left, 17% of the region changed and only 6% of that had held through the state (under 40%: the picture changing, not the layer alone)",
+     "nothing separates the layer from the picture: the picture behind held still (90% of the region held through the state; holding through motion needs at most 35%); no pixel changed both where it appeared and where it left and held through the state (20 are needed)"
     ]
    },
    "_notes": [
-    "style not measured: fill #77C682 (from two edges) has no other state to agree with: it may be the picture behind; fill #89524D (from two edges) has no other state to agree with: it may be the picture behind; no layer pixels; picture behind changed when it left"
+    "style not measured: fill #77C682 (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it); fill #89524D (from two edges): the measured layer reaches the bottom edge of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it); nothing separates the layer from the picture: the picture behind held still (49% of the region held through the state; holding through motion needs at most 35%); there is no frame before it; where it left, 17% of the region changed and only 6% of that had held through the state (under 40%: the picture changing, not the layer alone); nothing separates the layer from the picture: the picture behind held still (90% of the region held through the state; holding through motion needs at most 35%); no pixel changed both where it appeared and where it left and held through the state (20 are needed)"
    ]
   },
   {
@@ -270,12 +265,12 @@
     "states_measured": 0,
     "states": 2,
     "why": [
-     "fill #C78877 (from two edges) has no other state to agree with: it may be the picture behind",
-     "picture behind changed when it appeared; picture behind changed when it left"
+     "fill #C78877 (from two edges): the measured layer reaches the top and bottom edges of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it)",
+     "nothing separates the layer from the picture: the picture behind held still (63% of the region held through the state; holding through motion needs at most 35%); where it appeared, 17% of the region changed and only 39% of that had held through the state (under 40%: the picture changing, not the layer alone); where it left, 3% of the region changed and only 13% of that had held through the state (under 40%: the picture changing, not the layer alone)"
     ]
    },
    "_notes": [
-    "style not measured: fill #C78877 (from two edges) has no other state to agree with: it may be the picture behind; picture behind changed when it appeared; picture behind changed when it left"
+    "style not measured: fill #C78877 (from two edges): the measured layer reaches the top and bottom edges of the box, and this region has no color to check it against: it may be the picture behind, or the box cuts the text (then a box holding the text with a margin can measure it); nothing separates the layer from the picture: the picture behind held still (63% of the region held through the state; holding through motion needs at most 35%); where it appeared, 17% of the region changed and only 39% of that had held through the state (under 40%: the picture changing, not the layer alone); where it left, 3% of the region changed and only 13% of that had held through the state (under 40%: the picture changing, not the layer alone)"
    ]
   },
   {
@@ -343,11 +338,11 @@
     "states_measured": 0,
     "states": 1,
     "why": [
-     "picture behind changed when it appeared"
+     "nothing separates the layer from the picture: the picture behind held still (52% of the region held through the state; holding through motion needs at most 35%); where it appeared, 53% of the region changed and only 19% of that had held through the state (under 40%: the picture changing, not the layer alone); there is no frame after it"
     ]
    },
    "_notes": [
-    "style not measured: picture behind changed when it appeared"
+    "style not measured: nothing separates the layer from the picture: the picture behind held still (52% of the region held through the state; holding through motion needs at most 35%); where it appeared, 53% of the region changed and only 19% of that had held through the state (under 40%: the picture changing, not the layer alone); there is no frame after it"
    ]
   },
   {
@@ -673,6 +668,11 @@
       }
      }
     ]
+   },
+   "flashes": {
+    "summary": "no flashes or dips to compare",
+    "by_chance": 0.0,
+    "changes": []
    },
    "captions": {
     "summary": "4 of 5 caption appearances land on a loudness peak or rise (within 0.052 s); about 0.7 would by chance, with 11 peaks and rises in 8.0 s",

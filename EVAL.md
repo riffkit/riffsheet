@@ -8,6 +8,8 @@ Tests 1 and 2 below were run on 2026-11-27, on development builds of the tool ma
 
 Release 0.2.0 left the code that measures cuts, captions, stillness and loudness as it was in 0.1.0. It added the check of what the machine has, the record of each optional stage that ran, failed or did not run, and the hearing check. Nothing on this page was measured again on 0.2.0, and none of these tests covers what an agent says after passing the hearing check.
 
+Release 0.3.0 changed what counts as a shot change. A flash or dip of the whole picture over one framing (a change of two or three frames, each frame inside it lighter, or each darker, than both sides, with the same framing before and after) no longer starts a shot; it is counted apart, as a flash or dip. Each shot change is named a cut, a fade or a dissolve. The release also withdraws a caption style measured from one state alone whose layer reaches an edge of the box, says why a caption style could not be measured and which seconds the search for captions that stay up did not cover, and flags words the speech recognizer itself rates as possibly not speech. The ten videos of test 1 were not available for 0.3.0, so its cut figures (24 of 25 hard cuts; 7 of 9 jump cuts) were not measured again on 0.3.0, and whether 0.3.0 counts any of their changes differently is not known. What was measured: on each of the 27 videos the test suite draws, the abrupt cuts and the jump cuts, each by its frame and whether it is a jump cut, are the same on 0.2.0 and 0.3.0. Where sound events fall in the two examples was measured again on 0.3.0 (below, under [Measured on 0.3.0](#measured-on-030)).
+
 ## What the tool does to stay accurate
 
 - It measures what can be measured instead of estimating it by eye: cut times, the frame on which each caption appears and the frame on which it is gone, and whether the camera holds still, from the frames; loudness, word times and the pace of each line, from the sound.
@@ -62,11 +64,11 @@ One 10.6-second video that had played no part in developing the tool, one run. T
 
 Beyond the list, 3 statements were false. Of what it stated outright (facts stated exactly, facts contradicted and false statements), about 96 in 100 were right.
 
-The changes this test led to are in this version; the numbers above are from the run before them.
+The changes this test led to are in release 0.1.0 and later; the numbers above are from the run before them.
 
 ## Measured on 0.1.0
 
-On the code in this release:
+On the code of release 0.1.0:
 
 | measure | result |
 |---|---|
@@ -74,12 +76,16 @@ On the code in this release:
 | jump cuts inside one framing, on one 45-second talking video with 9 | 7 found as cuts, 2 not found |
 | first runs by agents new to the project, on 5 videos (10, 19 and 45 seconds, and the two examples of 12 and 8 seconds) | each finished without help in about 4 to 8 minutes; not scored statement by statement |
 
-Where sound events fall, as the tool measures it in the two examples (times only, not what the sound is):
+## Measured on 0.3.0
 
-| example | cuts on a loudness peak or rise | caption appearances on one |
-|---|---|---|
-| `examples/red-carpet` (12 s, edited to music) | 4 of 4, against about 0.9 by chance | 0 of 1, against about 0.1 by chance |
-| `examples/outfit-rules` (8 s, spoken) | 0 of 3, against about 0.4 by chance | 4 of 5, against about 0.7 by chance |
+Where sound events fall, as the tool measures it in the two examples (times only, not what the sound is), with each example's commands replayed on its video. Each cell is the tool's own line, less the words "land on a loudness peak or rise (within 0.052 s)" and the count of peaks and rises:
+
+| example | shot changes | flashes and dips | caption appearances |
+|---|---|---|---|
+| `examples/red-carpet` (12 s, edited to music) | 2 of 2 shot changes (1 cut, 1 fade); about 0.5 would by chance | 2 of 2 flashes; about 0.5 would by chance | 0 of 1 caption appearances; about 0.1 would by chance |
+| `examples/outfit-rules` (8 s, spoken) | 0 of 3 cuts; about 0.4 would by chance | no flashes or dips to compare | 4 of 5 caption appearances; about 0.7 would by chance |
+
+On 0.1.0 and 0.2.0 the red-carpet row read 4 of 4 cuts, against about 0.9 by chance: the fade and the two flashes were counted as cuts. The outfit-rules row is unchanged.
 
 What the agents in those two runs were unsure of, and where the tool misled them, is in each example's README.
 

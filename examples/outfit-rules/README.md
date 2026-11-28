@@ -8,6 +8,8 @@ A coding agent that had never seen the project followed `SKILL.md` with the code
 
 The agent ran on a file called `video.mp4`, and the report's heading is taken from the file name. The result here was rebuilt from the same video named `outfit-rules.mp4`, by replaying its commands in order (`commands.txt`) with its judgment file unchanged (`judgment.json`). The rebuilt `riffsheet.md` and `riffsheet.json` were identical to the agent's except for the heading. With riffsheet 0.2.0, `riffsheet.md` also says near its top that the sound was not judged (no hearing check was taken in that run) and lists, in a section of its own, what the agent recorded as missing from the tool; `riffsheet.json` records how each optional stage ran and that no hearing check was taken. In `commands.txt`, `rs` is short for `python3 -I scripts/riffsheet.py` run from the skill's folder, as in `SKILL.md`, and folders are written relative to the video's folder.
 
+With riffsheet 0.3.0 the result was rebuilt the same way, with a fresh transcript and the judgment file unchanged. No line of `riffsheet.md` changed. In `riffsheet.json`, `format_version` is 2; the header caption (`caption_hook`) no longer carries the fill #3C2011, the place (0.462, 0.369) and the size `very_small` that `text` had measured from the woman's hair, which the tool now withdraws, and its `_measured_style` gives the reason for each state; the reasons the rule captions `caption_vs2`, `caption_vs3` and `caption_vs5` give for their unmeasured style now say what was measured; and `_local.sound_at_picture` gains a `flashes` group with nothing in it ("no flashes or dips to compare"). The pictures in `pictures/` are the ones the agent saw.
+
 | file | what it is |
 |---|---|
 | `riffsheet.md` | the account a person reads, beat by beat |
@@ -27,10 +29,10 @@ Look first at:
 ## What the agent was unsure of, and what went wrong on the way
 
 - Its first `build` failed: it had read `"to": "S1"` in the judgment file as "through shot 1", where it means the start of shot 1. It corrected the file and built again.
-- The tool warned that the jeans were called both blue and red. That was a false alarm: the red was the apple printed on the sweatshirt, measured in the same shot as the blue jeans.
-- The caption's style (color, size, position) was not measured: no state of the caption kept a measured style. The agent read it off close views and says so in each caption's `why`.
+- The tool warned that the jeans were called both blue and red. That was a false alarm: the red was the apple printed on the sweatshirt, measured in the same shot as the blue jeans. Since 0.3.0 the tool ties a color word only to the garment of its own noun phrase and no longer gives this warning; it still warns that the sweatshirt is called white in one segment and gray in another.
+- The caption's style (color, size, position) was not measured: no state of the caption kept a measured style. The agent read it off close views and says so in each caption's `why`. Since 0.3.0 `text` says so itself for both caption regions (NO STYLE MEASURED), with the reason for each state: over this still room, the picture behind held still in most states.
 - The lettering on the last sweatshirt is marked uncertain: it is only partly legible.
-- Speech recognition heard "holgado" (loose) as "olado" and "olvado"; the agent corrected the words from the captions.
+- Speech recognition heard "holgado" (loose) as "olado" and "olvado"; the agent corrected the words from the captions. Since 0.3.0 the procedure first has the agent run `transcribe` again with the words of the captions as one hint: on this video that corrects two of the four misheard words (the measured case in the [tool reference](../../skills/riffsheet/references/TOOL.md)), and the captions settle the other two.
 - Sound and picture, as measured: 0 of 3 cuts land on a loudness peak or rise, but 4 of 5 caption appearances do, against about 0.7 expected by chance. The tool measures when sound events happen, not what they are.
 
 ## From the sheet to your own version

@@ -17,7 +17,7 @@
   "additionalProperties": false,
   "properties": {
     "format_version": {
-      "const": 1
+      "const": 2
     },
     "prose": {
       "type": "string",
