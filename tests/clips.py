@@ -46,6 +46,9 @@ PUBLIC_TEXT = tuple(
         "CHANGELOG.md",
         "skills/riffsheet/references/METHOD.md",
         "skills/riffsheet/references/TOOL.md",
+        "docs/media/make/README.md",
+        "docs/media/make/draw.py",
+        "docs/media/make/make.py",
     )
 )
 

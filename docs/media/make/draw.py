@@ -1,0 +1,397 @@
+"""The drawings make.py saves: the hero picture, the social preview and the second example's picture.
+
+Positions and sizes are in the saved picture's own pixels at full size. Everything but the video frame is
+drawn GRAIN times larger and then reduced, which gives shapes and letters smooth edges.
+"""
+
+import json
+import os
+import sys
+
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+sys.path.insert(0, os.path.join(ROOT, "skills", "riffsheet", "scripts"))
+from riffsheet_lib.audio import RISES, onsets  # noqa: E402  (the peaks and rises the summaries count)
+
+FONT = "/System/Library/Fonts/HelveticaNeue.ttc"  # part of macOS; its faces, by number:
+REGULAR, BOLD, ITALIC = 0, 1, 2
+
+PAPER = (247, 245, 240)
+INK = (29, 29, 31)  # what the agent read from the pictures
+TEAL = (14, 124, 134)  # what the tool measured
+TEAL_MID = (111, 174, 180)
+TEAL_PALE = (169, 207, 210)
+GRAY = (110, 110, 115)
+GRAY_MID = (154, 154, 158)
+RULE = (217, 213, 204)
+RED = (229, 72, 77)  # the playhead
+WHITE = (255, 255, 255)
+
+GRAIN = 3
+
+
+class Example:
+    """One example: what its committed riffsheet says, and from a scan of its video only what the riffsheet
+    does not hold (the loudness curve, its peaks and rises, and how each shot's camera measured)."""
+
+    def __init__(self, folder, scan):
+        with open(os.path.join(folder, "riffsheet.json"), encoding="utf-8") as f:
+            sheet = json.load(f)
+        with open(os.path.join(folder, "riffsheet.md"), encoding="utf-8") as f:
+            self.facts = f.read().splitlines()[2].split(" · ")
+        with open(os.path.join(scan, "index.json"), encoding="utf-8") as f:
+            index = json.load(f)
+        self.name = os.path.basename(folder)
+        sound = sheet["_local"]["sound_at_picture"]
+        measured = index["sound_at_cuts"]
+        if (measured["changes"], measured["flashes"]["changes"]) != (
+            sound["cuts"]["changes"],
+            sound["flashes"]["changes"],
+        ):
+            raise SystemExit(
+                f"{self.name}: this scan's shot changes and flashes are not the ones in its riffsheet.json. "
+                "Rebuild the example first (its commands.txt), then draw."
+            )
+        self.duration = sheet["metadata"]["duration_seconds"]
+        self.changes = sound["cuts"]["changes"]
+        self.flashes = sound["flashes"]["changes"]
+        self.appearances = {c["id"]: c for c in sound["captions"]["changes"]}
+        self.summary = {k: sound[k]["summary"].split(", with ")[0] for k in ("cuts", "flashes", "captions")}
+        self.captions = [e for e in sheet["scene_entities"] if e["kind"] == "subtitle"]
+        self.lines = sheet["audio"]["voice_segments"]
+        self.beats = [(*s["time_range"], s["formula"]["funnel_stage"].upper()) for s in sheet["slots"]]
+        self.keep = [s["formula"]["constraint"] for s in sheet["slots"]]
+        self.shots = index["shots"]
+        rms = index["audio"]["rms_100ms"]
+        self.levels = [(t, db) for t, db in zip(rms["t"], rms["db"]) if t <= self.duration]
+        self.rises = [e["onset_t"] for e in onsets(index["audio"]["events"]) if e["type"] in RISES]
+
+
+class Picture:
+    """A picture of w x h pixels, saved at `scale` times that size."""
+
+    def __init__(self, w, h, scale=1.0):
+        self.scale = scale
+        self.k = scale * GRAIN
+        self.size = (round(w * scale), round(h * scale))
+        self.image = Image.new("RGB", (self.size[0] * GRAIN, self.size[1] * GRAIN), PAPER)
+        self.pen = ImageDraw.Draw(self.image)
+        self.frames = []
+        self.fonts = {}
+
+    def edge(self, v):
+        """v on the grid of the saved picture's pixels, so that straight edges stay sharp."""
+        return round(v * self.scale) * GRAIN
+
+    def font(self, size, face=REGULAR):
+        if (size, face) not in self.fonts:
+            self.fonts[size, face] = ImageFont.truetype(FONT, size * self.k, index=face)
+        return self.fonts[size, face]
+
+    def width(self, text, size, face=REGULAR):
+        return self.font(size, face).getlength(text) / self.k
+
+    def text(self, x, y, text, size, color, face=REGULAR, anchor="ls"):
+        """Text with its baseline at y and its left end at x, or as Pillow's `anchor` says. Returns its right end."""
+        self.pen.text((x * self.k, y * self.k), text, font=self.font(size, face), fill=color, anchor=anchor)
+        return x + self.width(text, size, face)
+
+    def rows(self, text, size, face, width):
+        out = [""]
+        for word in text.split():
+            longer = f"{out[-1]} {word}".strip()
+            if out[-1] and self.width(longer, size, face) > width:
+                out.append(word)
+            else:
+                out[-1] = longer
+        return out
+
+    def box(self, x0, y0, x1, y1, color, least=1):
+        """A filled box, at least `least` wide."""
+        left, right = self.edge(x0), self.edge(x1)
+        if x1 - x0 < least:
+            wide = max(1, round(least * self.scale)) * GRAIN
+            left = self.edge((x0 + x1 - least) / 2)
+            right = left + wide
+        self.pen.rectangle([left, self.edge(y0), right - 1, max(self.edge(y1), self.edge(y0) + GRAIN) - 1], fill=color)
+
+    def mark(self, x, y0, y1, color, wide=1):
+        """An upright line `wide` pixels wide, the same width wherever it stands."""
+        self.box(x, y0, x, y1, color, least=wide)
+
+    def dot(self, x, y, landed):
+        """A loudness peak or rise: filled when a picture change or a caption lands on it, else a ring."""
+        x, y = x * self.k, y * self.k
+        r = (6 if landed else 4) * self.k
+        self.pen.ellipse([x - r, y - r, x + r, y + r], fill=TEAL)
+        if not landed:
+            r = 2 * self.k
+            self.pen.ellipse([x - r, y - r, x + r, y + r], fill=PAPER)
+
+    def frame(self, image, x, y, w, h):
+        self.frames.append((image, x, y, w, h))
+
+    def finish(self):
+        out = self.image.reduce(GRAIN)
+        for image, x, y, w, h in self.frames:
+            place = [round(v * self.scale) for v in (x, y, w, h)]
+            out.paste(image.convert("RGB").resize(place[2:], Image.LANCZOS), place[:2])
+        return out
+
+
+def clock(t, decimals=1):
+    return f"{int(t // 60):02d}:{t % 60:0{3 + decimals}.{decimals}f}"
+
+
+def signed(dt):
+    return f"{'+' if dt >= 0 else '−'}{abs(dt):.2f}"
+
+
+def current(items, t, start):
+    """The number of the last item that has started at t."""
+    return max([k for k, item in enumerate(items) if start(item) <= t], default=0)
+
+
+def timeline(
+    p, ex, t, left, x0, x1, lanes, drops, loudness, dots, beats, playhead, labels=16.5, axis=14.5, stage=11.5, step=1
+):
+    """The timeline with the playhead at t.
+
+    lanes: (name, top of its label, [(top, bottom, bars)]), each bar (start, end, color). drops: (x time, top)
+    of each dashed line down to the loudness curve's floor. loudness, beats: (top, bottom). dots: their y. step:
+    seconds between the numbers of the axis, with one mark between two numbers.
+    """
+
+    def x(time):
+        return x0 + time * (x1 - x0) / ex.duration
+
+    for name, middle, bars in lanes:
+        p.text(left, middle, name, labels, GRAY, anchor="lm")
+        p.box(x0, bars[-1][1] - 1, x1, bars[-1][1], RULE)
+        for top, bottom, spans in bars:
+            for start, end, color in spans:
+                p.box(x(start), top, x(end), bottom, color, least=4)
+
+    # loudness: from 3 dB under the quietest 0.1 s up to the loudest at 72% of the lane's height
+    top, bottom = loudness
+    p.text(left, (top + bottom) / 2, "loudness", labels, GRAY, anchor="lm")
+    p.box(x0, bottom - 1, x1, bottom, RULE)
+    floor = min(db for _, db in ex.levels) - 3
+    per_db = 0.72 * (bottom - top) / (max(db for _, db in ex.levels) - floor)
+    curve = [(x(time) * p.k, (bottom - (db - floor) * per_db) * p.k) for time, db in ex.levels]
+    base = p.edge(bottom) - 1
+    p.pen.polygon([(curve[0][0], base), *curve, (curve[-1][0], base)], fill=TEAL_PALE)
+    p.pen.line(curve, fill=TEAL_MID, width=GRAIN)
+    for time, y in drops:
+        while y < bottom - 1:
+            p.mark(x(time), y, min(y + 4, bottom - 1), TEAL_MID, wide=2)
+            y += 6
+    landed = {on["t"] for c in (*ex.changes, *ex.flashes, *ex.appearances.values()) for on in c["on"]}
+    for rise in ex.rises:
+        p.dot(x(rise), dots, rise in landed)
+
+    top, bottom = beats
+    p.text(left, (top + bottom) / 2, "beats", labels, GRAY, anchor="lm")
+    for k, (start, end, name) in enumerate(ex.beats):
+        p.box(x(start) + 1, top, x(end) - 1, bottom, GRAY_MID if k % 2 else INK)
+        size = stage
+        while p.width(name, size, BOLD) > x(end) - x(start) - 10:
+            size -= 0.5
+        p.text(x(start) + 5, (top + bottom) / 2, name, size, WHITE, BOLD, anchor="lm")
+    for k in range(int(2 * ex.duration / step) + 1):
+        time = k * step / 2
+        p.mark(x(time), bottom + 3, bottom + 7, GRAY_MID)
+        if k % 2 == 0:
+            label = f"{time:g} s"
+            middle = min(x(time), x1 - p.width(label, axis) / 2)
+            p.text(middle, bottom + 7 + axis * 1.2, label, axis, GRAY, anchor="ms")
+    p.mark(x(t), playhead, bottom + 4, RED, wide=3)
+
+
+def heading(p, ex, facts):
+    end = p.text(440, 59, "riffsheet", 29.5, INK, BOLD)
+    p.text(end + 16, 59, " · ".join([f"{ex.name} example", *facts]), 17.8, GRAY)
+    p.box(440, 82, 450, 92, TEAL)
+    p.text(456, 92, "measured by the tool", 17, TEAL)
+    p.box(646, 82, 656, 92, INK)
+    p.text(662, 92, "read by the agent from the pictures it laid out", 17, INK)
+
+
+def change_lanes(ex, shots, flashes):
+    """The two lanes of red-carpet's changes, and the dashed lines from them."""
+    lanes, drops = [], []
+    for name, (top, bottom), changes in (("shot changes", shots, ex.changes), ("flashes", flashes, ex.flashes)):
+        spans = [(*c["span"], TEAL) for c in changes]
+        lanes.append((name, (top + bottom) / 2, [(top, bottom, spans)]))
+        drops += [((a + b) / 2, bottom + 1) for a, b, _ in spans]
+    return lanes, drops
+
+
+# One line for each stretch of red-carpet, shortened from what the agent wrote about it
+RED_CARPET = [
+    (
+        0.0,
+        "A young woman slumps on a fire escape at dusk in an oversized gray sweatshirt with a phone tucked "
+        "against her ear.",
+    ),
+    (
+        3.0,
+        "She kicks her foot at the camera until the sole of her sneaker fills the frame, and the picture washes white.",
+    ),
+    (
+        4.25,
+        "The back seat of a car at night: she now wears a gold satin dress and long cream gloves and turns to "
+        "smile at the camera.",
+    ),
+    (6.375, "She steps out of a black car into a chandeliered hotel entrance."),
+    (
+        7.292,
+        "A one-frame flash: a bright point of light bursts at the left while the framing and her place carry on "
+        "unchanged.",
+    ),
+    (
+        7.792,
+        "With camera-like flashes she walks down a red carpet toward the lens in a long cream coat while petals fall.",
+    ),
+]
+
+
+def hero(ex, t, frame, scale=1.0):
+    """red-carpet at t: the video's frame, and beside it the riffsheet, filled in up to t."""
+    p = Picture(1280, 720, scale)
+    p.frame(frame, 40, 40, 360, 640)
+    heading(p, ex, ex.facts[:4])  # the line has no room for the rest
+    caption = ex.captions[0]
+    on, off = caption["time_range"]
+    lanes, drops = change_lanes(ex, (117, 137), (147, 159))
+    lanes.append(("on screen", 177, [(170, 184, [(on, off, TEAL)])]))
+    timeline(
+        p, ex, t, 440, 560, 1236, lanes, drops, loudness=(196, 238), dots=201, beats=(250, 268), playhead=111, step=2
+    )
+
+    k = current(ex.shots, t, lambda s: s["start"])
+    shot = ex.shots[k]
+    how = "start"
+    if k:
+        a, b = next(c["span"] for c in ex.changes if c["span"][0] == shot["start"])
+        kind = {"cut": "hard cut"}.get(shot["in_by"], shot["in_by"])
+        how = f"{kind} at {clock(a, 3)}" if a == b else f"{kind} {clock(a, 3)}–{clock(b, 3)}"
+    p.text(440, 342, f"SHOT {k + 1}  ·  {clock(shot['start'])}–{clock(shot['end'])}", 13.5, GRAY, BOLD)
+    p.text(440, 368, f"{how}  ·  camera {shot['camera_measure']}, still share {shot['still_share']:.2f}", 19, TEAL)
+    words = RED_CARPET[current(RED_CARPET, t, lambda s: s[0])][1]
+    for k, row in enumerate(p.rows(words, 19, REGULAR, 800)):  # room for two rows, so nothing under them moves
+        p.text(440, 397 + 25 * k, row, 19, INK)
+
+    p.text(440, 453, "ON SCREEN", 13.5, GRAY, BOLD)
+    end = p.text(440, 478, f"on {clock(on)}  ·  off {clock(off)}", 19, TEAL)
+    p.text(end + 12, 478, f"“{caption['params']['text']}”", 19, INK if on <= t < off else GRAY, ITALIC)
+
+    p.text(440, 509, "SOUND AT THE CUTS", 13.5, GRAY, BOLD)
+    changes = sorted(ex.changes + ex.flashes, key=lambda c: c["span"])
+    for k, c in enumerate(changes):
+        if c["span"][0] <= t:
+            sound = c["on"][0]
+            p.text(440 + 200 * k, 533, f"{c['kind']} {clock(c['span'][0], 3)}", 17.5, TEAL)
+            p.text(440 + 200 * k, 556, f"{sound['type']} {sound['t']:.2f} s ({signed(sound['dt'])})", 17.5, TEAL)
+    size = 17.0
+    while max(p.width(ex.summary[k], size) for k in ("cuts", "flashes")) > 796:
+        size -= 0.1
+    for y, name, group in ((581, "cuts", ex.changes), (602, "flashes", ex.flashes)):
+        if group[-1]["span"][0] <= t:
+            p.text(440, y, ex.summary[name], size, TEAL)
+
+    k = current(ex.beats, t, lambda b: b[0])
+    p.text(440, 630, f"BEAT {k + 1}  ·  {ex.beats[k][2]}  ·  KEEP WHEN REMAKING", 13.5, GRAY, BOLD)
+    for n, row in enumerate(p.rows(ex.keep[k], 18.5, BOLD, 800)):
+        p.text(440, 655 + 25 * n, row, 18.5, INK, BOLD)
+    return p.finish()
+
+
+def social(ex, t, frame):
+    """The repository's social preview, with red-carpet's timeline at t."""
+    p = Picture(1280, 640)
+    p.frame(frame, 80, 40, 315, 560)
+    p.text(460, 142, "riffsheet", 92, INK, BOLD)
+    p.text(462, 207, "A short video, broken down shot by shot by your", 31.6, INK)
+    p.text(462, 249, "coding agent, on your own machine.", 31.6, INK)
+    lanes, drops = change_lanes(ex, (318, 338), (354, 368))
+    lanes.append(("on screen", 390, [(382, 398, [(*ex.captions[0]["time_range"], TEAL)])]))
+    timeline(
+        p,
+        ex,
+        t,
+        462,
+        600,
+        1200,
+        lanes,
+        drops,
+        loudness=(410, 473),
+        dots=422,
+        beats=(488, 511),
+        playhead=312,
+        labels=19,
+        axis=17,
+        stage=13,
+        step=2,
+    )
+    return p.finish()
+
+
+def outfit_rules(ex, t, frame):
+    """outfit-rules at t: each spoken line with its caption and the sound the caption comes on with."""
+    p = Picture(1280, 720)
+    p.frame(frame, 40, 40, 360, 640)
+    heading(p, ex, [fact for fact in ex.facts if fact != "one picture at a time"])  # nor for that one here
+    header, labels = ex.captions[0], ex.captions[1:]
+    lanes = [
+        ("cuts", 127, [(118, 137, [(*c["span"], TEAL) for c in ex.changes])]),
+        ("spoken", 153, [(146, 161, [(*v["time_range"], TEAL) for v in ex.lines])]),
+        (
+            "on screen",
+            185,
+            [
+                (170, 182, [(*header["time_range"], TEAL_MID)]),
+                (184, 199, [(*c["time_range"], TEAL) for c in labels]),
+            ],
+        ),
+    ]
+    starts = sorted({c["time_range"][0] for c in ex.captions})
+    timeline(
+        p,
+        ex,
+        t,
+        440,
+        560,
+        1236,
+        lanes,
+        drops=[(start, 200) for start in starts],
+        loudness=(210, 257),
+        dots=217,
+        beats=(268, 289),
+        playhead=112,
+    )
+
+    p.text(440, 344, "SPOKEN LINES AND THEIR CAPTIONS", 13.5, GRAY, BOLD)
+    captions = {c["params"]["voice_anchor"]: c for c in ex.captions}
+    for k, line in enumerate(ex.lines):
+        y = 373 + 58 * k
+        a, b = line["time_range"]
+        if a <= t < b:
+            p.box(426, y - 17, 430, y + 26, RED)
+        p.text(440, y, f"said {a:.2f}–{b:.2f} s", 19, TEAL)
+        p.text(630, y, f"“{line['text']}”", 20, INK, ITALIC)
+        caption = captions[line["id"]]
+        on, off = caption["time_range"]
+        p.text(440, y + 23, f"caption on {on:.2f} · off {off:.2f} s", 17, TEAL)
+        p.text(690, y + 23, f"“{caption['params']['text']}”", 17, INK)
+        appearance = ex.appearances[caption["id"]]
+        for event in appearance["on"][:1]:
+            kind = event["type"].replace("cliff_", "")
+            p.text(910, y + 23, f"comes on with a {kind} at {event['t']:.2f} s ({signed(event['dt'])})", 17, TEAL)
+        if not appearance["on"]:
+            near = appearance["nearest"]
+            kind = near["type"].replace("cliff_", "")
+            p.text(910, y + 23, f"no peak or rise (nearest: {kind} {near['t']:.2f} s)", 17, GRAY)
+    p.text(440, 665, ex.summary["captions"], 17, TEAL)
+    return p.finish()

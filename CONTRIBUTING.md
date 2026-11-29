@@ -10,7 +10,7 @@ You need Python 3.9 or newer and ffmpeg 7 or newer built with libx264, freetype 
 RIFFSHEET_REQUIRE_FFMPEG=1 python3 -B -m unittest
 ```
 
-`RIFFSHEET_REQUIRE_FFMPEG=1` turns a missing ffmpeg or filter, or a missing speech synthesizer (`say` on macOS, `espeak-ng` on Linux, for the hearing check), into a failure; without it every test that needs one is skipped and the run still says OK. The suite takes about 3 to 4 minutes. Lint and formatting use ruff (`ruff check skills/riffsheet/scripts tests` and `ruff format --check skills/riffsheet/scripts tests`; settings in `pyproject.toml`).
+`RIFFSHEET_REQUIRE_FFMPEG=1` turns a missing ffmpeg or filter, or a missing speech synthesizer (`say` on macOS, `espeak-ng` on Linux, for the hearing check), into a failure; without it every test that needs one is skipped and the run still says OK. The suite takes about 3 to 4 minutes. Lint and formatting use ruff (`ruff check skills/riffsheet/scripts tests docs/media/make` and `ruff format --check skills/riffsheet/scripts tests docs/media/make`; settings in `pyproject.toml`).
 
 ## Two rules
 
@@ -31,4 +31,4 @@ It prints `identical`, or each difference.
 
 ## Where things live
 
-Everything an install puts in an agent's skills folder is in `skills/riffsheet/`: `SKILL.md`, `scripts/`, `references/` and `schema/`, with the plugin manifest and icon in its `.claude-plugin/`. The procedure an agent follows is `skills/riffsheet/references/METHOD.md`, and the command reference `skills/riffsheet/references/TOOL.md`; a change in what the tool measures or prints usually needs a change there too. The code is the package `skills/riffsheet/scripts/riffsheet_lib/` behind the entry script `skills/riffsheet/scripts/riffsheet.py`; tuned thresholds are named constants with a comment saying why each has its value.
+Everything an install puts in an agent's skills folder is in `skills/riffsheet/`: `SKILL.md`, `scripts/`, `references/` and `schema/`, with the plugin manifest and icon in its `.claude-plugin/`. The procedure an agent follows is `skills/riffsheet/references/METHOD.md`, and the command reference `skills/riffsheet/references/TOOL.md`; a change in what the tool measures or prints usually needs a change there too. The code is the package `skills/riffsheet/scripts/riffsheet_lib/` behind the entry script `skills/riffsheet/scripts/riffsheet.py`; tuned thresholds are named constants with a comment saying why each has its value. The pictures in the README that show riffsheet's results are drawn by the scripts in `docs/media/make/`; a change in what the examples say needs them drawn again (its README says how).
