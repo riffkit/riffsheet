@@ -1,4 +1,5 @@
-"""Draw the pictures made from the two examples: README.md in this folder says when and how.
+"""Draw the pictures in docs/media made from the two examples and from videos made with Riffkit: README.md in
+this folder says when and how.
 
     python3 docs/media/make/make.py WORK
 
@@ -23,6 +24,17 @@ VIDEOS = {
 }
 FPS = 24  # of both videos
 HERO_AT, SOCIAL_AT, OUTFIT_AT = 9.5, 5.8, 1.92  # the moments the still pictures show, in seconds
+# The pictures of videos made with Riffkit: frames of its comparison videos on riffkit.ai, by number from 0.
+# swap_anime: in each of red-carpet's 3 shots, where the divider moving across that video is near the middle
+# (1.03, 5.03 and 9.03 s at 30 frames a second). swap_background: about the middle of outfit-rules' first,
+# second and last shot (1.21, 3.25 and 7.13 s at 24). more_swaps: two more videos at 0.5 s.
+SWAPS = {
+    "swap_anime.jpg": [("swap-anime-compare", n) for n in (31, 151, 271)],
+    "swap_background.jpg": [("swap-background-compare", n) for n in (29, 78, 171)],
+    "more_swaps.jpg": [("swap-outfit-compare-v4", 12), ("outfit-place-swap-compare", 12)],
+}
+# the videos name no color matrix: browsers show an HD video without one as BT.709, ffmpeg reads it as BT.601
+RGB = "scale=in_color_matrix=bt709:in_range=tv,format=rgb24"
 
 
 def run(*command):
@@ -50,15 +62,29 @@ def prepare(name, work):
     # no transcript: the words drawn are the committed example's, and nothing else drawn depends on one
     run(sys.executable, "-I", TOOL, "scan", video, "--out", scan)
     frames = fresh(folder, "frames")
-    # the videos name no color matrix: browsers show an HD video without one as BT.709, ffmpeg reads it as BT.601
-    rgb = "scale=in_color_matrix=bt709:in_range=tv,format=rgb24"
-    ffmpeg("-i", video, "-vf", rgb, "-fps_mode", "passthrough", "-start_number", "0", os.path.join(frames, "%04d.png"))
+    ffmpeg("-i", video, "-vf", RGB, "-fps_mode", "passthrough", "-start_number", "0", os.path.join(frames, "%04d.png"))
     count = len(os.listdir(frames))
 
     def frame_at(t):
         return Image.open(os.path.join(frames, f"{min(int(t * FPS + 1e-6), count - 1):04d}.png"))
 
     return draw.Example(os.path.join(ROOT, "examples", name), scan), frame_at, count
+
+
+def swaps(work, media):
+    """Draw the pictures of videos made with Riffkit, from the frames SWAPS names."""
+    folder = fresh(work, "swaps")
+    for name, shown in SWAPS.items():
+        frames = []
+        for k, (video, n) in enumerate(shown):
+            path = os.path.join(folder, f"{video}.mp4")
+            if not os.path.exists(path):
+                run("curl", "-fsS", "-o", path, f"https://riffkit.ai/showcase/{video}.mp4")
+            frame = os.path.join(folder, f"{name}-{k}.png")
+            ffmpeg("-i", path, "-vf", f"select=eq(n\\,{n}),{RGB}", "-frames:v", "1", frame)
+            frames.append(Image.open(frame))
+        picture = draw.swaps(frames, wipe=name == "swap_anime.jpg")
+        picture.save(os.path.join(media, name), quality=86, optimize=True, progressive=True)
 
 
 def main():
@@ -78,6 +104,7 @@ def main():
     draw.social(red, SOCIAL_AT, red_at(SOCIAL_AT)).save(preview)
     outfit, outfit_at, _ = prepare("outfit-rules", work)
     draw.outfit_rules(outfit, OUTFIT_AT, outfit_at(OUTFIT_AT)).save(os.path.join(media, "example2_still.png"))
+    swaps(work, media)
 
     # the README's GIF: 8 frames a second at three quarters of the size, in 128 colors
     gif = fresh(work, "gif")

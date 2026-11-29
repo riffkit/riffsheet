@@ -1,4 +1,5 @@
-"""The drawings make.py saves: the hero picture, the social preview and the second example's picture.
+"""The drawings make.py saves: the hero picture, the social preview, the second example's picture and the
+pictures of videos made with Riffkit.
 
 Positions and sizes are in the saved picture's own pixels at full size. Everything but the video frame is
 drawn GRAIN times larger and then reduced, which gives shapes and letters smooth edges.
@@ -15,7 +16,7 @@ sys.path.insert(0, os.path.join(ROOT, "skills", "riffsheet", "scripts"))
 from riffsheet_lib.audio import RISES, onsets  # noqa: E402  (the peaks and rises the summaries count)
 
 FONT = "/System/Library/Fonts/HelveticaNeue.ttc"  # part of macOS; its faces, by number:
-REGULAR, BOLD, ITALIC = 0, 1, 2
+REGULAR, BOLD, ITALIC, MEDIUM = 0, 1, 2, 10
 
 PAPER = (247, 245, 240)
 INK = (29, 29, 31)  # what the agent read from the pictures
@@ -402,3 +403,33 @@ def outfit_rules(ex, t, frame):
             p.text(910, y + 23, f"no peak or rise (nearest: {kind} {near['t']:.2f} s)", 17, GRAY)
     p.text(440, 665, ex.summary["captions"], 17, TEAL)
     return p.finish()
+
+
+def tag(image, x, y, text, right=False):
+    """A dark tag on a video frame, its left end at x, or its right end if `right`."""
+    font = ImageFont.truetype(FONT, 15 * GRAIN, index=MEDIUM, layout_engine=ImageFont.Layout.BASIC)
+    pad, h = 7, 24
+    w = round(font.getlength(text) / GRAIN) + 2 * pad
+    layer = Image.new("RGBA", (w * GRAIN, h * GRAIN))
+    pen = ImageDraw.Draw(layer)
+    pen.rounded_rectangle([0, 0, w * GRAIN - 1, h * GRAIN - 1], radius=5 * GRAIN, fill=(0, 0, 0, 120))
+    pen.text((pad * GRAIN, h * GRAIN / 2), text, font=font, fill=WHITE, anchor="lm")
+    image.alpha_composite(layer.reduce(GRAIN), (x - w if right else x, y))
+
+
+def swaps(frames, wipe=False):
+    """Frames of comparison videos in a row, 1400 wide, each tagged "original" and "new version": at its two
+    ends when a divider moves across the video (`wipe`), else over its two halves, side by side."""
+    gap = 10
+    w = (1400 - gap * (len(frames) - 1)) // len(frames)
+    h = round(w * frames[0].height / frames[0].width)
+    out = Image.new("RGBA", (w * len(frames) + gap * (len(frames) - 1), h), (*PAPER, 255))
+    for k, frame in enumerate(frames):
+        x = k * (w + gap)
+        out.paste(frame.convert("RGB").resize((w, h), Image.LANCZOS), (x, 0))
+        tag(out, x + 8, 8, "original")
+        if wipe:
+            tag(out, x + w - 8, 8, "new version", right=True)
+        else:
+            tag(out, x + w // 2 + 8, 8, "new version")
+    return out.convert("RGB")
