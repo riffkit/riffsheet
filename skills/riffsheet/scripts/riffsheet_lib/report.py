@@ -270,9 +270,13 @@ def report_md(idx, A, J):
         + [x for p in segs for x in p.get("claims", {}).get("cannot_judge_locally", [])]
     )
     if cj:
-        L += ["", "## Not judged (needs hearing, or motion the still pictures do not settle)", ""] + [
-            f"- {x}" for x in cj
-        ]
+        heard_or_silent = (hearing or {}).get("state") in ("passed", "no_audio_track")
+        heading = (
+            "## Not judged (what the pictures and measurements do not settle)"
+            if heard_or_silent
+            else "## Not judged (needs hearing, or motion the still pictures do not settle)"
+        )
+        L += ["", heading, ""] + [f"- {x}" for x in cj]
     unc = []
     for e in ents:
         if e["kind"] == "person" and e.get("_notes"):

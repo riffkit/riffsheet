@@ -30,7 +30,7 @@ from .details import (
     view_name,
     written_colors,
 )
-from .hearing import HEARD_ABOUT, hearing_state, listen_clips
+from .hearing import HEARD_ABOUT, clip_name, hearing_state, listen_clips
 from .layers import _near, withdrawn
 from .picture import FLASHES
 from .report import fix_articles, report_md
@@ -991,11 +991,12 @@ def build_heard(s):
         if not (isinstance(x, dict) and isinstance(x.get("text"), str) and x["text"].strip()):
             s.problems.append(f'heard[{k}]: give each as {{"clip": NAME, "about": ..., "text": "..."}}')
             continue
-        clip = x.get("clip")
-        span = clips.get(clip) if isinstance(clip, str) else None
+        raw_clip = x.get("clip")
+        clip = clip_name(raw_clip) if isinstance(raw_clip, str) else None
+        span = clips.get(clip) if clip else None
         if not span:
             s.problems.append(
-                f"heard[{k}]: clip {json.dumps(clip, ensure_ascii=False)} is not a sound file `listen` cut in this "
+                f"heard[{k}]: clip {json.dumps(raw_clip, ensure_ascii=False)} is not a sound file `listen` cut in this "
                 f"scan folder ({', '.join(sorted(clips)) or 'none yet: run listen'})"
             )
             continue

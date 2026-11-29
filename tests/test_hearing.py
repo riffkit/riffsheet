@@ -117,6 +117,27 @@ class Check(unittest.TestCase):
         # an event with no onset found (onset_t None) gets its window around its own time
         idx = {"facts": {"duration_video_s": 20.0}, "audio": {"events": [{"t": 10.0, "onset_t": None}]}}
         self.assertEqual(hearing.listen_windows(idx), [("whole", 0.0, 20.0), ("sound_09.00_12.00", 9.0, 12.0)])
+        # events are sorted by e["t"], while refine_onsets can place a later event's onset_t earlier
+        out_of_order = {
+            "facts": {"duration_video_s": 20.0},
+            "audio": {
+                "events": [
+                    {"t": 10.0, "onset_t": 10.5},
+                    {"t": 10.2, "onset_t": 9.8},
+                    {"t": 15.0, "onset_t": 15.0},
+                    {"t": 15.1, "onset_t": 5.0},
+                ]
+            },
+        }
+        self.assertEqual(
+            hearing.listen_windows(out_of_order),
+            [
+                ("whole", 0.0, 20.0),
+                ("sound_04.00_07.00", 4.0, 7.0),
+                ("sound_08.80_12.50", 8.8, 12.5),
+                ("sound_14.00_17.00", 14.0, 17.0),
+            ],
+        )
 
     def test_any_decimal_digits_count(self):
         """An agent replying in Chinese types full-width digits; the answer is marked, not a traceback."""
@@ -395,11 +416,41 @@ class Build(clips.MainClipCase):
         ok(self, r)
         self.assertIn("CHECKS: all passed", r.stdout)
 
+    def test_clip_name_accepts_wav_extension_and_path(self):
+        """`listen` prints file names with `.wav`; `build` accepts `whole.wav` or `listen/whole.wav` as `whole`."""
+        d = self.passed_copy("clip name")
+        heard = [
+            {"clip": "whole.wav", "time": [0, 3], "about": "effect", "text": "a steady electronic tone"},
+            {"clip": "listen/whole.wav", "time": [3, "end"], "about": "effect", "text": "the same steady tone"},
+        ]
+        r, out = self.heard_build(d, "heard wav name", heard)
+        ok(self, r)
+        self.assertIn("CHECKS: all passed", r.stdout)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        self.assertEqual([h["clip"] for h in A["audio"]["heard"]], ["whole", "whole"])
+        r, _ = self.heard_build(d, "heard bad wav", [{"clip": "sound_99.wav", "about": "effect", "text": "a click"}])
+        self.assertIn('clip "sound_99.wav" is not a sound file `listen` cut', r.stdout)
+
     def test_not_judged_says_why(self):
-        r, out = clips.build_judgment(self.d, self.ids, "no check")
+        r, out = clips.build_judgment(
+            self.d, self.ids, "no check", edit=lambda j: j.update(cannot_judge=["lighting-independent fabric shade"])
+        )
         ok(self, r)
         md = read(os.path.join(out, "riffsheet.md"))
         self.assertIn("**Sound.** Not judged: no hearing check was taken for this analysis", md)
+        self.assertIn("## Not judged (needs hearing, or motion the still pictures do not settle)", md)
+        # once the agent passed the hearing check, the heading no longer says "needs hearing"
+        d = self.passed_copy("not judged heading")
+        r, out = clips.build_judgment(
+            d,
+            self.ids,
+            "passed not judged",
+            edit=lambda j: j.update(cannot_judge=["lighting-independent fabric shade"]),
+        )
+        ok(self, r)
+        md = read(os.path.join(out, "riffsheet.md"))
+        self.assertIn("## Not judged (what the pictures and measurements do not settle)", md)
+        self.assertNotIn("needs hearing", md)
 
 
 class RealVoice(unittest.TestCase):

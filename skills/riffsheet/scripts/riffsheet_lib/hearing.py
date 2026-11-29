@@ -290,11 +290,12 @@ def listen_windows(idx):
     out = []
     if dur <= LISTEN_WHOLE_MAX_S:
         out.append(("whole", 0.0, dur))
+    # events are sorted by e["t"], while refine_onsets can place a later event's onset_t earlier
+    times = sorted(
+        e["t"] if e.get("onset_t") is None else e["onset_t"] for e in (idx.get("audio") or {}).get("events", [])
+    )
     spans = []
-    for e in (idx.get("audio") or {}).get("events", []):
-        t = e.get("onset_t")
-        if t is None:  # no onset found on the 10 ms levels (refine_onsets wrote None): the event's own time
-            t = e["t"]
+    for t in times:
         a_, b_ = max(0.0, t - LISTEN_BEFORE_S), min(dur, t + LISTEN_AFTER_S)
         if spans and a_ <= spans[-1][1]:
             spans[-1][1] = max(spans[-1][1], b_)
@@ -305,6 +306,12 @@ def listen_windows(idx):
             continue
         out.append((f"sound_{a_:05.2f}_{b_:05.2f}", round(a_, 3), round(b_, 3)))
     return out
+
+
+def clip_name(path):
+    """A `listen` clip's name: its file name without a trailing `.wav` (as view_name does for `.jpg`)."""
+    name = os.path.basename(path.strip())
+    return name[:-4] if name.lower().endswith(".wav") else name
 
 
 def listen_path(d):
