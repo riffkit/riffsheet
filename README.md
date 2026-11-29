@@ -60,7 +60,7 @@ Why does this TikTok work? I want to make my own version.
 Analyze this Reel and list every caption with its timing.
 ```
 
-About 4 to 8 minutes later you have `riffsheet.md` to read and `riffsheet.json` with every value, and your agent tells you in your own language what it found: one plain line per shot, why the video holds a viewer and what your version has to keep. This is the start of one riffsheet from the examples, an 8-second video spoken in Spanish:
+About 4 to 8 minutes later you have `riffsheet.md` to read and `riffsheet.json` with every value, and your agent tells you in your own language what it found: one plain line per shot, why the video holds a viewer and what your version has to keep. Here is part of one riffsheet from the examples, an 8-second video spoken in Spanish, with “…” where words are left out. Read the whole [`riffsheet.md`](examples/outfit-rules/riffsheet.md) and its [`riffsheet.json`](examples/outfit-rules/riffsheet.json).
 
 > **8.042 s · 4 shots · one picture at a time · spoken on camera (es) · 5 spoken lines**
 >

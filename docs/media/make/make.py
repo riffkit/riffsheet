@@ -50,7 +50,9 @@ def prepare(name, work):
     # no transcript: the words drawn are the committed example's, and nothing else drawn depends on one
     run(sys.executable, "-I", TOOL, "scan", video, "--out", scan)
     frames = fresh(folder, "frames")
-    ffmpeg("-i", video, "-fps_mode", "passthrough", "-start_number", "0", os.path.join(frames, "%04d.png"))
+    # the videos name no color matrix: browsers show an HD video without one as BT.709, ffmpeg reads it as BT.601
+    rgb = "scale=in_color_matrix=bt709:in_range=tv,format=rgb24"
+    ffmpeg("-i", video, "-vf", rgb, "-fps_mode", "passthrough", "-start_number", "0", os.path.join(frames, "%04d.png"))
     count = len(os.listdir(frames))
 
     def frame_at(t):
@@ -87,12 +89,14 @@ def main():
     dither = "paletteuse=dither=bayer:bayer_scale=4"
     ffmpeg(*source, "-i", palette, "-lavfi", dither, "-loop", "0", os.path.join(media, "hero.gif"))
 
-    # the page's video: every frame, no sound. One thread, so that the same ffmpeg makes the same file on
-    # computers with different numbers of cores
+    # the page's video: every frame, no sound, in BT.709 and saying so, so that its colors are the poster's. One
+    # thread, so that the same ffmpeg makes the same file on computers with different numbers of cores
     movie = fresh(work, "movie")
     for k in range(count):
         draw.hero(red, k / FPS, red_at(k / FPS)).save(os.path.join(movie, f"{k:04d}.png"), compress_level=1)
-    encode = "-c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -threads 1 -movflags +faststart"
+    said = "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+    yuv = f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,{said}"
+    encode = f"-vf {yuv} -c:v libx264 -preset slow -crf 20 -threads 1 -movflags +faststart"
     exact = "-fflags +bitexact -flags:v +bitexact -map_metadata -1"
     frames = os.path.join(movie, "%04d.png")
     ffmpeg("-framerate", str(FPS), "-i", frames, *encode.split(), *exact.split(), f"{page}-{version}.mp4")
