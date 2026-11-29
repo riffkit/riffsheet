@@ -68,7 +68,7 @@ Codex 把 `~/.claude/skills` 换成 `~/.agents/skills`。如果两边都放过�
 >
 > Sound and picture (measured times, not what the sound is): 0 of 3 cuts land on a loudness peak or rise (within 0.052 s); about 0.4 would by chance, with 11 peaks and rises in 8.0 s; 4 of 5 caption appearances land on a loudness peak or rise (within 0.052 s); about 0.7 would by chance, with 11 peaks and rises in 8.0 s.
 >
-> **00:02.4–00:04.1** At 00:02.375 a hard cut (checked on frames: no motion blur, nothing covering the lens, no blended, faded or white frame between) changes her clothes while the static, locked eye-level medium-wide framing and the place hold … She now wears an oversized white crew-neck sweatshirt printed with one large photographic red apple across the front over mid-blue skinny jeans. … The main person says on camera at a measured pace, frowning with the finger raised, “holgado con ajustado, no,”.
+> **00:02.4–00:04.1** At 00:02.375 a hard cut (checked on frames: no motion blur, nothing covering the lens, no blended, faded or white frame between) changes her clothes while the static, locked eye-level medium-wide framing and the place hold … She now wears an oversized white crew-neck sweatshirt printed with one large photographic red apple across the front over mid-blue skinny jeans. … The main person says on camera at a measured pace, frowning with the finger raised, “holgado con ajustado, no,”. …
 >
 > **Keep when remaking.** Does each outfit change at a cut together with its rule label, and does at least one verdict break the run of approvals with a visibly different reaction?
 
@@ -149,7 +149,7 @@ riffsheet 告诉你每个节拍起什么作用、你的版本必须保留什么�
 | | |
 |---|---|
 | <img src="docs/media/swap_anime.jpg" width="400" alt="red-carpet 视频与同样镜头的手绘动画版本"> | <img src="docs/media/swap_background.jpg" width="400" alt="outfit-rules 视频与海滨木栈道上的版本"> |
-| [red-carpet](examples/red-carpet/) 的手绘动画版。这个版本我们只有对比图，因此不对它做任何测量上的说法。 | [outfit-rules](examples/outfit-rules/) 搬到海滨木栈道上。用 riffsheet 测量：3 个剪辑点中有 2 个、10 个字幕出现与消失时间中有 7 个与原片落在同一帧，其余相差不超过两帧（[对照表](examples/outfit-rules/#from-the-sheet-to-your-own-version)）。 |
+| [red-carpet](examples/red-carpet/) 的手绘动画版。这个版本我们只有对比图，因此不对它做任何测量上的说法。 | [outfit-rules](examples/outfit-rules/) 搬到海滨木栈道上。用 riffsheet 测量：3 个剪辑点中有 2 个、10 个字幕出现与消失时间中有 7 个与原片落在同一帧，其余都只差一帧（[对照表](examples/outfit-rules/#from-the-sheet-to-your-own-version)）。 |
 
 Swap 还能换的其他东西，例如外套的颜色，或者同时换衣服和场景：
 

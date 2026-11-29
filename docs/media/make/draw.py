@@ -33,7 +33,8 @@ GRAIN = 3
 
 class Example:
     """One example: what its committed riffsheet says, and from a scan of its video only what the riffsheet
-    does not hold (the loudness curve, its peaks and rises, and how each shot's camera measured)."""
+    does not hold: the loudness curve, its peaks and rises, and each shot's times, how it comes in and
+    whether its camera is locked, mixed or moving."""
 
     def __init__(self, folder, scan):
         with open(os.path.join(folder, "riffsheet.json"), encoding="utf-8") as f:
@@ -63,6 +64,7 @@ class Example:
         self.beats = [(*s["time_range"], s["formula"]["funnel_stage"].upper()) for s in sheet["slots"]]
         self.keep = [s["formula"]["constraint"] for s in sheet["slots"]]
         self.shots = index["shots"]
+        self.still_share = sheet["_local"]["camera_still_share"]
         rms = index["audio"]["rms_100ms"]
         self.levels = [(t, db) for t, db in zip(rms["t"], rms["db"]) if t <= self.duration]
         self.rises = [e["onset_t"] for e in onsets(index["audio"]["events"]) if e["type"] in RISES]
@@ -86,7 +88,10 @@ class Picture:
 
     def font(self, size, face=REGULAR):
         if (size, face) not in self.fonts:
-            self.fonts[size, face] = ImageFont.truetype(FONT, size * self.k, index=face)
+            # Basic layout always: Pillow would use Raqm, which spaces letters differently, wherever it finds
+            # the fribidi library, and whether it does depends on which Python runs this
+            basic = ImageFont.Layout.BASIC
+            self.fonts[size, face] = ImageFont.truetype(FONT, size * self.k, index=face, layout_engine=basic)
         return self.fonts[size, face]
 
     def width(self, text, size, face=REGULAR):
@@ -259,6 +264,7 @@ RED_CARPET = [
 
 def hero(ex, t, frame, scale=1.0):
     """red-carpet at t: the video's frame, and beside it the riffsheet, filled in up to t."""
+    t = round(t, 3)  # as the riffsheet's times are: frame 175, at 7.2917 s, is its 7.292
     p = Picture(1280, 720, scale)
     p.frame(frame, 40, 40, 360, 640)
     heading(p, ex, ex.facts[:4])  # the line has no room for the rest
@@ -278,7 +284,8 @@ def hero(ex, t, frame, scale=1.0):
         kind = {"cut": "hard cut"}.get(shot["in_by"], shot["in_by"])
         how = f"{kind} at {clock(a, 3)}" if a == b else f"{kind} {clock(a, 3)}–{clock(b, 3)}"
     p.text(440, 342, f"SHOT {k + 1}  ·  {clock(shot['start'])}–{clock(shot['end'])}", 13.5, GRAY, BOLD)
-    p.text(440, 368, f"{how}  ·  camera {shot['camera_measure']}, still share {shot['still_share']:.2f}", 19, TEAL)
+    still = ex.still_share[f"S{k + 1}"]
+    p.text(440, 368, f"{how}  ·  camera {shot['camera_measure']}, still share {still:.2f}", 19, TEAL)
     words = RED_CARPET[current(RED_CARPET, t, lambda s: s[0])][1]
     for k, row in enumerate(p.rows(words, 19, REGULAR, 800)):  # room for two rows, so nothing under them moves
         p.text(440, 397 + 25 * k, row, 19, INK)
@@ -380,7 +387,7 @@ def outfit_rules(ex, t, frame):
         if a <= t < b:
             p.box(426, y - 17, 430, y + 26, RED)
         p.text(440, y, f"said {a:.2f}–{b:.2f} s", 19, TEAL)
-        p.text(630, y, f"“{line['text']}”", 20, INK, ITALIC)
+        p.text(630, y, f"“{line['text']}”", 20, TEAL, ITALIC)
         caption = captions[line["id"]]
         on, off = caption["time_range"]
         p.text(440, y + 23, f"caption on {on:.2f} · off {off:.2f} s", 17, TEAL)

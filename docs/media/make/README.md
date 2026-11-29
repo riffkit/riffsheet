@@ -11,7 +11,7 @@
 | `riffsheet-red-carpet-VERSION.webp`: the video's poster, `hero_still.png` as WebP (`cwebp -q 85`) | the same pages |
 | `riffsheet-red-carpet-share-VERSION.png`: `social_preview.png` under this name | links to that page |
 
-The times, words and summaries come from the committed `examples/*/riffsheet.json`, so the pictures say what the examples say. Only what that file does not hold (the loudness curve, its peaks and rises, and each shot's camera measurement) comes from a new scan of the example's video. The script stops if that scan finds other shot changes or flashes than the example has: then rebuild the example first. The one line about each stretch of red-carpet is written out in `draw.py` (`RED_CARPET`); check those lines when the example's shots or times change.
+The times, words, still shares and summaries come from the committed `examples/*/riffsheet.json`, and the line of facts beside the name from `riffsheet.md`, so the pictures say what the examples say. Only what those files do not hold comes from a new scan of the example's video: the loudness curve, its peaks and rises, and each shot's times, how it comes in and whether its camera is locked, mixed or moving. The script stops if that scan finds other shot changes or flashes than the example has: then rebuild the example first. The one line about each stretch of red-carpet is written out in `draw.py` (`RED_CARPET`); check those lines when the example's shots or times change.
 
 The other pictures in `docs/media` are the icon and frames of videos made with Riffkit (`swap_anime.jpg`, `swap_background.jpg`, `more_swaps.jpg`). They show nothing riffsheet measured and are not drawn here.
 
@@ -34,7 +34,7 @@ It downloads the two videos from riffkit.ai, scans them with this checkout's too
 
 ## Checking them on another computer
 
-The files for 0.3.1 were drawn on macOS 27.2.1 (Apple silicon) with Python 3.14, Pillow 12.3.0, ffmpeg 8.1 (x264 core 165) and cwebp 1.6.0. Two runs give the same files byte for byte (`cmp A B`). With other versions the bytes can differ while the pictures are the same. To compare two PNG or GIF files picture by picture:
+The files for 0.3.1 were drawn on macOS 27.2.1 (Apple silicon) with Python 3.14, Pillow 12.3.0, ffmpeg 8.1 (x264 core 165) and cwebp 1.6.0. Two runs give the same files byte for byte (`cmp A B`), and so does Homebrew's Python 3.11 with the other versions the same. With other versions the bytes can differ while the pictures are the same. To compare two PNG or GIF files picture by picture:
 
 ```
 ffmpeg -hide_banner -i A -i B -lavfi psnr -f null -

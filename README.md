@@ -66,7 +66,7 @@ About 4 to 8 minutes later you have `riffsheet.md` to read and `riffsheet.json` 
 >
 > Sound and picture (measured times, not what the sound is): 0 of 3 cuts land on a loudness peak or rise (within 0.052 s); about 0.4 would by chance, with 11 peaks and rises in 8.0 s; 4 of 5 caption appearances land on a loudness peak or rise (within 0.052 s); about 0.7 would by chance, with 11 peaks and rises in 8.0 s.
 >
-> **00:02.4–00:04.1** At 00:02.375 a hard cut (checked on frames: no motion blur, nothing covering the lens, no blended, faded or white frame between) changes her clothes while the static, locked eye-level medium-wide framing and the place hold … She now wears an oversized white crew-neck sweatshirt printed with one large photographic red apple across the front over mid-blue skinny jeans. … The main person says on camera at a measured pace, frowning with the finger raised, “holgado con ajustado, no,”.
+> **00:02.4–00:04.1** At 00:02.375 a hard cut (checked on frames: no motion blur, nothing covering the lens, no blended, faded or white frame between) changes her clothes while the static, locked eye-level medium-wide framing and the place hold … She now wears an oversized white crew-neck sweatshirt printed with one large photographic red apple across the front over mid-blue skinny jeans. … The main person says on camera at a measured pace, frowning with the finger raised, “holgado con ajustado, no,”. …
 >
 > **Keep when remaking.** Does each outfit change at a cut together with its rule label, and does at least one verdict break the run of approvals with a visibly different reaction?
 
@@ -147,7 +147,7 @@ The two examples, remade with Swap:
 | | |
 |---|---|
 | <img src="docs/media/swap_anime.jpg" width="400" alt="The red-carpet video and a hand-drawn animation version of the same shots"> | <img src="docs/media/swap_background.jpg" width="400" alt="The outfit-rules video and a version on a beach boardwalk"> |
-| [red-carpet](examples/red-carpet/) as hand-drawn animation. We have this version only as a comparison picture and make no measured claim about it. | [outfit-rules](examples/outfit-rules/) on a beach boardwalk. Measured with riffsheet: 2 of 3 cuts and 7 of 10 caption on and off times fall on the same frame as the original's, the rest within two frames ([table](examples/outfit-rules/#from-the-sheet-to-your-own-version)). |
+| [red-carpet](examples/red-carpet/) as hand-drawn animation. We have this version only as a comparison picture and make no measured claim about it. | [outfit-rules](examples/outfit-rules/) on a beach boardwalk. Measured with riffsheet: 2 of 3 cuts and 7 of 10 caption on and off times fall on the same frame as the original's, the rest within one frame ([table](examples/outfit-rules/#from-the-sheet-to-your-own-version)). |
 
 Other things Swap changes, such as a coat's color, or the outfit and the place together:
 
