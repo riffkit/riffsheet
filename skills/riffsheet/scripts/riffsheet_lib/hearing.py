@@ -287,24 +287,33 @@ def listen_windows(idx):
     window around each measured sound event (peak, rise, drop), windows that touch merged. Sound events
     every half second (music) merge into one window as long as the track: the whole file serves for it."""
     dur = idx["facts"]["duration_video_s"]
-    out = []
-    if dur <= LISTEN_WHOLE_MAX_S:
-        out.append(("whole", 0.0, dur))
+    whole = dur <= LISTEN_WHOLE_MAX_S
+    out = [("whole", 0.0, dur)] if whole else []
+    # The events come in the order of their t. Their onsets can come in another: a long loud run has its t at its
+    # middle and its onset wherever it got loud, even after the next event. An event with no onset found on the
+    # 10 ms levels (refine_onsets wrote None) is placed at its t.
+    times = sorted(
+        e["t"] if e.get("onset_t") is None else e["onset_t"] for e in (idx.get("audio") or {}).get("events", [])
+    )
     spans = []
-    for e in (idx.get("audio") or {}).get("events", []):
-        t = e.get("onset_t")
-        if t is None:  # no onset found on the 10 ms levels (refine_onsets wrote None): the event's own time
-            t = e["t"]
+    for t in times:
         a_, b_ = max(0.0, t - LISTEN_BEFORE_S), min(dur, t + LISTEN_AFTER_S)
         if spans and a_ <= spans[-1][1]:
             spans[-1][1] = max(spans[-1][1], b_)
         else:
             spans.append([a_, b_])
     for a_, b_ in spans:
-        if out and b_ - a_ >= LISTEN_WHOLE_SHARE * dur:  # nearly the whole track, which is already cut
+        if whole and b_ - a_ >= LISTEN_WHOLE_SHARE * dur:  # much of the track, and the whole is cut
             continue
         out.append((f"sound_{a_:05.2f}_{b_:05.2f}", round(a_, 3), round(b_, 3)))
     return out
+
+
+def clip_name(text):
+    """A `listen` clip's name, given with or without the `.wav` of its file. A folder stays in it, so it names no
+    clip: nearly every scan has a `whole.wav`, and a path to another scan's is not this one."""
+    name = text.strip()
+    return name[:-4] if name.lower().endswith(".wav") else name
 
 
 def listen_path(d):
@@ -374,5 +383,7 @@ def cmd_listen(a):
     print(
         '  In the judgment file, say what you heard under "heard", one statement per sound: '
         '{"clip": NAME, "time": [start, end], "about": ' + " | ".join(HEARD_ABOUT) + ', "text": "..."}; '
-        "each goes out marked heard by the agent. Times and loudness stay the tool's measurements."
+        "each goes out marked heard by the agent. A sound the picture makes you expect (a click at a camera flash) "
+        "is not heard unless it is in the sound: write only what you would write from these files alone. Times and "
+        "loudness stay the tool's measurements."
     )

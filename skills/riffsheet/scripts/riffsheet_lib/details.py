@@ -225,6 +225,10 @@ _HOLD_RE = re.compile(
 
 def detail_hits(text):
     """The detail words in a piece of text, ordinary phrases taken out first (sorted, lower case)."""
+    return _word_hits(_BODY_VERB_RE.sub(" ", text))
+
+
+def _word_hits(text):
     t = NOT_DETAIL_RE.sub(" ", text)
     return sorted(
         {m.group(1).lower() for m in _DETAIL_RE.finditer(t)} | {m.group(1).lower() for m in _HOLD_RE.finditer(t)}
@@ -236,6 +240,43 @@ def detail_hits(text):
 NOT_DETAIL_RE = re.compile(
     r"(?<![\w-])(?:(?:music|sound|audio|background|continuous|ambient)\s+bed|"
     r"window[\s-]light|ring[\s-]light|room\s+(?:tone|sound)|(?:app|play)\s+store)s?(?![\w-])",
+    re.I,
+)
+# two detail words are also what someone does with a part of the body (plants her right foot, cups his chin).
+# The verb is taken out when one of these parts follows on the same line, named with whose it is and at most
+# two words between, wherever among them a mark begins; "one foot tall" says how tall the plants are
+BODY_PARTS = (
+    "foot",
+    "feet",
+    "heel",
+    "toe",
+    "ankle",
+    "knee",
+    "leg",
+    "hip",
+    "hand",
+    "palm",
+    "fist",
+    "finger",
+    "thumb",
+    "elbow",
+    "forearm",
+    "arm",
+    "shoulder",
+    "head",
+    "face",
+    "chin",
+    "jaw",
+    "cheek",
+    "mouth",
+    "ear",
+    "neck",
+)
+ONE_IS_A_SIZE = ("tall", "high", "wide", "long", "deep", "across", "apart", "away", "from")  # one foot or hand
+_BODY_VERB_RE = re.compile(
+    r"(?<![\w-])(?:plants|cups)(?=[ \t]+\{?(?:her|his|their|its|\[image:[^\]]*\]['’]s|both|"
+    r"one(?![ \t]+\{?(?:foot|hand)[ \t]+\{?(?:" + "|".join(ONE_IS_A_SIZE) + r")(?![\w-])))"
+    r"[ \t]+(?:\{?[\w'’-]+[ \t]+){0,2}\{?(?:" + "|".join(BODY_PARTS) + r")s?(?![\w-]))",
     re.I,
 )
 # movements a single still cannot show: written only from a `frames` view over the moment
@@ -577,9 +618,11 @@ def check_details(text, window, where, views, problems, confirmed, uncertain):
         )
     plain.append(text[pos:])
     out = "".join(plain)
-    bare = _MARK_RE.sub(" ", text)
+    # the part of the body after plants or cups can be in a mark, so those verbs come out before the marks do,
+    # and are not looked for again after: what is on the two sides of a mark is not one phrase
+    bare = _MARK_RE.sub(" ", _BODY_VERB_RE.sub(" ", text))
     bare = NOT_DETAIL_RE.sub(" ", re.sub(r"\[(image|voice):[^\]]*\]", " ", bare))
-    hit = detail_hits(bare)
+    hit = _word_hits(bare)
     if hit:
         problems.append(f"UNCONFIRMED {where}: detail words outside a {{words|view}} mark: {', '.join(hit)}")
     mv = sorted({m.group(0).lower() for m in MOTION_RE.finditer(bare)})
@@ -601,5 +644,10 @@ def detail_words_note():
         "(holds a mug, not holds that gaze). Movements a still cannot show, which need a `frames` sheet: nod, "
         "shrug, wink, head tilt, head shake, head turn (and tilts, shakes or turns her head). Not details: "
         "a music, sound, audio, background, continuous or ambient bed, window light, ring light, room tone "
-        "or sound, app store, play store."
+        "or sound, app store, play store; and plants or cups straight before a part of the body on the same line: "
+        "her, his, their, its, [image:name]'s, both or one, then at most two words, then "
+        + ", ".join(BODY_PARTS)
+        + " or a plural, but not one foot or one hand followed by "
+        + ", ".join(ONE_IS_A_SIZE)
+        + " (plants her right foot, cups {his chin with a glove|VIEW}; a left or right hand is still a detail)."
     )

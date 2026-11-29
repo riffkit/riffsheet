@@ -2,6 +2,7 @@
 
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import riffsheet_lib.layers  # noqa: E402
 import riffsheet_lib.media  # noqa: E402
 import riffsheet_lib.picture  # noqa: E402
 import riffsheet_lib.sheets  # noqa: E402
+import riffsheet_lib.text  # noqa: E402
 import riffsheet_lib.util  # noqa: E402
 
 
@@ -556,6 +558,119 @@ class CaptionLeavingOverAPictureOfItsGray(unittest.TestCase):
         with open(os.path.join(d, "look", "cap.json"), encoding="utf-8") as f:
             st = json.load(f)["states"]
         self.assertEqual((st[0]["on"], st[0]["off"]), (0.0, 1.5), st)  # not 3.0: the state ran on to the end
+
+
+class FramesGiven(riffsheet_lib.text.RegionStates):
+    """A region's states from frames given as gray bytes, where the tool decodes them from a video: it says
+    exactly which pixels change on which frame, and by how much."""
+
+    AW, AH = 120, 40
+
+    def __init__(self, frames):
+        n = len(frames)
+        self.frames = frames
+        every = frozenset(range(n))  # the camera moves throughout
+        super().__init__(None, (0, 0, self.AW, self.AH), list(range(n)), n, None, (), every)
+
+    def decode(self, video, tmp):
+        t, n_px = riffsheet_lib.text, self.AW * self.AH
+        self.aw, self.ah, self.n_px, self.G = self.AW, self.AH, n_px, self.frames
+        size, cols, rows = t.CELL, self.AW // t.CELL, self.AH // t.CELL
+        self.nc = cols * rows
+        dif = [bytes(n_px)]
+        dif += [bytes(abs(p - q) for p, q in zip(a, b)) for a, b in zip(self.frames, self.frames[1:])]
+        self.cel = []
+        for d in dif:
+            cells = []
+            for cell in range(self.nc):
+                top, left = divmod(cell, cols)
+                starts = [(top * size + k) * self.AW + left * size for k in range(size)]
+                cells.append(sum(sum(d[i : i + size]) for i in starts) / size**2 / 255)
+            self.cel.append(cells)
+        self.lo, self.hi, self.tight = ([t._flags(d, lim) for d in dif] for lim in (t.HOLD_T, t.CHG_T, t.EXACT_T))
+        self.ALL = int.from_bytes(b"\x01" * n_px, "big")
+        self.tab = riffsheet_lib.util.above(t.CHG_T)
+
+
+class CaptionOverMovingPicture(unittest.TestCase):
+    """A drawn caption over stripes: on each frame some of their 4 px blocks move a little, so that the stripes
+    mostly do not hold for long. Taken from what happened on red-carpet, where a shoe is pushed at the lens
+    behind the caption."""
+
+    @staticmethod
+    def scene(n, caption, panel=lambda f: 0, pulse=(), drift=0.1, moving=1.0):
+        """n frames: caption(f) is the caption's number (None: none), panel(f) the columns covered by a panel
+        whose own pixels move on every frame. `drift` is the share of the blocks that move on each frame, in
+        the `moving` share of the columns; the others hold. On the frames in `pulse` every pixel moves by 6
+        levels, as it can where the video codec refreshes."""
+        aw, ah = FramesGiven.AW, FramesGiven.AH
+        rng, level, out, lift = random.Random(1), {}, [], 0
+        blocks = (aw // 4) * (ah // 4)
+        for f in range(n):
+            for b in range(blocks):
+                if rng.random() < drift and b % (aw // 4) < moving * (aw // 4):
+                    level[b] = 25 - level.get(b, 0)
+            grain = [rng.randrange(30) for _ in range(blocks)]
+            if f in pulse:
+                lift = 6 - lift
+            cols, words, g = panel(f), caption(f), bytearray(aw * ah)
+            for y in range(ah):
+                for x in range(aw):
+                    b = (y // 4) * (aw // 4) + x // 4
+                    v = 215 + grain[b] if x < cols else (60 if (x + y) % 16 < 8 else 160) + level.get(b, 0)
+                    if words is not None and 13 <= y < 27 and 19 <= x < 101:
+                        bar = (x + words) % 5  # thin upright strokes, white inside a dark border
+                        if bar < 2 and 14 <= y < 26 and 20 <= x < 100:
+                            v = 245
+                        elif bar < 4:
+                            v = 15
+                    g[y * aw + x] = v + lift
+            out.append(bytes(g))
+        return out
+
+    def test_caption_that_leaves_or_changes_is_found(self):
+        R = FramesGiven(self.scene(90, lambda f: 0 if f < 50 else None))
+        self.assertEqual([(s[0], s[1], bool(s[5])) for s in R.states()], [(0, 49, False), (50, 89, True)])
+        R = FramesGiven(self.scene(110, lambda f: 0 if f < 50 else 2))
+        self.assertEqual([(s[0], s[1], bool(s[5])) for s in R.states()], [(0, 49, False), (50, 109, False)])
+
+    def test_a_new_caption_shown_for_long_is_not_an_empty_state(self):
+        # one caption gives way to another, and the codec refreshes once, 40 frames later: then no stroke
+        # holds exactly through the whole state, and the new caption's hold through its first 24 frames
+        R = FramesGiven(self.scene(140, lambda f: 0 if f < 50 else 2, pulse=(90,)))
+        self.assertEqual(riffsheet_lib.util._pc(R.exact(50, 139)), 0)
+        self.assertEqual([(s[0], s[1], s[5]) for s in R.states()], [(0, 49, None), (50, 139, None)])
+
+    @staticmethod
+    def drawn(n, gray, ink, word):
+        """n frames of upright strokes of `ink` with no outline, over the gray level gray(f, x, y): word(f) is
+        which words they are."""
+        aw, ah = FramesGiven.AW, FramesGiven.AH
+
+        def level(f, x, y):
+            return ink if 14 <= y < 26 and 20 <= x < 100 and (x + word(f)) % 5 < 2 else gray(f, x, y)
+
+        return [bytes(level(f, x, y) for y in range(ah) for x in range(aw)) for f in range(n)]
+
+    def test_a_caption_over_one_bright_frame_is_not_an_empty_state(self):
+        # the picture moves on every frame, and is bright on the new caption's 24th: there the strokes, which
+        # hold throughout, have no edges
+        rng = random.Random(1)
+        picture = [
+            [rng.randrange(195, 226) if f == 63 else rng.randrange(40, 131) for _ in range(300)] for f in range(110)
+        ]
+        frames = self.drawn(110, lambda f, x, y: picture[f][y // 4 * 30 + x // 4], 245, lambda f: 0 if f < 40 else 2)
+        states = FramesGiven(frames).states()
+        self.assertEqual([(s[0], s[1], s[5]) for s in states], [(0, 39, None), (40, 109, None)])
+
+    def test_a_caption_that_something_moves_behind_is_not_an_empty_state(self):
+        # over frames 50-58 a panel covers the whole picture, and the caption stays in front of it. Enough of
+        # the strokes held before are the picture's for the change to look like a caption that left
+        R = FramesGiven(self.scene(90, lambda f: 0, lambda f: max(0, 14 * (f - 49)), drift=0.4, moving=0.7))
+        pc, L8, D = riffsheet_lib.util._pc, R.drawn_before(50, 0), R.changed(49, 58)
+        self.assertGreater(pc(D), 0.5 * R.n_px)
+        self.assertGreater(pc(D & L8), riffsheet_lib.text.LEFT_SHARE * pc(L8))
+        self.assertIsNone(R.empty(58, 89, (50, 57), 0))
 
 
 class LoneCaptionState(unittest.TestCase):

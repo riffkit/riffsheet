@@ -10,6 +10,8 @@ Release 0.2.0 left the code that measures cuts, captions, stillness and loudness
 
 Release 0.3.0 changed what counts as a shot change. A flash or dip of the whole picture over one framing (a change of two or three frames, each frame inside it lighter, or each darker, than both sides, with the same framing before and after) no longer starts a shot; it is counted apart, as a flash or dip. Each shot change is named a cut, a fade or a dissolve. The release also withdraws a caption style measured from one state alone whose layer reaches an edge of the box, says why a caption style could not be measured and which seconds the search for captions that stay up did not cover, and flags words the speech recognizer itself rates as possibly not speech. The ten videos of test 1 were not available for 0.3.0, so its cut figures (24 of 25 hard cuts; 7 of 9 jump cuts) were not measured again on 0.3.0, and whether 0.3.0 counts any of their changes differently is not known. What was measured: on each of the 27 videos the test suite draws, the abrupt cuts and the jump cuts, each by its frame and whether it is a jump cut, are the same on 0.2.0 and 0.3.0. Where sound events fall in the two examples was measured again on 0.3.0 (below, under [Measured on 0.3.0](#measured-on-030)).
 
+Release 0.3.1 changed how `text` tells when a caption leaves, and 0.3.2 when it marks a state as showing none. Caption times were measured again on 0.3.2, on a larger set than the two videos of test 1 (below, under [Measured on 0.3.2](#measured-on-032)); those two videos were not measured again, and nothing else on this page was.
+
 ## What the tool does to stay accurate
 
 - It measures what can be measured instead of estimating it by eye: cut times, the frame on which each caption appears and the frame on which it is gone, and whether the camera holds still, from the frames; loudness, word times and the pace of each line, from the sound.
@@ -88,6 +90,36 @@ Where sound events fall, as the tool measures it in the two examples (times only
 On 0.1.0 and 0.2.0 the red-carpet row read 4 of 4 cuts, against about 0.9 by chance: the fade and the two flashes were counted as cuts. The outfit-rules row is unchanged.
 
 What the agents in those two runs were unsure of, and where the tool misled them, is in each example's README.
+
+## Measured on 0.3.2
+
+Caption times, on videos of ours whose captions we burned in ourselves (mostly 720x1280, all at 24 frames a second, captions in much the same style). Each video exists with and without its captions, so the frames that show a caption are read from where the two differ, and a place where captions stand counts only when those are the frames its captions were burned in on. `text` measured each place with one box around all the captions shown there, in four sizes. A disappearance is found when a state ends within one frame of it (the off time `text` reports), and an appearance when a state begins within one frame of it. States marked NO LAYER find neither, since the agent is told to leave them out. Where one caption replaces another at once, that is one of each. Changes within 3 frames of either end of a video are left out. That leaves 115 appearances and 130 disappearances at 51 places in 42 videos, in each size of box:
+
+| box | appearances found (0.3.1) | disappearances found (0.3.1) |
+|---|---|---|
+| close: 2% of the width and 1.2% of the height around the captions | 114 of 115 (112) | 129 of 130 (129) |
+| 5% of the width and 3% of the height around them | 110 of 115 (108) | 129 of 130 (129) |
+| the full width, 3% of the height around them | 108 of 115 (106) | 129 of 130 (129) |
+| tall: 5% of the width and 8% of the height around them | 99 of 115 (98) | 126 of 130 (126) |
+
+`text` gives the same states, with the same times, in 0.3.1 and 0.3.2. Of what is measured here, only NO LAYER marks differ, and 0.3.2 marks no state that 0.3.1 does not. So everything 0.3.1 finds here, 0.3.2 finds too. Over the 312 boxes of those 51 places and of 27 more, in 27 other videos, that have none of these changes:
+
+| over 312 boxes | 0.3.1 | 0.3.2 |
+|---|---|---|
+| states marked NO LAYER with a caption on for more than half their frames | 18 | 11 |
+| other states marked NO LAYER (with no caption in any frame) | 252 (247) | 251 (246) |
+
+In both, 1,018 extra states begin while the same caption stays on, with the same words, and 1,691 more begin while no caption is on (leaving out states with a caption change between a frame before they start to arrive and a frame after they begin). With the close boxes these are 255 and 495, so the agent has to look at each state's picture to tell which ones show a caption, and which show the same one. On red-carpet's opening caption, in 150 boxes of different sizes that hold all of it, NO LAYER is marked while the caption shows in none instead of 8, and the frame it is gone on is found in all 150 instead of 142. In 90 of them, with both versions, one state covers the whole time it shows.
+
+The same set of videos again (78 in all, one of which has no place to measure), with each caption fading in over 0.3 s and leaving at once, and a line of text that stays throughout, as a watermark does, mostly just above the captions. Counted are the places within 12% of the height of that line whose box around the captions (3% of the width and 1.5% of the height around them) leaves all of it out: 67 places. Here each change counts on its own, when the two versions of the video confirm it; they are in 45 videos. An appearance is found when a state begins from one frame before it to the frame its fade is complete on; the rest as above. The same changes, with the line outside the box and inside it:
+
+| box | appearances found | disappearances found |
+|---|---|---|
+| the captions only | 70 of 111 | 129 of 135 |
+| the captions and the line | 47 of 111 | 100 of 135 |
+| the captions and the line, the full width | 59 of 111 | 98 of 135 |
+
+0.3.1 gives the same figures. So the box around a place's captions should hold nothing else that is drawn. Even then, a caption that fades in can get its on time late, no state of its own, or one marked NO LAYER: where a caption leaves as the next one fades in, the state can be marked NO LAYER while the next one shows. In the boxes around the captions only, 100 states are marked NO LAYER, and in 21 of them a caption that has finished fading in is on for more than half their frames. Captions that fade in were not measured on videos without such a line. The videos are not public, and captions in other styles may do better or worse.
 
 ## What these tests do not show
 

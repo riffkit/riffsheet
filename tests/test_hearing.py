@@ -14,7 +14,7 @@ from tests import clips
 from tests.clips import CLIPS, cs, ok, read, refused
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
-from riffsheet_lib import capabilities, hearing  # noqa: E402
+from riffsheet_lib import capabilities, hearing, report  # noqa: E402
 
 
 def setUpModule():
@@ -117,6 +117,43 @@ class Check(unittest.TestCase):
         # an event with no onset found (onset_t None) gets its window around its own time
         idx = {"facts": {"duration_video_s": 20.0}, "audio": {"events": [{"t": 10.0, "onset_t": None}]}}
         self.assertEqual(hearing.listen_windows(idx), [("whole", 0.0, 20.0), ("sound_09.00_12.00", 9.0, 12.0)])
+
+    def test_windows_take_the_events_in_the_order_of_their_onsets(self):
+        """The events come in the order of their t, and their onsets can come in another."""
+
+        def windows(*events, seconds=20.0):
+            return hearing.listen_windows(
+                {
+                    "facts": {"duration_video_s": seconds},
+                    "audio": {"events": [{"t": t, "onset_t": onset} for t, onset in events]},
+                }
+            )
+
+        # the earlier onset starts the window of two that touch
+        self.assertEqual(windows((10.0, 10.5), (10.2, 9.8)), [("whole", 0.0, 20.0), ("sound_08.80_12.50", 8.8, 12.5)])
+        # the events the tool measures on a 20 s tone that gets louder at 9 s, with a hit at 13.4 s: the long loud
+        # run has its t at its middle and its onset at the hit, after the rise at 9 s, which had no window of its
+        # own when they were taken in the order of t; the first event has no onset, so a number is never compared
+        # with None
+        self.assertEqual(
+            windows((3.0, None), (4.0, 4.0), (8.95, 13.4), (9.0, 9.0), (14.0, 14.0)),
+            [
+                ("whole", 0.0, 20.0),
+                ("sound_02.00_06.00", 2.0, 6.0),
+                ("sound_08.00_11.00", 8.0, 11.0),
+                ("sound_12.40_16.00", 12.4, 16.0),
+            ],
+        )
+        # a window as long as half the track is left out only when the whole track is cut: on a longer video it
+        # would be in no file
+        beats = [(t, t) for t in range(10, 62)]
+        self.assertEqual(
+            windows((2.0, 2.0), *beats, seconds=60.0), [("whole", 0.0, 60.0), ("sound_01.00_04.00", 1.0, 4.0)]
+        )
+        self.assertEqual(
+            windows((2.0, 2.0), *beats, seconds=70.0),
+            [("sound_01.00_04.00", 1.0, 4.0), ("sound_09.00_63.00", 9.0, 63.0)],
+        )
 
     def test_any_decimal_digits_count(self):
         """An agent replying in Chinese types full-width digits; the answer is marked, not a traceback."""
@@ -395,11 +432,56 @@ class Build(clips.MainClipCase):
         ok(self, r)
         self.assertIn("CHECKS: all passed", r.stdout)
 
+    def test_clip_name_with_or_without_wav(self):
+        """`listen` prints file names with `.wav`; `build` takes `whole.wav` as `whole`, but no path: nearly every
+        scan has a `whole.wav`."""
+        d = self.passed_copy("clip name")
+        heard = [
+            {"clip": "whole.wav", "time": [0, 3], "about": "effect", "text": "a steady electronic tone"},
+            {"clip": "whole", "time": [3, "end"], "about": "effect", "text": "the same steady tone"},
+        ]
+        r, out = self.heard_build(d, "heard wav name", heard)
+        ok(self, r)
+        self.assertIn("CHECKS: all passed", r.stdout)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        self.assertEqual([h["clip"] for h in A["audio"]["heard"]], ["whole", "whole"])
+        for k, name in enumerate(("sound_99.wav", "listen/whole.wav", "/another/scan/listen/whole.wav", ".wav")):
+            r, _ = self.heard_build(d, f"heard bad wav {k}", [{"clip": name, "about": "effect", "text": "a click"}])
+            self.assertIn(f'clip "{name}" is not a sound file `listen` cut', r.stdout)
+
     def test_not_judged_says_why(self):
-        r, out = clips.build_judgment(self.d, self.ids, "no check")
+        r, out = clips.build_judgment(
+            self.d, self.ids, "no check", edit=lambda j: j.update(cannot_judge=["lighting-independent fabric shade"])
+        )
         ok(self, r)
         md = read(os.path.join(out, "riffsheet.md"))
         self.assertIn("**Sound.** Not judged: no hearing check was taken for this analysis", md)
+        self.assertIn("## Not judged (needs hearing, or motion the still pictures do not settle)", md)
+        # once the agent passed the hearing check, the heading no longer says "needs hearing"
+        d = self.passed_copy("not judged heading")
+        r, out = clips.build_judgment(
+            d,
+            self.ids,
+            "passed not judged",
+            edit=lambda j: j.update(cannot_judge=["lighting-independent fabric shade"]),
+        )
+        ok(self, r)
+        md = read(os.path.join(out, "riffsheet.md"))
+        self.assertIn("## Not judged (what the pictures and measurements do not settle)", md)
+        self.assertNotIn("needs hearing", md)
+        # and for every state of the hearing record: only a passed check, or no sound to hear, changes the heading
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        J = json.loads(read(os.path.join(clips.WORK, "passed not judged.json")))
+        for state, heading in (
+            ("passed", "what the pictures and measurements do not settle"),
+            ("no_audio_track", "what the pictures and measurements do not settle"),
+            ("failed", "needs hearing, or motion the still pictures do not settle"),
+            ("cannot_hear", "needs hearing, or motion the still pictures do not settle"),
+            ("not_taken", "needs hearing, or motion the still pictures do not settle"),
+        ):
+            A["_local"]["hearing"] = {"state": state, "checks_answered": 1, "checks_passed": int(state == "passed")}
+            md = report.report_md(clips.index(d), A, J)
+            self.assertIn(f"## Not judged ({heading})", md, state)
 
 
 class RealVoice(unittest.TestCase):

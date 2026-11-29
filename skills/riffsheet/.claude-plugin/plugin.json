@@ -1,7 +1,7 @@
 {
   "name": "riffsheet",
   "description": "Video breakdown for coding agents: your agent analyzes a short video shot by shot on your own machine, with cut, caption, loudness and word times measured, and says why it holds a viewer, beat by beat.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "author": {"name": "Riffkit", "url": "https://github.com/riffkit"},
   "homepage": "https://github.com/riffkit/riffsheet",
   "repository": "https://github.com/riffkit/riffsheet",

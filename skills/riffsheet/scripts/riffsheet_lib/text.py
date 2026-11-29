@@ -35,6 +35,7 @@ DRAWN_LOOKBACK = 9  # the drawn layer in hand: edge pixels that held exactly ove
 MOVING_HELD = 8  # frames a layer must hold through motion before it separates layer from picture
 LEFT_SHARE = 0.4  # a state shows no layer when this share of the strokes held before it left ...
 NEW_SHARE_MAX = 0.1  # ... and new held strokes are under this share of those that left
+NEW_SHOWN = 24  # frames new strokes must hold to be a layer that arrived (or the state, if it is shorter)
 INNER_MIN_FRAMES = 6  # a state this long or longer is checked for a layer changing inside it
 INNER_HOLDS = 0.5  # ... over a picture where this share of the region holds exactly
 
@@ -474,9 +475,11 @@ class RegionStates:
 
     def empty(self, a_, b_, tr, prev0):
         """A state that shows no drawn layer: the strokes that held to within compression noise in the
-        state before change where this one begins, and no new strokes then hold through it. That is the
-        layer leaving (a caption gone before the cut), not a new caption; measured only where the change
-        is no cut (a cut changes everything, layer or not). Returns (left, held before, new) or None."""
+        state before change where this one begins, and no new strokes then hold, neither for its first 24
+        frames nor through all of it (over a long state, compression noise moves a caption's strokes too).
+        That is the layer leaving (a caption gone before the cut), not a new caption; measured only where
+        the change is no cut, nor one over most of the region (those change everything, layer or not).
+        Returns (left, held before, new) or None."""
         t0_ = tr[0] if tr else a_
         if prev0 is None or b_ <= a_ or any(c in self.cutset for c in range(t0_, a_ + 1)):
             return None
@@ -484,8 +487,13 @@ class RegionStates:
         if L8 is None:
             return None
         D = self.changed(t0_ - 1, a_)
+        if self.is_cut(t0_, a_, _pc(D)):
+            return None
         nL, hit = _pc(L8), _pc(D & L8)
-        new = _pc(D & self.exact(a_, b_) & ~L8 & self.edges(b_))
+        # strokes are looked for on the last frame of each stretch: over a bright picture, a caption with no
+        # outline has no edges there
+        ends = {min(b_, a_ + NEW_SHOWN - 1), b_}
+        new = max(_pc(D & self.exact(a_, e) & ~L8 & self.edges(e)) for e in ends)
         if hit >= max(self.T // 2, LEFT_SHARE * nL) and new < min(self.T // 4, NEW_SHARE_MAX * hit):
             return (hit, nL, new)
         return None

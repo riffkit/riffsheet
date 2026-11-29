@@ -455,6 +455,50 @@ class DetailMarks(MainClipCase):
         ):
             self.assertEqual(riffsheet_lib.details.detail_hits(t), hit, t)
 
+    def test_planting_a_foot_is_not_a_plant(self):
+        for t in (
+            "She plants her right foot on the step.",
+            "[image:protagonist] slowly plants both feet.",
+            "One palm cups his cheek.",
+            "He cups one ear.",
+            "She plants her legs wide apart.",
+            "He cups [image:friend]'s face.",
+            "She plants her two bare feet.",
+            "She plants {her left hand on the step|zoom_2.50}.",
+            "She plants her {left hand|zoom_2.50} on the step.",
+            "She cups {his chin with a gloved hand|zoom_2.50}.",
+            "She cups both {hands|zoom_2.50} over her mouth.",
+            "She cups her sister's face.",
+            # a mark stands for a space in every other phrase, as before
+            "She holds a {closed-lip|zoom_2.50} smile.",
+            "A low music {soft|zoom_2.50} bed.",
+        ):
+            self.assertEqual(self.outside_marks(t), [], t)
+        for t, hit in (
+            ("There are two plants by the stairs.", "plant"),
+            ("She has plants in her hands.", "plant"),
+            ("She passes the cups her mother made.", "cup"),
+            ("Behind her is a row of plants one foot tall.", "plant"),
+            ("Behind her is a row of plants one {foot tall|zoom_2.50}.", "plant"),
+            ("Two cups one hand apart.", "cup"),
+            ("The video opens on three cups\nHer face then fills the frame.", "cup"),
+            ("She passes the cups {on the step|zoom_2.50} her fingers apart.", "cup"),
+            ("She plants her left hand on the step.", "left hand"),
+            ("She holds {in her right hand|zoom_2.50} a wand.", "holds"),
+            ("A plant.", "plant"),
+        ):
+            self.assertEqual(self.outside_marks(t), [hit], t)
+        # a movement, named in a mark with the sheet that shows it
+        self.assertEqual(riffsheet_lib.details.detail_hits("plants her right foot"), [])
+
+    @staticmethod
+    def outside_marks(text):
+        """The detail words `build` finds outside the marks of this text."""
+        problems = []
+        riffsheet_lib.details.check_details(text, (0, 6), "here", {}, problems, [], [])
+        found = [p.partition(" mark: ")[2] for p in problems if "detail words outside" in p]
+        return found[0].split(", ") if found else []
+
     def test_each_image_states_its_mark_name(self):
         r = cs("zoom", self.d, "--at", "2.5", "--at", "3.2", "--box", "0.1,0.2,0.6,0.7")
         ok(self, r)
@@ -497,6 +541,11 @@ class DetailMarks(MainClipCase):
         self.assertEqual(listed, set(riffsheet_lib.details.DETAIL_WORDS))
         for w in riffsheet_lib.details.HOLD_ABSTRACT:
             self.assertIn(w, sec)
+        details = riffsheet_lib.details
+        parts, _, rest = sec.split("then at most two words, then ", 1)[1].partition(" or a plural")
+        self.assertEqual(parts.split(", "), list(details.BODY_PARTS))
+        sizes = rest.split("one foot or one hand followed by ", 1)[1].split(" (", 1)[0]
+        self.assertEqual(sizes.split(", "), list(details.ONE_IS_A_SIZE))
 
 
 class ColorWarnings(MainClipCase):
