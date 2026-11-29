@@ -1436,7 +1436,10 @@ def analysis_of(s, d, out_dir):
 
 def write_outputs(s, analysis, out_dir):
     """Write riffsheet.json and riffsheet.md, or, when the build is refused or the document does not fit
-    the format, remove any earlier ones (never leave an earlier, unchecked analysis behind)."""
+    the format, remove any earlier ones (never leave an earlier, unchecked analysis behind). The build is
+    refused for a statement under UNCONFIRMED or NOT HEARD only; every other problem the checks found is
+    written out with the analysis, under `_local.checks` and Open checks in riffsheet.md, as SKILL.md
+    (step 5) and METHOD.md tell the agent."""
     outs = [os.path.join(out_dir, f) for f in ("riffsheet.json", "riffsheet.md")]
 
     def remove_earlier():

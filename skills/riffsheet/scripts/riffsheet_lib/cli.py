@@ -1,6 +1,7 @@
 """riffsheet: measure a short video and lay out the pictures a reading agent needs.
 
-Needs ffmpeg + ffprobe on PATH and the Python standard library. No network. Only the optional
+Needs ffmpeg + ffprobe on PATH and the Python standard library. No network, except for
+`transcribe --download`, which fetches the speech model when asked. Only the optional
 `transcribe` command needs a package (faster-whisper) and a speech model on this machine; `check`
 says whether they are here and what getting them costs.
 

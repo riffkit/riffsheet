@@ -50,7 +50,7 @@ def layer_frames(states, N):
     return sorted(want)
 
 
-def layer_mask(F, s, e, N, npx, ow, oh, pre=None):
+def layer_mask(F, s, e, N, n_px, ow, oh, pre=None):
     """Pixels of the layer a state shows. Two kinds of evidence:
     motion: the picture behind moved through the state (most of the region does not hold), so the
             pixels that hold are the layer;
@@ -64,10 +64,10 @@ def layer_mask(F, s, e, N, npx, ow, oh, pre=None):
     if any(i not in F for i in inside):
         return None, "frames not decoded", None, {"picture_behind": None, "tried": []}
     base = F[inside[0]]
-    stable = bytearray(b"\x01") * npx
+    stable = bytearray(b"\x01") * n_px
     for i in inside[1:]:
         fb = F[i]
-        for k in range(npx):
+        for k in range(n_px):
             if (
                 stable[k]
                 and max(
@@ -85,9 +85,9 @@ def layer_mask(F, s, e, N, npx, ow, oh, pre=None):
             f"it lasts {len(inside)} frame{'s' if len(inside) > 1 else ''}, too few to test holding through motion "
             f"({MOTION_MIN_FRAMES} are needed)"
         )
-    elif nheld <= MOTION_HELD_MAX * npx:
+    elif nheld <= MOTION_HELD_MAX * n_px:
         found["picture_behind"] = "moved"
-        mask = _despeck(stable, npx, ow, oh)
+        mask = _despeck(stable, n_px, ow, oh)
         n = sum(mask)
         if n < LAYER_MIN_PX:
             found["tried"].append(
@@ -97,7 +97,7 @@ def layer_mask(F, s, e, N, npx, ow, oh, pre=None):
     else:
         found["picture_behind"] = "held still"
         found["tried"].append(
-            f"the picture behind held still ({_over(nheld / npx)} of the region held through the state; holding "
+            f"the picture behind held still ({_over(nheld / n_px)} of the region held through the state; holding "
             f"through motion needs at most {MOTION_HELD_MAX:.0%})"
         )
     edges, notes, used = [], [], []
@@ -106,27 +106,27 @@ def layer_mask(F, s, e, N, npx, ow, oh, pre=None):
             found["tried"].append(f"there is no frame {'before' if lab == 'appeared' else 'after'} it")
             continue
         fa, fb = F[a], F[b]
-        m = bytearray(npx)
-        for k in range(npx):
+        m = bytearray(n_px)
+        for k in range(n_px):
             if (
                 max(abs(fa[3 * k] - fb[3 * k]), abs(fa[3 * k + 1] - fb[3 * k + 1]), abs(fa[3 * k + 2] - fb[3 * k + 2]))
                 > LAYER_CHANGE
             ):
                 m[k] = 1
         n = sum(m)
-        held = sum(1 for k in range(npx) if m[k] and stable[k])
+        held = sum(1 for k in range(n_px) if m[k] and stable[k])
         # usable edge: what changed there is mostly the layer itself (it then holds still);
         # a cut or a moving subject behind changes far more than the layer and does not hold
-        if n > EDGE_CHANGED_MAX * npx:
+        if n > EDGE_CHANGED_MAX * n_px:
             notes.append(f"picture behind changed when it {lab}")
             found["tried"].append(
-                f"where it {lab}, {_over(n / npx)} of the region changed (over {EDGE_CHANGED_MAX:.0%}: a cut or the "
+                f"where it {lab}, {_over(n / n_px)} of the region changed (over {EDGE_CHANGED_MAX:.0%}: a cut or the "
                 f"picture changing)"
             )
         elif held < EDGE_HELD_MIN * n:
             notes.append(f"picture behind changed when it {lab}")
             found["tried"].append(
-                f"where it {lab}, {n / npx:.0%} of the region changed and only {_under(held / n)} of that had held "
+                f"where it {lab}, {n / n_px:.0%} of the region changed and only {_under(held / n)} of that had held "
                 f"through the state (under {EDGE_HELD_MIN:.0%}: the picture changing, not the layer alone)"
             )
         else:
@@ -134,11 +134,11 @@ def layer_mask(F, s, e, N, npx, ow, oh, pre=None):
             used.append(lab)
     if not edges:
         return None, "; ".join(notes) or "no frame before or after it", None, found
-    mask = bytearray(npx)
-    for k in range(npx):
+    mask = bytearray(n_px)
+    for k in range(n_px):
         if stable[k] and all(m[k] for m in edges):
             mask[k] = 1
-    mask = _despeck(mask, npx, ow, oh)
+    mask = _despeck(mask, n_px, ow, oh)
     n = sum(mask)
     if n < LAYER_MIN_PX:
         where = "both where it appeared and where it left" if len(used) == 2 else f"where it {used[0]}"
@@ -146,9 +146,9 @@ def layer_mask(F, s, e, N, npx, ow, oh, pre=None):
     return mask, "; ".join(notes), "two edges" if len(edges) == 2 else "one edge", found
 
 
-def _despeck(mask, npx, ow, oh):
-    clean = bytearray(npx)  # drop specks: keep pixels with >= 2 masked 8-neighbors
-    for k in range(npx):
+def _despeck(mask, n_px, ow, oh):
+    clean = bytearray(n_px)  # drop specks: keep pixels with >= 2 masked 8-neighbors
+    for k in range(n_px):
         if mask[k]:
             y, x = divmod(k, ow)
             c = 0
@@ -176,13 +176,13 @@ OUTLINE_HITS = 0.5  # the second color hugs the fill on this share of its edge o
 SHADOW_HITS = 0.35  # on at least this share on one or two sides: a shadow
 
 
-def _layer_items(F, states, N, npx, ow, oh):
+def _layer_items(F, states, N, n_px, ow, oh):
     """Each state's layer mask (with the middle sample frame and the state's length), the notes on
     states with none, the kinds of evidence the masks rest on, and what each state's evidence found."""
     items, notes, evid, found = [], [], [], []
     for st_ in states:
         s, e = st_[0], st_[1]
-        m, note, ev, fd = layer_mask(F, s, e, N, npx, ow, oh, st_[2] if len(st_) > 2 else None)
+        m, note, ev, fd = layer_mask(F, s, e, N, n_px, ow, oh, st_[2] if len(st_) > 2 else None)
         found.append(fd)
         if note:
             notes.append(note)
@@ -193,11 +193,11 @@ def _layer_items(F, states, N, npx, ow, oh):
     return items, notes, evid, found
 
 
-def _text_rows(m, npx, ow, oh):
+def _text_rows(m, n_px, ow, oh):
     """The text rows of one layer mask, and the mask kept to those rows and to its heaviest group of
     columns (a speck far to one side is not part of the line). Returns (kept mask, box, rows) or None."""
     prof = [0] * oh
-    for k in range(npx):
+    for k in range(n_px):
         if m[k]:
             prof[k // ow] += 1
     lim = max(2, ROW_MIN_SHARE * ow)
@@ -215,14 +215,14 @@ def _text_rows(m, npx, ow, oh):
     rows = [(a, b) for a, b, w in runs if w >= ROW_MIN_WEIGHT * big and b - a >= ROW_MIN_PX]  # specks are not rows
     if not rows:
         return None
-    keep = bytearray(npx)
+    keep = bytearray(n_px)
     for a, b in rows:
         for k in range(a * ow, b * ow):
             keep[k] = m[k]
     # columns: group runs closer than 1.5 row heights (word spaces are far smaller), keep the
     # heaviest group; a speck far to one side is not part of the line
     colp = [0] * ow
-    for k in range(npx):
+    for k in range(n_px):
         if keep[k]:
             colp[k % ow] += 1
     rh = statistics.median([b - a for a, b in rows])
@@ -238,18 +238,18 @@ def _text_rows(m, npx, ow, oh):
     if g0 is not None:
         groups.append((g0, last + 1, mass))
     gx0, gx1, _ = max(groups, key=lambda g: g[2])
-    for k in range(npx):
+    for k in range(n_px):
         if keep[k] and not gx0 <= k % ow < gx1:
             keep[k] = 0
     return keep, (gx0, rows[0][0], gx1, rows[-1][1]), rows
 
 
-def _color_clusters(items, npx, cnt):
+def _color_clusters(items, n_px, cnt):
     """The layer's main colors: pooled 8-level bins; each cluster = a peak bin plus neighboring bins
     near its color. Clusters holding a fair share of the pixels, largest first."""
     bins = {}
     for ii, (m, img, _) in enumerate(items):
-        for k in range(npx):
+        for k in range(n_px):
             if m[k]:
                 bins.setdefault((img[3 * k] >> 5, img[3 * k + 1] >> 5, img[3 * k + 2] >> 5), []).append((ii, k))
     order = sorted(bins, key=lambda b: -len(bins[b]))
@@ -315,9 +315,9 @@ def layer_style(F, states, N, W, H, crop_px, ow, oh):
     fill = the main color of the layer away from its outer edge; a second color hugging the fill
     on all four sides = outline, on one or two sides = shadow; a color filling most of the box
     behind = box. Returns a dict with measured=False and the reason when it cannot measure."""
-    npx = ow * oh
+    n_px = ow * oh
     sx, sy = crop_px[2] / ow, crop_px[3] / oh
-    items, notes, evid, found = _layer_items(F, states, N, npx, ow, oh)
+    items, notes, evid, found = _layer_items(F, states, N, n_px, ow, oh)
     behind = found[0]["picture_behind"] if len(found) == 1 else None
 
     def unmeasured(why):
@@ -337,7 +337,7 @@ def layer_style(F, states, N, W, H, crop_px, ow, oh):
     # box and rows: from each item's text rows, and the union box
     boxes, rowsets = [], []
     for ii, (m, img, nfr) in enumerate(items):
-        found = _text_rows(m, npx, ow, oh)
+        found = _text_rows(m, n_px, ow, oh)
         if not found:
             continue
         keep, box, rows = found
@@ -362,7 +362,7 @@ def layer_style(F, states, N, W, H, crop_px, ow, oh):
     def fy(y):
         return (crop_px[1] + y * sy) / H
 
-    clusters = _color_clusters(items, npx, cnt)
+    clusters = _color_clusters(items, n_px, cnt)
     if not clusters:
         return unmeasured("no dominant color in the layer")
     _outside_contact(clusters, items, ow, oh)

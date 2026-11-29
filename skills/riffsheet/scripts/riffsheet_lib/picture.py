@@ -780,7 +780,7 @@ def fixed_layers(video, info, pts, tmp):
     W, H = info["width"], info["height"]
     aw = even(min(FIX_W, W))
     ah = max(8, round(aw * H / W / 2) * 2)
-    npx = aw * ah
+    n_px = aw * ah
     dpath, gpath = os.path.join(tmp, "fix_d.raw"), os.path.join(tmp, "fix_g.raw")
     fc = f"[0:v]scale={aw}:{ah}:flags=area,format=gray,split[g][t];[t]tblend=all_mode=difference[d]"
     r = run(
@@ -816,13 +816,13 @@ def fixed_layers(video, info, pts, tmp):
         return {"blocks_used": 0, "layers": [], "note": "decode failed"}
     tab = above(HOLD_T)  # moved: a layer does not
     tabm = above(EXACT_T)  # changed at all: the picture moves
-    ALL = int.from_bytes(b"\x01" * npx, "big")
+    ALL = int.from_bytes(b"\x01" * n_px, "big")
     blocks, cur, curm, t0 = [], 0, 0, 0.0
     with open(dpath, "rb") as f:
         k = 0
         while True:
-            buf = f.read(npx)
-            if len(buf) < npx:
+            buf = f.read(n_px)
+            if len(buf) < n_px:
                 break
             k += 1  # diff k = change into frame k
             if k >= len(pts):
@@ -832,7 +832,7 @@ def fixed_layers(video, info, pts, tmp):
             if pts[k] - t0 >= 1.0 or k == len(pts) - 1:
                 blocks.append((t0, pts[k], cur, curm))
                 cur, curm, t0 = 0, 0, pts[k]
-    moving = [(a_, b_, m) for a_, b_, m, mm in blocks if _pc(mm) >= FIX_MOVING * npx]
+    moving = [(a_, b_, m) for a_, b_, m, mm in blocks if _pc(mm) >= FIX_MOVING * n_px]
     res = {"blocks_used": len(moving), "blocks": len(blocks), "layers": []}
     # the seconds the test does not cover, joined where they touch: those where too much of the picture
     # held (a caption held there cannot be told from the picture that held with it), or every second when
@@ -841,7 +841,7 @@ def fixed_layers(video, info, pts, tmp):
     runs = len(moving) >= 2
     untested = []
     for k, (a_, b_, _, mm) in enumerate(blocks):
-        if runs and _pc(mm) >= FIX_MOVING * npx:
+        if runs and _pc(mm) >= FIX_MOVING * n_px:
             continue
         if k == len(blocks) - 1:
             b_ = info["duration_video_s"]
@@ -857,19 +857,19 @@ def fixed_layers(video, info, pts, tmp):
             f"test needs two"
         )
         return res
-    counts = bytearray(npx)
+    counts = bytearray(n_px)
     for _, _, m in moving:
-        held = (ALL & ~m).to_bytes(npx, "big")
+        held = (ALL & ~m).to_bytes(n_px, "big")
         counts = bytearray(a_ + b_ for a_, b_ in zip(counts, held))
     need = math.ceil(FIX_HELD * len(moving))
-    cand = [k for k in range(npx) if counts[k] >= need]
+    cand = [k for k in range(n_px) if counts[k] >= need]
     if not cand:
         return res
     # keep candidates on drawn strokes: 3x3 gray range >= 40 in a frame from the middle
-    gsz = os.path.getsize(gpath) // npx
+    gsz = os.path.getsize(gpath) // n_px
     with open(gpath, "rb") as f:
-        f.seek((gsz // 2) * npx)
-        g = f.read(npx)
+        f.seek((gsz // 2) * n_px)
+        g = f.read(n_px)
     cell = 8
     gc, gr = math.ceil(aw / cell), math.ceil(ah / cell)
     cnt = [0] * (gc * gr)

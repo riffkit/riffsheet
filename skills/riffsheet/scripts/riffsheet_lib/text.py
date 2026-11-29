@@ -78,7 +78,7 @@ class RegionStates:
         self.first, self.last = sel[0], sel[-1]
         self.edge_cache = {}
         self.decode(video, tmp)
-        self.T = max(8, int(LAYER_CHANGE_SHARE * self.npx))  # the smallest layer change, in pixels
+        self.T = max(8, int(LAYER_CHANGE_SHARE * self.n_px))  # the smallest layer change, in pixels
         self.small = max(8, self.T // 4)  # the fewest pixels a layer in hand can have
 
     def decode(self, video, tmp):
@@ -88,7 +88,7 @@ class RegionStates:
         aw = even(min(SEG_W, cw))
         ah = max(8, round(aw * ch / cw / 2) * 2)
         gc, gr = max(1, aw // CELL), max(1, ah // CELL)
-        self.aw, self.ah, self.npx, self.nc = aw, ah, aw * ah, gc * gr
+        self.aw, self.ah, self.n_px, self.nc = aw, ah, aw * ah, gc * gr
         gpath, fpath, cpath = (os.path.join(tmp, f"seg_{x}.raw") for x in "gdc")
         fc = (
             f"[0:v]crop={cw}:{ch}:{cx}:{cy},scale={aw}:{ah}:flags=area,format=gray,split[g][t];"
@@ -104,16 +104,16 @@ class RegionStates:
         )
         if r.returncode != 0:
             die("region decode failed: " + r.stderr.decode()[-400:])
-        npx, nc = self.npx, self.nc
-        self.G = _frames_of(gpath, npx, None)
-        dif = _frames_of(fpath, npx, bytes(npx))
+        n_px, nc = self.n_px, self.nc
+        self.G = _frames_of(gpath, n_px, None)
+        dif = _frames_of(fpath, n_px, bytes(n_px))
         self.cel = [[v / 255 for v in b] for b in _frames_of(cpath, nc, bytes(nc))]
         if not (len(self.G) == len(dif) == len(self.cel) == self.N):
             die(f"region decode gave {len(self.G)}/{len(dif)}/{len(self.cel)} frames, index has {self.N}")
         self.lo = [_flags(b, HOLD_T) for b in dif]
         self.hi = [_flags(b, CHG_T) for b in dif]
         self.tight = [_flags(b, EXACT_T) for b in dif]
-        self.ALL = int.from_bytes(b"\x01" * npx, "big")
+        self.ALL = int.from_bytes(b"\x01" * n_px, "big")
         self.tab = above(CHG_T)
 
     # ---- pixel masks
@@ -145,10 +145,10 @@ class RegionStates:
     def contrasty(self, mask, f):
         """Share of the masked pixels that sit on an edge (3x3 range >= 60 gray levels) in frame f:
         drawn text is edges and strokes; a flat patch the camera settled on is not."""
-        aw, ah, npx = self.aw, self.ah, self.npx
-        g, mb = self.G[f], mask.to_bytes(npx, "big")
+        aw, ah, n_px = self.aw, self.ah, self.n_px
+        g, mb = self.G[f], mask.to_bytes(n_px, "big")
         n = e = 0
-        for k in range(npx):
+        for k in range(n_px):
             if not mb[k]:
                 continue
             y, x = divmod(k, aw)
@@ -166,7 +166,7 @@ class RegionStates:
             rows = [g[y * aw : (y + 1) * aw] for y in range(ah)]
             hmx = [[max(r[max(0, x - 1) : x + 2]) for x in range(aw)] for r in rows]
             hmn = [[min(r[max(0, x - 1) : x + 2]) for x in range(aw)] for r in rows]
-            out = bytearray(self.npx)
+            out = bytearray(self.n_px)
             for y in range(ah):
                 ys = range(max(0, y - 1), min(ah, y + 2))
                 for x in range(aw):
@@ -192,7 +192,7 @@ class RegionStates:
 
     def is_cut(self, t0, t1, nD):
         """A change over most of the region, or one that includes a cut."""
-        return nD >= 0.5 * self.npx or any(c in self.cutset for c in range(t0, t1 + 1))
+        return nD >= 0.5 * self.n_px or any(c in self.cutset for c in range(t0, t1 + 1))
 
     # ---- candidates
     def cell_runs(self):
@@ -272,7 +272,7 @@ class RegionStates:
 
     def measured_steps(self):
         """Each candidate with what the decisions need: the change, its held part, and the step tests."""
-        T, npx, hi = self.T, self.npx, self.hi
+        T, n_px, hi = self.T, self.n_px, self.hi
         cand, hold_after = self.candidates()
         steps = []
         for t0, t1 in sorted(set(cand)):
@@ -291,7 +291,7 @@ class RegionStates:
                 den = max(den, _pc(U))
             share = A / max(1, den)
             still = (A >= T and share >= STEP_SHARE) or (A >= 4 * T and share >= STEP_SHARE_LARGE)
-            if t1 > t0 and min(_pc(pre), _pc(post)) < PICTURE_HOLDS * npx:
+            if t1 > t0 and min(_pc(pre), _pc(post)) < PICTURE_HOLDS * n_px:
                 still = False  # a run of changes on a moving picture is motion, not a pop or fade
             spike = t0 == t1 and nD >= 2 * T and nD >= 2 * max(_pc(hi[t0 - 1]), _pc(hi[t0 + 1]))
             if spike:
@@ -299,7 +299,7 @@ class RegionStates:
             # pixels that held on at least one side make up most of the change: on a moving picture
             # that is a layer leaving or arriving, not the picture moving
             sided = t0 == t1 and A + Bp + Bm >= 2 * T and A + Bp + Bm >= SIDED_SHARE * nD
-            locstill = min(_pc(pre), _pc(post)) >= PICTURE_HOLDS * npx  # the picture holds around this change
+            locstill = min(_pc(pre), _pc(post)) >= PICTURE_HOLDS * n_px  # the picture holds around this change
             steps.append([t0, t1, D, D & pre & post, nD, still, spike or sided, locstill, hold_after.get((t0, t1))])
         return steps
 
@@ -309,11 +309,11 @@ class RegionStates:
         The picture-based tests below are checked against the drawn layer when one is in hand: a
         drawn layer (caption, card) sits on top of the picture, so nothing passes in front of it;
         its stroke pixels change only when the layer itself changes."""
-        T, npx, last, cutset = self.T, self.npx, self.last, self.cutset
+        T, n_px, last, cutset = self.T, self.n_px, self.last, self.cutset
         exact, edges = self.exact, self.edges
         keep, lay2, why = self.decide_picture(t0, t1, D, nD, still, spike, locstill, s0, lay, proven)
         L8 = self.drawn_before(t0, s0)
-        if not keep and t0 - s0 < 3 and nD < 0.5 * npx and t0 not in cutset:
+        if not keep and t0 - s0 < 3 and nD < 0.5 * n_px and t0 not in cutset:
             # the state began less than three frames ago (a caption left, and the next one arrives a
             # frame or two later): the step test looks at the frames before this change, which then
             # hold the previous change, so it cannot see a step. New strokes that change here and then
@@ -370,7 +370,7 @@ class RegionStates:
 
     def decide_picture(self, t0, t1, D, nD, still, spike, locstill, s0, lay, proven):
         """The decision from the picture alone: what held around the change and in the state's layer."""
-        npx, last = self.npx, self.last
+        n_px, last = self.n_px, self.last
         held, exact = self.held, self.exact
         # moving picture behind: the scan measured this shot's camera as not locked, and the
         # region does not hold around this change
@@ -404,7 +404,7 @@ class RegionStates:
             # no layer has held through 8+ frames of this motion yet: nothing separates the layer
             # from the picture, so a step splits (a spike of the whole change, or a change made
             # mostly of pixels that held on one side: a layer leaving or arriving)
-            settled = known and t0 - s0 >= MOVING_HELD and _pc(lay) <= SETTLED * npx  # held, and only a small part
+            settled = known and t0 - s0 >= MOVING_HELD and _pc(lay) <= SETTLED * n_px  # held, and only a small part
             return (
                 spike and not settled,
                 lay,
@@ -431,7 +431,7 @@ class RegionStates:
     def split(self):
         """Walk the candidates in time order with the current state's layer in hand. Returns the states
         as (first, last, transition-or-None)."""
-        npx, cutset = self.npx, self.cutset
+        n_px, cutset = self.n_px, self.cutset
         # candidates that overlap form one change; a one-frame step inside it wins over the run
         steps = sorted(self.measured_steps(), key=lambda x: (x[0], x[1]))
         groups = []
@@ -455,18 +455,18 @@ class RegionStates:
                     if keep:
                         out.append((s0, t0 - 1, tr0))
                         s0, tr0, startD = t1, ((t0, t1 - 1) if t1 > t0 else None), D
-                        lay = S if nD < 0.5 * npx and t0 not in cutset else None
+                        lay = S if nD < 0.5 * n_px and t0 not in cutset else None
                         took, proven = True, False
                         if phase is runs:
                             break
                         continue
-                    if nD >= 0.5 * npx or t0 in cutset:  # the layer survived a cut: it is the layer
+                    if nD >= 0.5 * n_px or t0 in cutset:  # the layer survived a cut: it is the layer
                         lay, proven = lay2, True
                     elif (
                         t0 in self.moving_frames
                         and lay2 is not None
                         and t0 - s0 >= MOVING_HELD
-                        and self.small <= _pc(lay2) <= SETTLED * npx
+                        and self.small <= _pc(lay2) <= SETTLED * n_px
                     ):
                         lay, proven = lay2, True
         out.append((s0, self.last, tr0))
@@ -510,11 +510,11 @@ class RegionStates:
         False or None."""
         if b_ - a_ + 1 < INNER_MIN_FRAMES:
             return None
-        hi, tight, npx, aw, ah = self.hi, self.tight, self.npx, self.aw, self.ah
+        hi, tight, n_px, aw, ah = self.hi, self.tight, self.n_px, self.aw, self.ah
         U = 0
         for i in range(a_ + 2, b_):
             U |= hi[i]
-        inner = _pc(self.exact(a_ + 1, b_ - 1)) >= INNER_HOLDS * npx and _pc(U) >= self.T
+        inner = _pc(self.exact(a_ + 1, b_ - 1)) >= INNER_HOLDS * n_px and _pc(U) >= self.T
         if not inner:
             return inner
         # the changing pixels must be drawn strokes: after a change they hold to within compression
@@ -526,7 +526,7 @@ class RegionStates:
         if _pc(Sx) < self.T:
             return None
         cx, cy, cw, ch = self.crop_px
-        mb = Sx.to_bytes(npx, "big")
+        mb = Sx.to_bytes(n_px, "big")
         ys = [y for y in range(ah) if b"\x01" in mb[y * aw : (y + 1) * aw]]
         xs = [x for x in range(aw) if any(mb[y * aw + x] for y in ys)]
         return [
