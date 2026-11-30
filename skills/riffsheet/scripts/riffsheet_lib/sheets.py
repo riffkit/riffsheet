@@ -206,7 +206,7 @@ def cell_dims(info, crop, long_side):
 
 
 def report_images(imgs, d, mark=None):
-    """Each image with its size and token cost. `mark`, for a view a detail mark may name, gives per
+    """Each image with its size and token cost. `mark`, for a view a source mark may name, gives per
     image the text after the bar ({words|NAME}) and what it shows, printed as the name to use."""
     tot = 0
     for k, im in enumerate(imgs):

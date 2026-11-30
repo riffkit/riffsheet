@@ -3,7 +3,8 @@
 import os
 
 # exit status: 0 done, 1 an error (one line on stderr), 2 a usage error (argparse), and this when
-# `build` refuses: statements without a confirming view, nothing written (a caller can tell it apart)
+# `build` refuses: statements given as heard without a passed hearing check, nothing written (a caller can
+# tell it apart)
 EXIT_REFUSED = 3
 LONG_VIDEO_S = 180  # the tool is made for short clips; past this, scan warns what will be slow or large
 FFMPEG_MIN_MAJOR = 7

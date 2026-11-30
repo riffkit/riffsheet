@@ -329,9 +329,9 @@ def sound_line(hearing):
         "not_taken": "no hearing check was taken for this analysis",
     }[st]
     return (
-        f"Not judged: {why}. Nothing in this file that says what the sound is was heard: `build` lists each such "
-        "statement it finds (music, a song, a sound effect, a tone of voice and like words) as an open check. "
-        "Times and loudness are measured by the tool."
+        f"Not judged: {why}. Nothing in this file was heard: a statement of what the sound is rests on what it "
+        "cites (measurements of the sound, marked as inferred from them), not on listening. Times and loudness "
+        "are measured by the tool."
     )
 
 

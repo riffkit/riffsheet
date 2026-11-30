@@ -15,9 +15,7 @@ from tests.clips import CLIPS, TOOL, cs, index, judgment, ok, read, refused
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib.capabilities as caps  # noqa: E402
-from riffsheet_lib import build, report, transcript  # noqa: E402
-
-from tests.test_build_checks import prose, state  # noqa: E402
+from riffsheet_lib import report, transcript  # noqa: E402
 
 
 def setUpModule():
@@ -271,7 +269,8 @@ class Stages(unittest.TestCase):
             return cs("build", d, "--judgment", p, "--out", out), out
 
         r, _ = run("untranscribed claim", "Three pictures in turn; nobody speaks.")
-        self.assertIn("'nobody speaks', but the speech was not transcribed", r.stdout)
+        ok(self, r)  # the words are not read: what checks a statement is its source mark
+        self.assertIn("CHECKS: all passed", r.stdout)
         r, out = run("untranscribed", "Three pictures in turn.")
         ok(self, r)
         self.assertIn("CHECKS: all passed", r.stdout)
@@ -280,11 +279,12 @@ class Stages(unittest.TestCase):
         self.assertEqual(A["_local"]["stages"]["speech_recognition"]["state"], "not_run")
         self.assertEqual(A["metadata"]["_src"]["speaking_mode"], "cannot_judge_locally")
         md = read(os.path.join(out, "riffsheet.md")).splitlines()
-        self.assertIn("· speech not transcribed", md[2])
+        self.assertTrue(md[2].startswith("**Verification.** Did not run"), md[2])
+        self.assertIn("· speech not transcribed", md[4])
         self.assertNotIn("no speech", "\n".join(md))
-        self.assertTrue(md[4].startswith("**Sound.** Not judged: no hearing check was taken"), md[4])
-        self.assertTrue(md[6].startswith("**Not in this analysis.** Speech recognition did not run:"), md[6])
-        self.assertIn("whether anyone speaks is not known", md[6])
+        self.assertTrue(md[6].startswith("**Sound.** Not judged: no hearing check was taken"), md[6])
+        self.assertTrue(md[8].startswith("**Not in this analysis.** Speech recognition did not run:"), md[8])
+        self.assertIn("whether anyone speaks is not known", md[8])
 
 
 def fake_transcribe(t, *extra, no_speech=0.412):
@@ -403,9 +403,9 @@ class PossiblyNotSpeech(unittest.TestCase):
         A = json.loads(read(os.path.join(out, "riffsheet.json")))
         self.assertEqual((A["metadata"]["speaking_mode"], A["metadata"]["_src"]["speaking_mode"]), ("none", "inferred"))
         md = read(os.path.join(out, "riffsheet.md")).split("\n")
-        self.assertIn(" · no speech · ", md[2])
+        self.assertIn(" · no speech · ", md[4])
         self.assertRegex(
-            md[4],
+            md[6],
             r"^\*\*Set aside as not speech\.\*\* The agent judged these words, which the speech recognizer returned, "
             r"not to be speech, so no spoken line holds them: “[^”]+” \(00:02\.3–00:03\.4\)\. Its reason: Flagged "
             r"POSSIBLY NOT SPEECH at 0\.41, and no face is in frame\.$",
@@ -454,7 +454,7 @@ class PossiblyNotSpeech(unittest.TestCase):
         self.assertEqual([v["text"] for v in A["audio"]["voice_segments"]], ["hello world"])
         md = read(os.path.join(out, "riffsheet.md")).split("\n")
         self.assertEqual(
-            md[4:6],
+            md[6:8],
             [
                 "**Set aside as not speech.** The agent judged these words, which the speech recognizer returned, "
                 "not to be speech, so no spoken line holds them: “na na na” (00:04.2–00:04.8). Its reason: No mouth "
@@ -562,18 +562,6 @@ class NoHomeFolder(clips.MainClipCase):
 
 class Words(unittest.TestCase):
     """The wording, on hand-made state (no video)."""
-
-    def test_no_speech_claims_only_when_speech_unknown(self):
-        unknown = {"speech_recognition": {"state": "not_run", "why": "no transcript was made"}}
-        for stages, audio, n in ((unknown, True, 2), (unknown, False, 0), (None, True, 0)):
-            s = prose(state(J={"report": {"what_happens": "A wordless clip."}}), (0, 6, "No one speaks here."))
-            s.idx["facts"]["has_audio"] = audio
-            if stages:
-                s.idx["stages"] = stages
-            else:
-                s.idx["transcript_meta"] = {"language": "en", "words": 0, "lines": []}
-            build.check_no_speech_claims(s)
-            self.assertEqual(len(s.problems), n, (stages, audio, s.problems))
 
     def test_stage_lines(self):
         self.assertEqual(caps.stage_lines({"speech_recognition": {"state": "ran", "by": "x"}}, {"has_audio": True}), [])

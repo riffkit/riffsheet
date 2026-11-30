@@ -159,6 +159,35 @@ ANALYSIS_SCHEMA = {
                 "_src": _SRC,
                 "_notes": _NOTES,
                 "_measured_style": {"$ref": "#/$defs/measured_style"},
+                "_cues": {
+                    "type": "array",
+                    "description": "a caption's cues in order: the words of each as read, and its on and off "
+                    "times, measured from the pixels of the text states it reads (absent in files written "
+                    "before riffsheet 0.4.0)",
+                    "items": {
+                        "type": "object",
+                        "required": ["text", "time_range"],
+                        "additionalProperties": False,
+                        "properties": {"text": {"type": "string"}, "time_range": _PAIR},
+                    },
+                },
+                "_word_times": {
+                    "type": "object",
+                    "description": "the caption of a spoken line: each display word (params.text split on "
+                    "whitespace) with the time the transcript says it is spoken, in seconds from the line's "
+                    "start (null: no spoken word matches it), and the line's length",
+                    "required": ["word_starts", "word_span"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "word_starts": {"type": "array", "items": {"type": ["number", "null"]}},
+                        "word_span": _NUM,
+                    },
+                },
+                "_word_by_word": {
+                    "type": "boolean",
+                    "description": "the caption uses a text state inside which its words keep coming in (a "
+                    "reveal the `text` split did not separate)",
+                },
             },
             "additionalProperties": False,
             "allOf": [
@@ -208,6 +237,11 @@ ANALYSIS_SCHEMA = {
                 "outline_color": {"type": "string"},
                 "box_color": {"type": "string"},
                 "cue_max_words": {"type": "integer"},
+                "cue_texts": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "the caption's cues in order, each its words as read: how it splits over time",
+                },
                 "voice_anchor": {"type": "string"},
                 "visual_anchor": {"type": "string"},
                 "highlight_words": {},
@@ -446,7 +480,88 @@ ANALYSIS_SCHEMA = {
                     },
                 },
                 "images_viewed": {},
-                "checks": {"anyOf": [{"const": "all passed"}, _STRS]},
+                "checks": {
+                    "description": "every open check: the format's problems, failed source-mark checks, ledger "
+                    "items not accounted for; all passed only when every check ran and none failed",
+                    "anyOf": [{"const": "all passed"}, _STRS],
+                },
+                "ledger": {
+                    "type": "object",
+                    "description": "tool-written: the measured items the analysis has to account for, each with "
+                    "how the judgment accounts for it (empty: not accounted for); state not_run, with why, for a "
+                    "scan folder without a ledger (absent in files written before riffsheet 0.4.0)",
+                    "required": ["state", "items"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "state": {"enum": ["ran", "not_run"]},
+                        "why": {"type": "string"},
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["id", "kind", "time", "summary", "accounted_by"],
+                                "properties": {
+                                    "id": {"type": "string"},
+                                    "kind": {"type": "string"},
+                                    "time": _PAIR,
+                                    "summary": {"type": "string"},
+                                    "accounted_by": _STRS,
+                                },
+                            },
+                        },
+                    },
+                },
+                "sources": {
+                    "type": "array",
+                    "description": "every source mark of the judgment: where it stands, its words, its source and "
+                    "what it cites, the stretch of the statement, and each check with its state (passed, failed or "
+                    "not_run, with why); absent in files written before riffsheet 0.4.0",
+                    "items": {
+                        "type": "object",
+                        "required": ["where", "words", "mark", "source", "refs", "time", "checks"],
+                        "additionalProperties": False,
+                        "properties": {
+                            "where": {"type": "string"},
+                            "words": {"type": "string"},
+                            "mark": {"type": "string"},
+                            "source": {"enum": ["seen", "measured", "inferred", "heard", "own", "uncertain"]},
+                            "refs": _STRS,
+                            "time": _PAIR,
+                            "used": {"type": "string"},
+                            "view": {"type": "string"},
+                            "agrees": _STRS,
+                            "checks": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "object",
+                                    "required": ["state"],
+                                    "additionalProperties": False,
+                                    "properties": {
+                                        "state": {"enum": ["passed", "failed", "not_run"]},
+                                        "why": {"type": "string"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                "skips": {
+                    "type": "array",
+                    "description": "ledger items the judgment sets aside, each with why",
+                    "items": {
+                        "type": "object",
+                        "required": ["id", "why"],
+                        "additionalProperties": False,
+                        "properties": {"id": {"type": "string"}, "why": {"type": "string"}},
+                    },
+                },
+                "verification": {
+                    "type": "object",
+                    "description": "an independent check of the statements against their evidence: state "
+                    "not_run (with why) when none was made",
+                    "required": ["state"],
+                    "properties": {"state": {"enum": ["ran", "not_run"]}, "why": {"type": "string"}},
+                },
                 "confirmations": {
                     "type": "array",
                     "items": {

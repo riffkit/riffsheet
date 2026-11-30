@@ -3,11 +3,12 @@
 import json
 import os
 import shlex
+import shutil
 import sys
 import unittest
 
 from tests import clips
-from tests.clips import CLIPS, ROOT, TOOL, MainClipCase, cs, index, judgment, ok, read, refused, scan
+from tests.clips import CLIPS, TOOL, MainClipCase, cs, index, judgment, ok, read, refused, scan
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib  # noqa: E402
@@ -44,14 +45,21 @@ class Build(unittest.TestCase):
             json.dump(judgment(detail, *self.ids), f)
         return p
 
-    def test_refuses_unconfirmed_detail(self):
-        out = os.path.join(clips.WORK, "build refused")
-        r = cs("build", self.d, "--judgment", self.write("j1.json", "Bars stand on a table."), "--out", out)
-        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("UNCONFIRMED", r.stdout)
-        self.assertIn("table", r.stdout)
-        self.assertFalse(os.path.exists(os.path.join(out, "riffsheet.json")))
-        self.assertFalse(os.path.exists(os.path.join(out, "riffsheet.md")))
+    def test_a_failed_mark_is_an_open_check_and_the_analysis_is_written(self):
+        """A statement without a mark is not read; a mark whose view does not exist fails its check, which is
+        printed under SOURCES and written under Open checks: the build is not stopped."""
+        out = os.path.join(clips.WORK, "build failed mark")
+        j = self.write("j1.json", "Bars stand on a table; {a mug sits there|zoom_9.99}.")
+        r = cs("build", self.d, "--judgment", j, "--out", out)
+        ok(self, r)
+        self.assertIn("CHECKS: 1 problem(s), all under SOURCES below", r.stdout)
+        self.assertIn("{a mug sits there|zoom_9.99}: no view 'zoom_9.99' in this scan folder", r.stdout)
+        md = read(os.path.join(out, "riffsheet.md"))
+        self.assertIn("## Open checks", md)
+        self.assertIn("no view 'zoom_9.99'", md)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        self.assertEqual(len(A["_local"]["checks"]), 1)
+        self.assertIn("Bars stand on a table; a mug sits there.", A["prose"])
 
     def test_passes_confirmed_detail_and_is_repeatable(self):
         j = self.write("j2.json", "Bars stand on a {table|shot_02}.")
@@ -111,9 +119,13 @@ class Build(unittest.TestCase):
             x.pop("scan_seconds")
             x.pop("followups", None)
         self.assertEqual(a, b)
+        base = [it["id"] for it in json.loads(read(os.path.join(d2, "ledger.json")))]
+        self.assertEqual(base, ["cut:1", "cut:2", "line:L0"])
+        here = [it["id"] for it in json.loads(read(os.path.join(self.d, "ledger.json")))]
+        self.assertEqual(here[:3], base)  # what the follow-up commands added comes after
         for root, _, files in os.walk(d2):
             for f in files:
-                if f.endswith((".jpg", ".json")) and f != "index.json":
+                if f.endswith((".jpg", ".json")) and f not in ("index.json", "ledger.json"):
                     rel = os.path.relpath(os.path.join(root, f), d2)
                     with open(os.path.join(d2, rel), "rb") as x, open(os.path.join(self.d, rel), "rb") as y:
                         self.assertEqual(x.read(), y.read(), rel)
@@ -325,36 +337,33 @@ class BuildChecks(unittest.TestCase):
         out = os.path.join(clips.WORK, "build " + name)
         return cs("build", self.d, "--judgment", p, "--out", out), out
 
-    def test_ordinary_phrases_are_not_details(self):
+    def test_the_words_are_not_read(self):
+        """No list of words makes a statement need a mark: details, movements, what the sound is and that nobody
+        speaks are all written as given; what the tool checks is the marks."""
         r, _ = self.build(
             "plain",
-            "Bars stand still under soft window light and a ring light glow; the pauses fall "
-            "to near silence (no sound bed), and the caption sits on the bars.",
+            "A bottle rests on a shelf; the bars nod twice while music plays and a whoosh lands; nobody speaks "
+            "at a brisk pace.",
         )
         ok(self, r)
         self.assertIn("CHECKS: all passed", r.stdout)
+        self.assertIn("SOURCES: no source marks in the judgment", r.stdout)
 
-    def test_supports_and_products_still_need_a_view(self):
-        r, _ = self.build("support", "A bottle rests on a shelf; a jar sits on the table.")
-        self.assertEqual(r.returncode, 3, r.stdout)
-        for w in ("bottle", "rests on", "shelf", "jar", "table"):
-            self.assertIn(w, r.stdout)
-
-    def test_movement_needs_a_frames_view(self):
-        r, _ = self.build("nod_bare", "The bars nod twice.")
-        self.assertEqual(r.returncode, 3, r.stdout)
-        self.assertIn("movement words outside a {words|view} mark: nod", r.stdout)
-        r, _ = self.build("nod_still", "The {bars nod twice|shot_02}.")
-        self.assertEqual(r.returncode, 3, r.stdout)
-        self.assertIn("cannot show a movement", r.stdout)
-        r, _ = self.build("nod_frames_detail", "The {bars nod on a table|moves}.")
-        self.assertEqual(r.returncode, 3, r.stdout)
-        self.assertIn("too small for table", r.stdout)
-        r, out = self.build("nod_frames", "The {bars nod twice|moves}.")
+    def test_a_sheet_of_a_window_is_a_view_of_its_moments(self):
+        """A `frames` sheet shows its window: a seen mark naming it holds inside that window, and fails in a
+        segment it does not reach."""
+        r, out = self.build("nod_frames", "The {bars nod twice on a table|seen:moves}.")
         ok(self, r)
         with open(os.path.join(out, "riffsheet.json"), encoding="utf-8") as f:
             self.assertEqual([c["view"] for c in json.load(f)["_local"]["confirmations"]], ["look/moves.jpg"])
-        self.assertIn("VIEWS NAMED in detail marks (1): look/moves.jpg", r.stdout)
+        self.assertIn("VIEWS NAMED in seen marks (1): look/moves.jpg", r.stdout)
+
+        def late(j):
+            j["segments"][2]["text"] = "Cells swarm while {a red block shows|moves}."
+
+        r, _ = self.build("frames_late", edit=late)
+        ok(self, r)
+        self.assertIn("look/moves.jpg shows 2.300–2.600 s, outside 4.000–6.000 s", r.stdout)
 
     def test_object_needs_a_caption_that_labels_it(self):
         def edit(j):
@@ -382,17 +391,9 @@ class BuildChecks(unittest.TestCase):
         self.assertNotIn("nearest marker", r.stdout)
 
     def test_id_as_a_plain_word_and_counts(self):
-        r, _ = self.build("ids", "The protagonist waits by a table.")
+        r, _ = self.build("ids", "The protagonist waits by {a table|zoom_9.99}.")
         self.assertIn("the id 'protagonist' is written as a plain word", r.stdout)
-        self.assertIn("CHECKS: 2 problem(s): 1 listed here, 1 under UNCONFIRMED below", r.stdout)
-
-    def test_one_garment_two_color_names_warned(self):
-        def edit(j):
-            j["segments"][2]["text"] = "Cells swarm while a red block shows; {a blue shirt|shot_03} hangs."
-
-        r, _ = self.build("colors", "Bars stand beside {a pale gray ribbed shirt|shot_02}.", edit)
-        ok(self, r)
-        self.assertIn("'shirt' is called blue (segment 3); gray (segment 2)", r.stdout)
+        self.assertIn("CHECKS: 2 problem(s): 1 listed here and 1 under SOURCES below", r.stdout)
 
     def test_report_words(self):
         def edit(j):
@@ -416,88 +417,8 @@ class BuildChecks(unittest.TestCase):
         self.assertEqual(sum(1 for x in lines if x.startswith("NEXT")), 1)
 
 
-class DetailMarks(MainClipCase):
-    """Which words are details, which views confirm them, and the names views are given."""
-
-    def test_any_movement_may_name_a_frames_sheet(self):
-        r, out = self.build("sway_frames", "The {bars sway left and right twice|moves}.")
-        ok(self, r)
-        self.assertIn("CHECKS: all passed", r.stdout)
-        with open(os.path.join(out, "riffsheet.json"), encoding="utf-8") as f:
-            self.assertEqual([c["view"] for c in json.load(f)["_local"]["confirmations"]], ["look/moves.jpg"])
-        r, _ = self.build("sway_frames_detail", "The {bars sway beside a mug|moves}.")
-        self.assertEqual(r.returncode, 3, r.stdout)
-        self.assertIn("too small for mug", r.stdout)
-
-    def test_holds_without_an_object_is_not_a_detail(self):
-        r, _ = self.build("holds_plain", "The picture holds still and the top band holds.")
-        ok(self, r)
-        self.assertIn("CHECKS: all passed", r.stdout)
-        r, _ = self.build("holds_object", "A hand holds a sign; another is holding it up.")
-        self.assertEqual(r.returncode, 3, r.stdout)
-        self.assertIn("detail words outside a {words|view} mark: holding, holds", r.stdout)
-
-    def test_holding_something_abstract_is_not_a_detail(self):
-        for t in (
-            "keeps that gaze",
-            "holds that gaze",
-            "holds the pose",
-            "holds the viewer's attention",
-            "holds a note",
-            "held her gaze",
-            "holds her smile for a beat",
-        ):
-            self.assertEqual(riffsheet_lib.details.detail_hits(t), [], t)
-        for t, hit in (
-            ("holds a mug", ["holds", "mug"]),
-            ("holds a notebook", ["holds"]),
-            ("holding it up", ["holding"]),
-        ):
-            self.assertEqual(riffsheet_lib.details.detail_hits(t), hit, t)
-
-    def test_planting_a_foot_is_not_a_plant(self):
-        for t in (
-            "She plants her right foot on the step.",
-            "[image:protagonist] slowly plants both feet.",
-            "One palm cups his cheek.",
-            "He cups one ear.",
-            "She plants her legs wide apart.",
-            "He cups [image:friend]'s face.",
-            "She plants her two bare feet.",
-            "She plants {her left hand on the step|zoom_2.50}.",
-            "She plants her {left hand|zoom_2.50} on the step.",
-            "She cups {his chin with a gloved hand|zoom_2.50}.",
-            "She cups both {hands|zoom_2.50} over her mouth.",
-            "She cups her sister's face.",
-            # a mark stands for a space in every other phrase, as before
-            "She holds a {closed-lip|zoom_2.50} smile.",
-            "A low music {soft|zoom_2.50} bed.",
-        ):
-            self.assertEqual(self.outside_marks(t), [], t)
-        for t, hit in (
-            ("There are two plants by the stairs.", "plant"),
-            ("She has plants in her hands.", "plant"),
-            ("She passes the cups her mother made.", "cup"),
-            ("Behind her is a row of plants one foot tall.", "plant"),
-            ("Behind her is a row of plants one {foot tall|zoom_2.50}.", "plant"),
-            ("Two cups one hand apart.", "cup"),
-            ("The video opens on three cups\nHer face then fills the frame.", "cup"),
-            ("She passes the cups {on the step|zoom_2.50} her fingers apart.", "cup"),
-            ("She plants her left hand on the step.", "left hand"),
-            ("She holds {in her right hand|zoom_2.50} a wand.", "holds"),
-            ("A plant.", "plant"),
-        ):
-            self.assertEqual(self.outside_marks(t), [hit], t)
-        # a movement, named in a mark with the sheet that shows it
-        self.assertEqual(riffsheet_lib.details.detail_hits("plants her right foot"), [])
-
-    @staticmethod
-    def outside_marks(text):
-        """The detail words `build` finds outside the marks of this text."""
-        problems = []
-        riffsheet_lib.details.check_details(text, (0, 6), "here", {}, problems, [], [])
-        found = [p.partition(" mark: ")[2] for p in problems if "detail words outside" in p]
-        return found[0].split(", ") if found else []
+class SourceMarkNames(MainClipCase):
+    """The names views are given, and what each command prints to put after a mark's bar."""
 
     def test_each_image_states_its_mark_name(self):
         r = cs("zoom", self.d, "--at", "2.5", "--at", "3.2", "--box", "0.1,0.2,0.6,0.7")
@@ -507,10 +428,10 @@ class DetailMarks(MainClipCase):
         for nm, im in zip(names, z["images"]):
             self.assertTrue(im["times"])
             for t in im["times"]:
-                self.assertIn("{words|%s@%.3f}" % (nm, t), r.stdout)
+                self.assertIn("{words|seen:%s@%.3f}" % (nm, t), r.stdout)
         r = cs("zoom", self.d, "--at", "5.0")
         ok(self, r)
-        self.assertIn("in a mark: {words|zoom_5.00}", r.stdout)
+        self.assertIn("in a mark: {words|seen:zoom_5.00}", r.stdout)
         # a long window fills several pages: each page is named with its suffix and the frames it shows
         r = cs("frames", self.d, "--from", "0", "--to", "6")
         ok(self, r)
@@ -519,75 +440,191 @@ class DetailMarks(MainClipCase):
         for k, im in enumerate(f["images"], 1):
             nm = riffsheet_lib.details.view_name(im["path"])
             self.assertTrue(nm.endswith("_%02d" % k), nm)
-            self.assertIn("in a mark: {movement words|%s} (frames " % nm, r.stdout)
+            self.assertIn("in a mark: {words|seen:%s} (frames " % nm, r.stdout)
         # a page of a zoom confirms only the moments it shows
         imgs = [{"cells": 2}, {"cells": 1}]
         self.assertEqual(riffsheet_lib.sheets.page_times(imgs, [1.0, 2.0, 3.0]), [[1.0, 2.0], [3.0]])
 
-    def test_detail_words_are_published_before_the_first_build(self):
+    def test_the_sheet_lists_the_ledger_and_the_mark_forms(self):
         r = cs("build", self.d)
         ok(self, r)
-        self.assertIn("DETAIL WORDS (references/TOOL.md, section 'Detail words')", r.stdout)
-        for w in ("outfit", "counter", "room", "window", "café", "lamp", "holds that gaze"):
-            self.assertIn(w, r.stdout)
-        # the list in the tool reference is the list the tool uses
-        tool = read(os.path.join(ROOT, "skills", "riffsheet", "references", "TOOL.md"))
-        sec = tool.split("## Detail words", 1)[1].split("\n## ", 1)[0]
-        listed = set()
-        for ln in sec.splitlines():
-            if ln.startswith("- ") and ":" in ln:
-                body = ln.split(":", 1)[1].split("; and hold", 1)[0]
-                listed |= {w.strip().rstrip(".") for w in body.split(",") if w.strip()}
-        self.assertEqual(listed, set(riffsheet_lib.details.DETAIL_WORDS))
-        for w in riffsheet_lib.details.HOLD_ABSTRACT:
-            self.assertIn(w, sec)
-        details = riffsheet_lib.details
-        parts, _, rest = sec.split("then at most two words, then ", 1)[1].partition(" or a plural")
-        self.assertEqual(parts.split(", "), list(details.BODY_PARTS))
-        sizes = rest.split("one foot or one hand followed by ", 1)[1].split(" (", 1)[0]
-        self.assertEqual(sizes.split(", "), list(details.ONE_IS_A_SIZE))
-
-
-class ColorWarnings(MainClipCase):
-    """Color words a `color` measurement of the same shot contradicts are warned about, one word at a time."""
-
-    def test_color_a_measurement_contradicts_is_warned(self):
+        self.assertIn("LEDGER (", r.stdout)
+        for row in ("cut:1          2.000         cut into S2", "line:L0        2.300–3.400   transcriber's line L0"):
+            self.assertIn(row, r.stdout)
+        self.assertIn("graphic:red    4.500–5.500   drawn element red", r.stdout)
+        self.assertIn("SOURCE MARKS: wrap each checkable statement where it is written", r.stdout)
+        self.assertNotIn("DETAIL WORDS", r.stdout)
         r = cs("color", self.d, "--at", "5.0", "--box", "0.13,0.17,0.31,0.24")
         ok(self, r)
-        self.assertIn("red", r.stdout)
+        self.assertIn("in a mark: {words|measured:color_5.00_13-17-31-24}", r.stdout)
 
-        def blue(j):
-            j["segments"][2]["text"] = "Cells swarm while {a blue block|shot_03} shows."
 
-        r, _ = self.build("color_blue", edit=blue)
+class MeasuredMarks(MainClipCase):
+    """A measured statement's numbers are checked against what it cites: times to within a frame (and the
+    precision written), levels and shares to their precision, colors within a tolerance."""
+
+    def test_numbers_agree_with_what_is_cited(self):
+        def edit(j):
+            j["segments"][1]["text"] = (
+                "Bars stand still; {HELLO pops on at 00:02.3 and holds 0.7 s|measured:state:cap:"
+                + self.ids[0]
+                + "}. The voice says hello world [voice:vs1]; {a hard cut at 4.00 s|measured:cut:2}."
+            )
+            j["segments"][2]["text"] = (
+                "Cells swarm while {a #FE0101 block shows from 4.5 s to 5.5 s|measured:graphic:red,"
+                "color_5.00_13-17-31-24}; {it leaves at 5.6 s|measured:graphic:red}; {a #0000FF one|measured:"
+                "color_5.00_13-17-31-24}; {it is plain|measured:graphic:red}."
+            )
+
+        r, out = self.build("measured", edit=edit)
         ok(self, r)
-        self.assertIn(
-            "'a blue block' says blue, but no `color` measurement in the same shot could be blue: it measured red",
-            r.stdout,
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        states = [(m["words"], m["checks"].get("numbers agree", {}).get("state")) for m in A["_local"]["sources"]]
+        self.assertEqual(
+            states,
+            [
+                ("HELLO pops on at 00:02.3 and holds 0.7 s", "passed"),
+                ("a hard cut at 4.00 s", "passed"),
+                ("a #FE0101 block shows from 4.5 s to 5.5 s", "passed"),
+                ("it leaves at 5.6 s", "failed"),
+                ("a #0000FF one", "failed"),
+                ("it is plain", "not_run"),
+            ],
         )
+        self.assertIn("5.6 s agrees with no measured value of graphic:red: 5.6 s vs graphic:red end 5.5", r.stdout)
+        self.assertIn("(1: no number in the words to compare)", r.stdout)
 
-        def red(j):
-            j["segments"][2]["text"] = "Cells swarm while {a red block|shot_03} shows."
+    def test_an_id_must_exist_and_lie_inside_the_statement(self):
+        def edit(j):
+            j["segments"][0]["text"] = (
+                "A test pattern plays; {a hard cut at 00:04.0|measured:cut:2}; {a loud bang|inferred:loud:9}."
+            )
 
-        r, _ = self.build("color_red", edit=red)
+        r, _ = self.build("ids outside", edit=edit)
         ok(self, r)
-        self.assertNotIn("says red", r.stdout)
+        self.assertIn("cut:2 is at 4.000–4.000 s, outside 0.000–2.000 s", r.stdout)
+        self.assertIn("loud:9: not among this analysis's ids", r.stdout)
 
-    def test_each_color_word_is_checked(self):
-        def two(j):
-            j["segments"][2]["text"] = "Cells swarm while {a red and green block|shot_03} shows."
 
-        r, _ = self.build("color_two", edit=two)
+class Ledger(MainClipCase):
+    """What the analysis has to account for, and how a judgment accounts for it."""
+
+    def test_follow_up_commands_add_their_items_and_a_rerun_replaces_them(self):
+        d = os.path.join(clips.WORK, "ledger scan")
+        ok(self, cs("scan", CLIPS["main"], "--out", d, "--transcript", CLIPS["main_transcript"]))
+
+        def ids():
+            return [it["id"] for it in json.loads(read(os.path.join(d, "ledger.json")))]
+
+        def shown():
+            states = json.loads(read(os.path.join(d, "look", "cap.json")))["states"]
+            return [f"state:cap:{st['id']}" for st in states if not st.get("empty")]
+
+        base = ["cut:1", "cut:2", "line:L0"]
+        self.assertEqual(ids(), base)
+        self.assertIn(
+            "LEDGER (ledger.json): 3 measured item(s) the analysis accounts for (2 cut, 1 line)",
+            read(os.path.join(d, "summary.txt")),
+        )
+        ok(self, cs("text", d, "--box", "0.05,0.75,0.95,0.88", "--name", "cap"))
+        self.assertEqual(ids(), base + shown())
+        ok(self, cs("text", d, "--box", "0.05,0.75,0.95,0.88", "--from", "2.0", "--to", "4.5", "--name", "cap"))
+        self.assertEqual(ids(), base + shown())
+        for _ in (1, 2):
+            ok(self, cs("element", d, "--box", "0.05,0.10,0.45,0.32", "--at", "5.0", "--name", "red"))
+        self.assertEqual(ids(), base + shown() + ["graphic:red"])
+        ok(self, cs("scan", CLIPS["main"], "--out", d, "--transcript", CLIPS["main_transcript"]))
+        self.assertEqual(ids(), base)  # a new scan starts the analysis over
+
+    def test_items_not_accounted_for_are_open_checks(self):
+        def edit(j):
+            j["skip"] = j["skip"][1:]  # the first state that shows no caption is left out
+            j["graphics"] = []
+            j["segments"][2]["text"] = "Cells swarm while {a red block shows|measured:graphic:red}."
+
+        r, out = self.build("ledger open", edit=edit)
         ok(self, r)
-        self.assertIn("'a red and green block' says green, but no `color` measurement", r.stdout)
-        self.assertNotIn("says red", r.stdout)
+        first = clips.other_states(*self.ids)[0]["id"]
+        n = len(json.loads(read(os.path.join(self.d, "ledger.json"))))
+        self.assertIn(f"LEDGER: {n} item(s), {n - 1} accounted for, 1 not", r.stdout)
+        self.assertIn(f"Not accounted for: {first} at ", r.stdout)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        led = {it["id"]: it["accounted_by"] for it in A["_local"]["ledger"]["items"]}
+        self.assertEqual(led["cut:1"], ["a segment boundary"])
+        self.assertEqual(led["line:L0"], ["spoken line vs1 holds its words"])
+        self.assertEqual(led[f"state:cap:{self.ids[0]}"], ["caption caption_vs1 reads it"])
+        self.assertEqual(led["graphic:red"], ["cited by a mark in segment 3 [00:04.0-00:06.0]"])
+        self.assertEqual(led[first], [])
+        self.assertIn(f"- Not accounted for: {first} at ", read(os.path.join(out, "riffsheet.md")))
 
-        def metal(j):
-            j["segments"][2]["text"] = "Cells swarm while {a red block with gold trim|shot_03} shows."
+    def test_skip_names_an_item_with_why(self):
+        def edit(j):
+            j["skip"] += [{"id": "cut:9", "why": "x"}, {"id": "cut:1"}, {"id": "cut:2", "why": " "}]
 
-        r, _ = self.build("color_metal", edit=metal)
+        r, _ = self.build("skips", edit=edit)
         ok(self, r)
-        self.assertNotIn("but no `color` measurement", r.stdout)
+        self.assertIn("'cut:9' is not an item of this analysis's ledger", r.stdout)
+        self.assertIn('give each as {"id": "cut:3", "why": "why it does not matter here"}', r.stdout)
+        self.assertIn("cut:2 has no why", r.stdout)
+
+    def test_a_scan_without_a_ledger_says_the_check_did_not_run(self):
+        d = os.path.join(clips.WORK, "scan without a ledger")
+        shutil.copytree(self.d, d)
+        os.remove(os.path.join(d, "ledger.json"))
+        out = os.path.join(clips.WORK, "build without a ledger")
+        j = os.path.join(clips.WORK, "j without a ledger.json")
+        J = judgment("Bars stand still.", *self.ids)
+        del J["skip"]  # names items of a ledger this folder has not
+        with open(j, "w", encoding="utf-8") as f:
+            json.dump(J, f)
+        r = cs("build", d, "--judgment", j, "--out", out)
+        ok(self, r)
+        self.assertIn("LEDGER: did not run: this scan folder has no ledger.json", r.stdout)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        self.assertEqual(A["_local"]["ledger"]["state"], "not_run")
+        self.assertNotEqual(A["_local"]["checks"], "all passed")
+
+
+class TimedReport(MainClipCase):
+    """riffsheet.md lists every spoken line and every caption cue with its times, and the words of a caption
+    shown a word at a time with the times they are spoken; its first line says whether verification ran."""
+
+    def test_lines_cues_and_word_times(self):
+        r, out = self.build("timed")
+        ok(self, r)
+        md = read(os.path.join(out, "riffsheet.md"))
+        self.assertEqual(
+            md.splitlines()[2],
+            "**Verification.** Did not run: no independent check of the statements was made. The statements below "
+            "are the agent's, checked only by the tool's own checks (Open checks lists what those found).",
+        )
+        self.assertIn("## Spoken lines\n\n- 00:02.30–00:03.40 (voiceover): “hello world”", md)
+        self.assertIn(
+            "## On-screen text\n\n- “HELLO” 00:02.30–00:03.00; “WORLD” 00:03.00–00:03.70 (the caption of a spoken "
+            "line)\n  - each word as spoken (transcript times): HELLO 00:02.30, WORLD 00:03.00",
+            md,
+        )
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        cap = [e for e in A["scene_entities"] if e["kind"] == "subtitle"][0]
+        self.assertEqual(cap["params"]["cue_texts"], ["HELLO", "WORLD"])
+        self.assertEqual(
+            cap["_cues"], [{"text": "HELLO", "time_range": [2.3, 3.0]}, {"text": "WORLD", "time_range": [3.0, 3.7]}]
+        )
+        self.assertEqual(cap["_word_times"], {"word_starts": [0.0, 0.7], "word_span": 1.1})
+        self.assertEqual(A["_local"]["verification"]["state"], "not_run")
+        self.assertEqual(A["format_version"], 2)
+
+    def test_a_caption_whose_words_are_not_spoken_gets_no_word_times(self):
+        def edit(j):
+            j["captions"][0]["read"] = [[self.ids[0], "GO"], [self.ids[1], "NOW"]]
+
+        r, out = self.build("unspoken", edit=edit)
+        ok(self, r)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        cap = [e for e in A["scene_entities"] if e["kind"] == "subtitle"][0]
+        self.assertNotIn("_word_times", cap)
+        self.assertIn("no word of the caption is a word of vs1's transcript: no word times", cap["_notes"])
+        self.assertNotIn("each word as spoken", read(os.path.join(out, "riffsheet.md")))
 
 
 class PaceAndMessages(MainClipCase):
@@ -628,13 +665,15 @@ class PaceAndMessages(MainClipCase):
         self.assertNotIn("\n  python3 -I ", summary)
 
     def test_window_edge_message_allows_a_caption_already_gone(self):
-        r = cs("text", self.d, "--box", "0.05,0.75,0.95,0.88", "--from", "2.0", "--to", "2.8", "--name", "cap_short")
+        d = os.path.join(clips.WORK, "scan main window edge")  # its states go into this folder's ledger only
+        shutil.copytree(self.d, d)
+        r = cs("text", d, "--box", "0.05,0.75,0.95,0.88", "--from", "2.0", "--to", "2.8", "--name", "cap_short")
         ok(self, r)
         self.assertIn("runs past the window: if it shows a caption, its off time is not measured", r.stdout)
 
 
 class ReportWording(MainClipCase):
-    """The wording of riffsheet.md: plain names, quotes, articles, voiceover named, merged items."""
+    """The wording of riffsheet.md: plain names, quotes, articles, merged items."""
 
     def test_report_wording(self):
         def edit(j):
@@ -675,49 +714,6 @@ class ReportWording(MainClipCase):
         self.assertIn("The second person and the main person watch", md)
         self.assertEqual(md.count("a second person") + md.count("A second person"), 1)
         self.assertIn("a marker: “GO NOW” (", md)
-
-    def test_voiceover_missing_from_the_summary_is_warned(self):
-        tr = os.path.join(clips.WORK, "two line transcript.json")
-        with open(tr, "w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "language": "en",
-                    "segments": [
-                        {
-                            "start": 2.3,
-                            "end": 3.4,
-                            "text": "hello. world.",
-                            "words": [
-                                {"start": 2.3, "end": 2.6, "word": " hello.", "prob": 0.9},
-                                {"start": 3.0, "end": 3.4, "word": " world.", "prob": 0.9},
-                            ],
-                        }
-                    ],
-                },
-                f,
-            )
-        d = os.path.join(clips.WORK, "scan two lines")
-        ok(self, cs("scan", CLIPS["main"], "--out", d, "--transcript", tr))
-        ok(self, cs("text", d, "--box", "0.05,0.75,0.95,0.88", "--name", "cap"))
-        ok(self, cs("element", d, "--box", "0.05,0.10,0.45,0.32", "--at", "5.0", "--name", "red"))
-        j = judgment("Bars stand still.", *self.ids)
-        j["lines"] = [
-            {"words": "0-0", "mode": "on_camera_dialogue", "speaker": "narrator"},
-            {"words": "1-1", "mode": "voiceover", "speaker": "narrator"},
-        ]
-        j["segments"][1]["text"] = (
-            "Bars stand still. A voice says hello [voice:vs1]. The voice says world [voice:vs2]; a hard cut at 00:04.0."
-        )
-        for k, (wh, warned) in enumerate(
-            (("Someone talks to the camera.", True), ("Someone talks to the camera, then a voiceover ends it.", False))
-        ):
-            j["report"]["what_happens"] = wh
-            p = os.path.join(clips.WORK, f"j_vo{k}.json")
-            with open(p, "w", encoding="utf-8") as f:
-                json.dump(j, f)
-            r = cs("build", d, "--judgment", p, "--out", os.path.join(clips.WORK, f"build vo {k}"))
-            self.assertNotIn("Traceback", r.stderr)
-            self.assertEqual("vs2 is voiceover and the other lines on camera" in r.stdout, warned, r.stdout)
 
     def test_report_wording_after_quotes_and_uncertain_people(self):
         def edit(j):

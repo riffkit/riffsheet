@@ -4,7 +4,10 @@ import os
 import shutil
 import statistics
 
+from . import ledger
 from .constants import CELL_FLOOR, CELL_JUMP_X, EXACT_T, HOLD_T, STEP_X, STILL_LOCKED
+from .coverage import text_items
+from .details import view_name
 from .layers import LAYER_MAX_W, layer_frames, layer_line, layer_style, style_not_measured, trust_styles
 from .media import decode_rgb, extract_cells, run
 from .picture import picture_change_frames
@@ -703,6 +706,8 @@ def cmd_text(a):
     }
     write_json(os.path.join(d, "look", tag + ".json"), res, indent=1, ensure_ascii=False)
     record_followup(d, {"cmd": "text", "json": f"look/{tag}.json", "images": res["images"]})
+    items = text_items(tag, rows)  # this region's states replace what an earlier run under the name added
+    ledger.add(d, items, prefix=f"state:{tag}:")
     nun = sum(1 for st in rows if st.get("unsure"))
     print(
         f"text region {a.box}: {len(rows)} states in {fmt_t(a0)}–{fmt_t(a1)}. A state changes where the "
@@ -789,4 +794,8 @@ def cmd_text(a):
             "  NO STYLE MEASURED: no state of this region kept a measured style. "
             f"{no_style['why']} {no_style['what_to_do']}"
         )
-    report_images(imgs, d)
+    print(
+        f"  ledger: {len(items)} item(s) added (state:{tag}:T1 ...), one per state showing a drawn layer; a caption "
+        f"that reads a state accounts for it"
+    )
+    report_images(imgs, d, [f"{{words|seen:{view_name(im['path'])}}}" for im in imgs])

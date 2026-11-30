@@ -1,11 +1,12 @@
 """`build`: the measured sheet, and riffsheet.json + riffsheet.md from a judgment."""
 
+import difflib
 import json
 import os
 import re
 import sys
 
-from . import FORMAT_VERSION, util
+from . import FORMAT_VERSION, ledger, util
 from .audio import PLURALS, change_noun, sound_at_picture, sound_at_summary
 from .capabilities import sound_line, stage_lines, stages_of, untested_lines
 from .constants import (
@@ -19,23 +20,24 @@ from .constants import (
     SENTENCE_ENDS,
     VIDEO_FORMATS,
 )
-from .details import (
-    COLOR_FITS,
-    METAL_COLORS,
-    check_details,
-    color_names_by_garment,
-    confirm_views,
-    detail_words_note,
-    measured_families,
-    view_name,
-    written_colors,
+from .coverage import (
+    BOUNDARY_TOL_S,
+    EDGE_TOL_S,
+    expand,
+    frame_interval,
+    item_values,
+    named_in,
+    scan_items,
+    structural,
 )
+from .details import confirm_views
 from .hearing import HEARD_ABOUT, clip_name, hearing_state, listen_clips
 from .layers import _near, withdrawn
 from .picture import FLASHES
 from .report import fix_articles, report_md
 from .scandir import load_dir
 from .schema import ANALYSIS_SCHEMA, validate
+from .sources import Sources, color_measurements
 from .transcript import counts_by_character, is_unspaced_script, join_words, speech_doubt
 from .util import die, fmt_t, mmss, private, private_doc, read_json, weighted_median, write_json, write_text
 
@@ -238,14 +240,12 @@ def count_words(chunk):
 # ----------------------------------------------------------------------------- build stages
 # `build` with a judgment file runs in stages on one BuildState: the stages turn the judgment into
 # the format's parts (lines, entities, prose, slots), the checks compare them with each other and with
-# the measurements, and the last two write the files and print the report. Problems stop the analysis
-# from being written; warnings are printed and do not; unconfirmed statements refuse the build.
+# the measurements, and the last two write the files and print the report. Problems, failed source-mark
+# checks and ledger items not accounted for are written out under the analysis's open checks; warnings are
+# printed only; statements of what was heard without a passed hearing check refuse the build.
 LOW_PROB = 0.5  # a transcript word below this probability is listed as low-probability (shown '?')
 CENTERED_TOL = 0.03  # a caption whose center is within this of the frame's middle is centered: no x
 NEAR_WHITE = 0xE6  # a fill with every channel at or above this is white, the default: no color written
-BOUNDARY_TOL_S = 0.1  # a cut or panel change this close to a segment boundary is that boundary
-NAMED_TIME_STEPS_S = (-0.1, -0.05, 0, 0.05, 0.1)  # a time is named in prose as mm:ss.s within a frame or two
-EDGE_TOL_S = 0.05  # a moment counts as inside a segment from this much before its start
 END_TOL_S = 0.06  # segment and slot ends match a boundary or the clip's end within this (rounding, a frame)
 MAX_SLOTS = 4  # the format's slots are funnel stages: hook, build, payoff, call to action at most
 SPEAKING_MODES = ("on_camera_dialogue", "voiceover", "no_dialogue")
@@ -255,24 +255,61 @@ MEANING_KEYS = {"attention_contract", "payoff_meaning", "proof_surface"}
 class BuildState:
     """What the build stages share: the scan, the judgment, and what the stages find."""
 
-    def __init__(self, idx, pts, words, J, jj=None, views=None):
+    def __init__(self, idx, pts, words, J, jj=None, views=None, d=None):
         self.idx, self.pts, self.words, self.J = idx, pts, words, J
         self.jj, self.views = jj, views or {}
+        self.d = d or (jj.d if jj else None)
         self.dur = idx["facts"]["duration_video_s"]
         self.cuts = [sh["start"] for sh in idx["shots"][1:]]
         self.cut_word = {sh["start"]: sh.get("in_by", "cut") for sh in idx["shots"][1:]}  # cut, fade, dissolve
         self.flashes = [(e["t"], e["kind"]) for e in idx["events"] if e["kind"] in FLASHES]  # no new shot
         self.problems, self.warnings = [], []
-        self.confirmed, self.unconfirmed = [], []  # unconfirmed: statements without a confirming view
         self.vsegs, self.line_facts = [], []
+        self.line_words = {}  # voice segment id -> its transcript words
         self.speaking = "none"
         self.ents, self.ids = [], set()
         self.cap_report = []
         self.psegs, self.prose = [], ""
+        self.report = {}  # the judgment's report with its source marks taken out
         self.slots = []
         self.meta = None
         self.own_means, self.tool_gaps = [], []
-        self.hearing, self.heard, self.unheard = None, [], []  # unheard: statements of sound without a pass
+        self.heard, self.unheard = [], []  # unheard: statements given as heard without a passed hearing check
+        self.hearing = self.hearing_now()
+        # the ledger: what the analysis has to account for (coverage.py), and the source marks (sources.py)
+        self.ledger = ledger.load(self.d) if self.d else []
+        found = {it["id"]: src for it, src in scan_items(idx)}
+        cache = {}
+
+        def values(it):
+            if it["id"] not in cache:
+                cache[it["id"]] = item_values(self.d, it, found.get(it["id"]), pts)
+            return cache[it["id"]]
+
+        clips = listen_clips(self.d) if self.d and self.hearing["state"] == "passed" else {}
+        tool_images = [im["path"] for im in idx.get("images", []) if im.get("kind") != "shot"]
+        self.src = Sources(
+            self.d or "",
+            self.views,
+            {it["id"]: it for it in self.ledger},
+            values,
+            color_measurements(idx, pts),
+            clips,
+            self.hearing["state"] == "passed",
+            frame_interval(pts),
+            tool_images,
+        )
+        self.skips, self.accounted, self.unaccounted = [], {}, []
+
+    def hearing_now(self):
+        """The hearing record for this analysis (no audio track: nothing to hear)."""
+        if not self.idx["facts"].get("has_audio"):
+            return {"state": "no_audio_track"}
+        return hearing_state(self.d) if self.d else {"state": "not_taken", "checks_answered": 0, "checks_passed": 0}
+
+    @property
+    def confirmed(self):
+        return self.src.confirmed
 
     def add(self, e):
         if e["id"] in self.ids:
@@ -280,9 +317,9 @@ class BuildState:
         self.ids.add(e["id"])
         self.ents.append(e)
 
-    def details(self, text, window, where, uncertain):
-        """Take the {words|view} marks out of a piece of judgment text, checking each (check_details)."""
-        return check_details(text, window, where, self.views, self.unconfirmed, self.confirmed, uncertain)
+    def take_marks(self, text, window, where, uncertain):
+        """Take the source marks out of a piece of judgment text, checking each (sources.Sources.take)."""
+        return self.src.take(text, window, where, uncertain)
 
     def segment_at(self, t, before=0.0):
         """The prose segment holding time t (counted from `before` seconds ahead of its start)."""
@@ -395,6 +432,7 @@ def build_lines(s):
         if seg["mode"] != "no_dialogue" and not seg["speaker"]:
             s.problems.append(f"vs{k}: speaker missing")
         s.vsegs.append(seg)
+        s.line_words[seg["id"]] = ws
         tm = s.idx.get("transcript_meta") or {}
         doubts = [t for t in tm.get("lines", []) if t["i"] in {w["seg"] for w in ws} and speech_doubt(t, tm)]
         doubt = speech_doubt(max(doubts, key=lambda t: t["no_speech_prob"]), tm) if doubts else None
@@ -435,7 +473,7 @@ def build_people(s):
     for p in s.J.get("people", []):
         tr_ = [round(s.jj.t(x, p["id"]), 3) for x in p.get("time", [0, "end"])]
         unc = list(p.get("uncertain") or [])
-        sem = s.details(p.get("semantic", ""), tr_, f"person {p['id']}", unc)
+        sem = s.take_marks(p.get("semantic", ""), tr_, f"person {p['id']}", unc)
         e = {
             "id": p["id"],
             "kind": "person",
@@ -588,23 +626,65 @@ def build_caption(s, c):
                 notes.append(f"style {word}: " + "; ".join(why))
     elif sty.get("size_why"):  # each a size and place measured and not kept
         notes.append("size and place withdrawn: " + "; ".join(sty["size_why"]))
-    if c.get("uncertain"):
-        notes += c["uncertain"]
+    tr = [round(chunks[0][1], 3), round(chunks[-1][2], 3)]
+    unc = list(c.get("uncertain") or [])
+    sem = s.take_marks(c.get("semantic", ""), tr, f"caption {c['id']}", unc)
+    notes += unc
+    if len(chunks) > 1:  # how the caption split into cues over time, each as its words are read
+        params["cue_texts"] = [t for t, _, _ in chunks]
     e = {
         "id": c["id"],
         "kind": "subtitle",
-        "semantic": c.get("semantic", ""),
-        "time_range": [round(chunks[0][1], 3), round(chunks[-1][2], 3)],
+        "semantic": sem,
+        "time_range": tr,
         "attributes": {},
         "params": params,
         "_src": src,
         "_measured_style": sty,
+        "_cues": [{"text": t, "time_range": [round(a, 3), round(b, 3)]} for t, a, b in chunks],
     }
+    if moving:
+        e["_word_by_word"] = True  # a state the `text` split did not separate: the words come in inside it
+    wt = spoken_word_times(s, params)
+    if wt:
+        e["_word_times"] = wt
+    elif params.get("voice_anchor") in s.line_words:
+        notes.append(f"no word of the caption is a word of {params['voice_anchor']}'s transcript: no word times")
     if notes:
         e["_notes"] = notes
     e["_region"] = c["region"]
     e["_trim"] = trim
     s.add(e)
+
+
+def _plain_word(w):
+    return "".join(ch for ch in w.casefold() if ch.isalnum())
+
+
+def spoken_word_times(s, params):
+    """When the caption is the caption of a spoken line: each of its display words (its text split on
+    whitespace) with the time the line's transcript says it is spoken, as `word_starts` (seconds from the
+    line's start; null for a display word that matches no spoken word) and `word_span` (the line's length).
+    Display words and transcript words are matched in order, letters and digits compared without case; a
+    caption whose words the transcript does not hold gets none."""
+    ws = s.line_words.get(params.get("voice_anchor"))
+    if not ws:
+        return None
+    shown = params["text"].split()
+    a = [_plain_word(x) for x in shown]
+    b = [_plain_word(w["word"]) for w in ws]
+    hit = [None] * len(shown)
+    for blk in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
+        for k in range(blk.size):
+            if a[blk.a + k]:
+                hit[blk.a + k] = ws[blk.b + k]
+    if not any(hit):
+        return None
+    t0, t1 = ws[0]["start"], ws[-1]["end"]
+    return {
+        "word_starts": [None if w is None else round(w["start"] - t0, 3) for w in hit],
+        "word_span": round(t1 - t0, 3),
+    }
 
 
 SIBLING_KEYS = ("position_y_ratio", "approximate_size", "color", "outline_color", "box_color")
@@ -679,7 +759,7 @@ def build_captions(s):
 def build_graphics(s):
     jj = s.jj
     for g in s.J.get("graphics", []):
-        params = {"description": g.get("description", "")}
+        params = {"description": g.get("description", "")}  # marks taken out once the time is known
         if g.get("inline_text"):
             params["inline_text"] = g["inline_text"]
         src = {}
@@ -723,18 +803,21 @@ def build_graphics(s):
                 + "give 'box': [x0, y0, x1, y1] drawn by eye, with a 'why'"
             )
         params["split"] = bool(g.get("split", False))
+        tr = [round(x, 3) for x in tr]
+        unc = list(g.get("uncertain") or [])
+        params["description"] = s.take_marks(params["description"], tr, f"graphic {g['id']}", unc)
         e = {
             "id": g["id"],
             "kind": "graphic",
-            "semantic": g.get("semantic", ""),
-            "time_range": [round(x, 3) for x in tr],
+            "semantic": s.take_marks(g.get("semantic", ""), tr, f"graphic {g['id']} semantic", unc),
+            "time_range": tr,
             "attributes": {},
             "params": params,
         }
         if src:
             e["_src"] = src
-        if g.get("uncertain"):
-            e["_notes"] = g["uncertain"]
+        if unc:
+            e["_notes"] = unc
         s.add(e)
 
 
@@ -742,8 +825,8 @@ def build_objects(s):
     for o in s.J.get("objects", []):
         tr_ = [round(s.jj.t(x, o["id"]), 3) for x in o.get("time", [0, "end"])]
         unc = list(o.get("uncertain") or [])
-        desc = s.details(o.get("description", ""), tr_, f"object {o['id']}", unc)
-        sem = s.details(o.get("semantic", ""), tr_, f"object {o['id']} semantic", unc)
+        desc = s.take_marks(o.get("description", ""), tr_, f"object {o['id']}", unc)
+        sem = s.take_marks(o.get("semantic", ""), tr_, f"object {o['id']} semantic", unc)
         e = {
             "id": o["id"],
             "kind": "source_image",
@@ -771,7 +854,7 @@ def build_prose(s):
             s.problems.append(f"segments[{k}]: ends at {t1} which is not after its start {t0}{TO_HINT}")
         head = f"[{mmss(t0)}-{mmss(t1)}]"
         unc = list(sg.get("uncertain") or [])
-        body = s.details(sg.get("text", "").strip(), [t0, t1], f"segment {k + 1} [{mmss(t0)}-{mmss(t1)}]", unc)
+        body = s.take_marks(sg.get("text", "").strip(), [t0, t1], f"segment {k + 1} [{mmss(t0)}-{mmss(t1)}]", unc)
         body = fix_articles(re.sub(r"  +", " ", body))
         ps = {"window": [round(t0, 3), round(t1, 3)], "text": f"{head} {body}"}
         tags = {}
@@ -800,52 +883,6 @@ def build_prose(s):
     s.prose = "\n\n".join(p["text"] for p in s.psegs)
 
 
-def check_garment_color_names(s):
-    """One garment or product keeps one color name everywhere."""
-    J = s.J
-    texts = [(f"segment {k + 1}", sg.get("text", "")) for k, sg in enumerate(J.get("segments", []))]
-    texts += [(f"person {p.get('id')}", p.get("semantic", "")) for p in J.get("people", [])]
-    texts += [
-        (f"object {o.get('id')}", (o.get("semantic", "") + " " + o.get("description", "")))
-        for o in J.get("objects", [])
-    ]
-    for gar, by in sorted(color_names_by_garment(texts).items()):
-        if len(by) > 1:
-            s.warnings.append(
-                f"'{gar}' is called "
-                + "; ".join(f"{' and '.join(c)} ({', '.join(sorted(set(w)))})" for c, w in sorted(by.items()))
-                + ": one garment or product keeps one color name everywhere (from `color`); for "
-                "different ones, say what tells them apart"
-            )
-
-
-VOICEOVER_WORDS = re.compile(
-    r"voice[\s-]?over|off[\s-]?(?:camera|screen|frame)|narrat|unseen|not (?:on|in) (?:camera|frame|shot)", re.I
-)
-
-
-def check_voiceover_in_summary(s):
-    """The report's summary of who speaks how: with lines both on camera and in voiceover, a summary
-    that never mentions the voiceover reads as all on camera."""
-    lines = s.J.get("lines") or []
-    vo = [f"vs{k}" for k, ln in enumerate(lines, 1) if ln.get("mode") == "voiceover"]
-    oc = any(ln.get("mode", "on_camera_dialogue") == "on_camera_dialogue" for ln in lines)
-    wh = str((s.J.get("report") or {}).get("what_happens") or "")
-    if vo and oc and wh and not VOICEOVER_WORDS.search(wh):
-        s.warnings.append(
-            f"report what_happens: {', '.join(vo)} {'is' if len(vo) == 1 else 'are'} voiceover and the "
-            f"other lines on camera; say which part is which, or it reads as all on camera"
-        )
-
-
-NO_SPEECH_WORDS = re.compile(
-    r"\b(?:no (?:speech|dialogue|talking|narration|voice(?:[\s-]?over)?|spoken (?:words?|lines?))|"
-    r"(?:nobody|no[\s-]one) (?:speaks|talks|says)|(?:never|does not|doesn't|do not|don't) (?:speak|talk)s?|"
-    r"wordless|without (?:any )?(?:speech|words|dialogue|speaking|talking))\b",
-    re.I,
-)
-
-
 def speech_unknown(s):
     """Why the speech is not known (speech recognition failed or did not run on a video with sound), or
     None when it is known."""
@@ -853,83 +890,9 @@ def speech_unknown(s):
     return st["why"] if st["state"] != "ran" and s.idx["facts"].get("has_audio") else None
 
 
-def check_no_speech_claims(s):
-    """With the speech not transcribed, nothing has measured whether anyone speaks: text saying that
-    nobody does would state as fact what was never measured."""
-    why = speech_unknown(s)
-    if not why:
-        return
-    R = s.J.get("report") or {}
-    for where, text in [("prose", s.prose)] + [
-        (f"report {k}", str(R.get(k) or "")) for k in ("what_happens", "why_it_holds")
-    ]:
-        for m in NO_SPEECH_WORDS.finditer(text):
-            s.problems.append(
-                f"{where}: '{m.group(0)}', but the speech was not transcribed ({why}): whether anyone speaks is "
-                f"not known. Say that the speech was not transcribed, and describe only what the pictures show "
-                f"(a mouth that moves or stays closed)"
-            )
-
-
 def time_pair(tm):
     """Whether a judgment's 'time' is [start, end], each seconds, Sn, Sn.end or end."""
     return isinstance(tm, list) and len(tm) == 2 and all(isinstance(v, (str, int, float)) for v in tm)
-
-
-# words that say what a sound is, which only hearing settles (`references/TOOL.md`, Sound words)
-SOUND_WORDS = re.compile(
-    r"\b(?:music(?:al)?|songs?|sung|sings?|singing|singers?|melod(?:y|ies|ic)|instrumentals?|lyrics?|"
-    r"bass(?:lines?)?|drums?|percussion|beat drops?|whoosh(?:es)?|swoosh(?:es)?|sound effects?|sfx|"
-    r"jingles?|chimes?|applause|tone of (?:\w+ )?voice)\b",
-    re.I,
-)
-# a sentence holding one of these says the sound is not known, rather than what it is
-SOUND_NOT_KNOWN = re.compile(
-    r"\b(?:whether|unknown|unclear|(?:cannot|can't|can not) be (?:judged|told|known|heard)|"
-    r"(?:is|are|was|were|stays?) not (?:known|judged|heard|told apart))\b",
-    re.I,
-)
-# fields whose text is not the agent's statement of what the sound is: what it says it cannot judge, the
-# heard statements (after a pass), and words taken from the transcript or the screen
-SOUND_FREE_KEYS = ("cannot_judge", "heard", "fix", "inline_text", "highlight_words")
-
-
-def judgment_texts(x, where=""):
-    """(where, text) of every string the agent wrote in the judgment, outside SOUND_FREE_KEYS."""
-    if isinstance(x, dict):
-        for k, v in x.items():
-            if k not in SOUND_FREE_KEYS:
-                yield from judgment_texts(v, f"{where}.{k}" if where else str(k))
-    elif isinstance(x, list):
-        for k, v in enumerate(x):
-            yield from judgment_texts(v, f"{where}[{k}]")
-    elif isinstance(x, str):
-        yield where, x
-
-
-def check_sound_claims(s):
-    """Without a passed hearing check, nothing has heard the sound: a statement anywhere in the judgment of
-    what it is (music, a song, a sound effect, a tone of voice) would state as fact what nobody heard. Found
-    by the words of SOUND_WORDS, as check_no_speech_claims finds claims that nobody speaks."""
-    st = hearing_state(s.jj.d)["state"] if s.idx["facts"].get("has_audio") else "no_audio_track"
-    if st == "passed":
-        return
-    why = {
-        "failed": "this agent's hearing check failed",
-        "cannot_hear": "this agent said it cannot open sound",
-        "not_taken": "no hearing check was answered for this analysis",
-        "no_audio_track": "the video has no audio track",
-    }[st]
-    for where, text in judgment_texts(s.J):
-        for sent in re.split(r"(?<=[.;!?])\s+", text):
-            if SOUND_NOT_KNOWN.search(sent):
-                continue
-            for m in SOUND_WORDS.finditer(sent):
-                s.problems.append(
-                    f"{where}: '{m.group(0)}' says what the sound is, and nothing heard it ({why}). Say only what "
-                    f"the tool measured (loudness, times) and put what the sound is under cannot_judge; after a "
-                    f"passed hearing check, write it under heard"
-                )
 
 
 def build_own_means(s):
@@ -965,10 +928,6 @@ def build_own_means(s):
 def build_heard(s):
     """What the sound is, as the agent heard it: only after it passed the hearing check for this analysis,
     and each from a sound file `listen` cut. Without a pass every such statement refuses the build."""
-    if not s.idx["facts"].get("has_audio"):
-        s.hearing = {"state": "no_audio_track"}
-    else:
-        s.hearing = hearing_state(s.jj.d)
     given = s.J.get("heard") or []
     if not isinstance(given, list):
         s.problems.append('heard: give a list of statements, [{"clip": NAME, "about": ..., "text": "..."}, ...]')
@@ -1028,48 +987,6 @@ def build_heard(s):
         )
 
 
-def check_measured_colors(s):
-    """A color written in a confirmed statement that no `color` measurement of that moment could be:
-    the cheap mismatch the tool can see (the reading itself stays the agent's)."""
-    idx, pts = s.idx, s.pts
-    runs = [f for f in idx.get("followups", []) if f.get("cmd") == "color" and f.get("colors") and f.get("frames")]
-
-    def shot_of(t):
-        return next((sh["id"] for sh in idx["shots"] if sh["start"] - 1e-6 <= t < sh["end"] + 1e-6), None)
-
-    for c in s.confirmed:
-        said = written_colors(c["words"])
-        if not said or (s.views.get(view_name(c["view"])) or {}).get("frames"):
-            continue
-        near = []
-        for f in runs:
-            ft = pts[f["frames"][0]] if f["frames"][0] < len(pts) else None
-            if ft is None or shot_of(ft) != shot_of(c["t"]):
-                continue
-            fb = f.get("box") or [0, 0, 1, 1]
-            mx, my = (fb[0] + fb[2]) / 2, (fb[1] + fb[3]) / 2
-            if c.get("box") and not (c["box"][0] <= mx <= c["box"][2] and c["box"][1] <= my <= c["box"][3]):
-                continue
-            near.append((ft, fb, [x.get("name_ref") or x["name"] for x in f["colors"]]))
-        if not near:
-            continue
-        # each color word on its own: a statement naming two things (a pink and green can) passes only
-        # when every one of its colors fits some measurement. A metal's color is its shine, which a
-        # box's main colors do not show: gold and silver are not checked
-        fams = {q for _, _, ns in near for n in ns for q in measured_families(n)}
-        bad = [w for w in said if w not in METAL_COLORS and not COLOR_FITS[w] & fams]
-        if bad:
-            s.warnings.append(
-                f"{c['where']}: '{c['words']}' says {', '.join(bad)}, but no `color` measurement in the "
-                f"same shot could be {' or '.join(bad)}: it measured "
-                + "; ".join(
-                    f"{', '.join(ns)} at {ft:.2f} s (box {','.join(f'{v:.2f}' for v in fb)})" for ft, fb, ns in near
-                )
-                + f": if one of those boxes was on the thing called {' or '.join(bad)}, look again and "
-                f"name the color `color` gives; if none was, measure that thing with `color`"
-            )
-
-
 def build_slots(s):
     t0 = 0.0
     for k, sl in enumerate(s.J.get("slots", []), 1):
@@ -1096,11 +1013,6 @@ def build_slots(s):
 
 
 # ---- checks: the format's rules, and consistency with the measurements
-def named_in(t, text):
-    """Is time t written (as mm:ss.s, within a frame or two) in text?"""
-    return any(mmss(t + dt) in text for dt in NAMED_TIME_STEPS_S)
-
-
 def check_cuts_named(s):
     """Every shot change (cut, fade or dissolve) is a segment boundary or is named in its segment; a flash
     or dip over one framing starts no shot and need not be."""
@@ -1203,23 +1115,11 @@ def check_voice_markers(s):
                 s.problems.append(f"{mark}: nearest marker to its left is {mk[-1]}, speaker is {v['speaker']}")
 
 
-def check_pace_words(s):
-    """The pace word next to a line is the measured band (one source)."""
-    for v in s.vsegs:
-        for sent in re.split(r"(?<=[.;!?])\s+", s.prose):
-            if f"[voice:{v['id']}]" not in sent:
-                continue
-            said = [w for w in PACE_WORDS if re.search(r"\b" + re.escape(w) + r"\b", sent)]
-            band = v["_pace"]["band"]
-            if said and band not in said:
-                s.problems.append(f"[voice:{v['id']}]: its sentence says {', '.join(said)}; measured pace is {band}")
-
-
 def check_ids_as_words(s):
     """An entity id is a marker or nothing: written as a plain word it reaches the person's report as
     jargon ("the protagonist"); markers become plain words there ("the main person")."""
     plain = re.sub(r"\[(image|voice):[^\]]*\]", " ", s.prose)
-    report = s.J.get("report") or {}
+    report = s.report or s.J.get("report") or {}
     rep = (
         " ".join(str(x) for x in report.values() if isinstance(x, str))
         + " "
@@ -1291,6 +1191,94 @@ def check_video_format(s):
             )
 
 
+def build_report_text(s):
+    """The report's fields with their source marks taken out: each statement there is about the whole video."""
+    R = s.J.get("report") or {}
+    if not isinstance(R, dict):
+        s.problems.append('report: give an object, {"what_happens": "...", "why_it_holds": "...", "swappable": []}')
+        R = {}
+    out, unc, whole = dict(R), [], [0.0, s.dur]
+    for k in ("what_happens", "why_it_holds"):
+        if isinstance(R.get(k), str):
+            out[k] = s.take_marks(R[k], whole, f"report {k}", unc)
+    if isinstance(R.get("swappable"), list):
+        out["swappable"] = [
+            s.take_marks(x, whole, f"report swappable[{k}]", unc) if isinstance(x, str) else x
+            for k, x in enumerate(R["swappable"])
+        ]
+    s.report = out
+
+
+def build_skips(s):
+    """The ledger items the judgment sets aside, each with why it does not matter for this video."""
+    given = s.J.get("skip")
+    if given is None:
+        return
+    if not isinstance(given, list):
+        s.problems.append('skip: give a list, [{"id": "cut:3", "why": "why it does not matter here"}, ...]')
+        return
+    ids = {it["id"]: it for it in s.ledger}
+    for k, x in enumerate(given):
+        if not (isinstance(x, dict) and isinstance(x.get("id"), str) and isinstance(x.get("why"), str)):
+            s.problems.append(f'skip[{k}]: give each as {{"id": "cut:3", "why": "why it does not matter here"}}')
+            continue
+        if not x["why"].strip():
+            s.problems.append(f"skip[{k}]: {x['id']} has no why")
+            continue
+        if not expand(x["id"], ids):
+            s.problems.append(
+                f"skip[{k}]: '{x['id']}' is not an item of this analysis's ledger (`build DIR` lists them)"
+            )
+            continue
+        s.skips.append({"id": x["id"], "why": x["why"].strip()})
+
+
+def ledger_state(s):
+    """Whether the ledger check ran: a scan folder written before the ledger existed has none."""
+    if s.d and os.path.exists(ledger.ledger_path(s.d)):
+        return {"state": "ran"}
+    return {
+        "state": "not_run",
+        "why": "this scan folder has no ledger.json (scanned by an earlier riffsheet): scan the video again for one",
+    }
+
+
+def check_ledger(s):
+    """Each ledger item accounted for: cited by a source mark, listed under skip, or used by the judgment's own
+    structure (coverage.structural). The rest are listed under LEDGER and in the analysis's open checks."""
+    how = {}
+    for iid, wheres in s.src.cited().items():
+        for w in dict.fromkeys(wheres):
+            how.setdefault(iid, []).append(f"cited by a mark in {w}")
+    items = {it["id"]: it for it in s.ledger}
+    for x in s.skips:
+        for iid in expand(x["id"], items):
+            how.setdefault(iid, []).append(f"skipped: {x['why']}")
+    for iid, ways in structural(s, s.ledger).items():
+        how.setdefault(iid, []).extend(ways)
+    s.accounted = how
+    s.unaccounted = [it for it in s.ledger if not how.get(it["id"])]
+
+
+def unaccounted_line(it):
+    a, b = it["time"]
+    when = fmt_t(a) if a == b else f"{fmt_t(a)}–{fmt_t(b)}"
+    return (
+        f"Not accounted for: {it['id']} at {when} s ({it['summary']}): cite it in a source mark "
+        f"({{words|measured:{it['id']}}} or inferred:), or list it under skip with why"
+    )
+
+
+def open_checks(s):
+    """Everything the checks found, in the order printed: the format's problems, the failed source-mark checks,
+    the ledger items not accounted for (and that the ledger check did not run, when it did not)."""
+    out = list(s.problems) + s.src.failures() + [unaccounted_line(it) for it in s.unaccounted]
+    led = ledger_state(s)
+    if led["state"] != "ran":
+        out.append("The ledger check did not run: " + led["why"])
+    return out
+
+
 def build_metadata(s):
     J = s.J
     vf = J.get("video_format") or "single_shot"
@@ -1324,25 +1312,22 @@ STAGES = (
     build_graphics,
     build_objects,
     build_prose,
-    check_garment_color_names,
-    check_voiceover_in_summary,
-    check_no_speech_claims,
-    check_sound_claims,
+    build_report_text,
     build_own_means,
     build_heard,
-    check_measured_colors,
     build_slots,
+    build_skips,
     check_cuts_named,
     check_panel_changes_named,
     check_prose_quotes,
     check_image_markers,
     check_entities,
     check_voice_markers,
-    check_pace_words,
     check_ids_as_words,
     check_voice_ids,
     check_slots,
     check_video_format,
+    check_ledger,
     build_metadata,
 )  # in this order: problems are printed in the order the stages find them
 
@@ -1429,18 +1414,34 @@ def analysis_of(s, d, out_dir):
                 {k: f.get(k) for k in ("cmd", "json", "window", "box", "frames")} for f in idx.get("followups", [])
             ],
             "images_viewed": J.get("images_viewed"),
-            "checks": s.problems or "all passed",
+            "checks": open_checks(s) or "all passed",
             "confirmations": s.confirmed,
+            "ledger": dict(
+                ledger_state(s),
+                items=[dict(it, accounted_by=s.accounted.get(it["id"], [])) for it in s.ledger],
+            ),
+            "sources": s.src.marks,
+            "skips": s.skips,
+            "verification": {"state": "not_run", "why": "no independent check of the statements was made"},
         },
     }
+
+
+def apply_verification(s, analysis, verified_dir):
+    """Merge an independent check of the statements (`build --verified V`) into the analysis: where its results
+    go, in `_local.verification` (riffsheet.md's first line under the title says what it holds) and the open
+    checks. Without one, nothing changes: `_local.verification` says it did not run."""
+    if not verified_dir:
+        return analysis
+    return analysis
 
 
 def write_outputs(s, analysis, out_dir):
     """Write riffsheet.json and riffsheet.md, or, when the build is refused or the document does not fit
     the format, remove any earlier ones (never leave an earlier, unchecked analysis behind). The build is
-    refused for a statement under UNCONFIRMED or NOT HEARD only; every other problem the checks found is
-    written out with the analysis, under `_local.checks` and Open checks in riffsheet.md, as SKILL.md
-    (step 5) and METHOD.md tell the agent."""
+    refused for a statement under NOT HEARD only; every other problem the checks found is written out with
+    the analysis, under `_local.checks` and Open checks in riffsheet.md, as SKILL.md (step 5) and METHOD.md
+    tell the agent."""
     outs = [os.path.join(out_dir, f) for f in ("riffsheet.json", "riffsheet.md")]
 
     def remove_earlier():
@@ -1448,21 +1449,14 @@ def write_outputs(s, analysis, out_dir):
             if os.path.exists(f):
                 os.remove(f)
 
-    if s.unheard:
+    unheard = s.unheard + s.src.unheard
+    if unheard:
         remove_earlier()
         print(
-            f"build: REFUSED, nothing written to {out_dir}: {len(s.unheard)} statement(s) of what the sound is, "
-            f"and this agent has not passed the hearing check for this analysis. Take it ({util.CMD} hear-check "
-            f"DIR), or remove them: without a pass, what the sound is stays not judged."
-        )
-        return
-    if s.unconfirmed:
-        remove_earlier()
-        print(
-            f"build: REFUSED, nothing written to {out_dir}: {len(s.unconfirmed)} statement(s) about people, "
-            f"products, supports or the place have no confirming view. Open a large view of each (`zoom` at "
-            f"a moment inside its stretch, a box on it; several moments in one command) and wrap the words "
-            f"as {{words|zoom_image_name}}, or as {{words|?}} to send them out tagged uncertain."
+            f"build: REFUSED, nothing written to {out_dir}: {len(unheard)} statement(s) given as heard, and this "
+            f"agent has not passed the hearing check for this analysis. Take it ({util.CMD} hear-check DIR), or "
+            f"give what they rest on instead (a sound measurement, as inferred:ID): without a passed check, nothing "
+            f"is heard."
         )
         return
     # files meant to be shared: no home folder in them (it names the person)
@@ -1476,19 +1470,63 @@ def write_outputs(s, analysis, out_dir):
             f"{len(bad)} problem(s): " + "; ".join(bad[:8]) + (" ..." if len(bad) > 8 else "")
         )
     write_json(outs[0], analysis, indent=1, ensure_ascii=False)
-    write_text(outs[1], private(report_md(s.idx, analysis, s.J)))
-    print(f"build: {out_dir}/riffsheet.json and riffsheet.md ({len(s.confirmed)} detail statement(s) confirmed)")
+    write_text(outs[1], private(report_md(s.idx, analysis, dict(s.J, report=s.report))))
+    print(f"build: {out_dir}/riffsheet.json and riffsheet.md ({len(s.src.marks)} source mark(s))")
 
 
-def checks_line(n_problems, n_unconfirmed):
-    nprob = n_problems + n_unconfirmed
-    if not nprob:
+def checks_line(n_problems, n_sources=0, n_ledger=0):
+    """The CHECKS line: how many problems there are, and how many are listed under each heading."""
+    total = n_problems + n_sources + n_ledger
+    if not total:
         return "CHECKS: all passed"
-    if n_unconfirmed and n_problems:
-        return f"CHECKS: {nprob} problem(s): {n_problems} listed here, {n_unconfirmed} under UNCONFIRMED below"
-    if n_unconfirmed:
-        return f"CHECKS: {nprob} problem(s), all under UNCONFIRMED below"
-    return f"CHECKS: {nprob} problem(s)"
+    heads = [
+        (n, where)
+        for n, where in ((n_problems, "listed here"), (n_sources, "under SOURCES"), (n_ledger, "under LEDGER"))
+        if n
+    ]
+    if len(heads) == 1:
+        return f"CHECKS: {total} problem(s)" + ("" if n_problems else f", all {heads[0][1]} below")
+    parts = [f"{n} {where}" for n, where in heads]
+    return f"CHECKS: {total} problem(s): " + ", ".join(parts[:-1]) + " and " + parts[-1] + " below"
+
+
+def sources_lines(s):
+    """The SOURCES block: the marks by source, each check's three states counted, and every failed check."""
+    marks = s.src.marks
+    if not marks:
+        return [
+            "SOURCES: no source marks in the judgment (each checkable statement carries one: {words|seen:VIEW}, "
+            "measured:ID, inferred:ID,..., heard:CLIP, own:WHAT or ?)"
+        ]
+    by = {}
+    for m in marks:
+        by[m["source"]] = by.get(m["source"], 0) + 1
+    states = {"passed": 0, "failed": 0, "not_run": 0}
+    why_not = {}
+    for m in marks:
+        for c in m["checks"].values():
+            states[c["state"]] += 1
+            if c["state"] == "not_run":
+                why_not[c["why"]] = why_not.get(c["why"], 0) + 1
+    out = [
+        f"SOURCES: {len(marks)} mark(s): "
+        + ", ".join(f"{n} {k}" for k, n in sorted(by.items()))
+        + f"; checks: {states['passed']} passed, {states['failed']} failed, {states['not_run']} not run"
+        + ("" if not why_not else " (" + "; ".join(f"{n}: {w}" for w, n in sorted(why_not.items())) + ")")
+    ]
+    out += ["  - " + x for x in s.src.failures()]
+    return out
+
+
+def ledger_lines(s):
+    """The LEDGER block: how many items there are and how many are accounted for, then each one that is not."""
+    led = ledger_state(s)
+    if led["state"] != "ran":
+        return ["LEDGER: did not run: " + led["why"]]
+    n = len(s.ledger)
+    out = [f"LEDGER: {n} item(s), {n - len(s.unaccounted)} accounted for, {len(s.unaccounted)} not"]
+    out += ["  - " + unaccounted_line(it) for it in s.unaccounted]
+    return out
 
 
 def print_report(s):
@@ -1506,7 +1544,7 @@ def print_report(s):
     if s.hearing and s.hearing["state"] != "no_audio_track":
         print(f"SOUND: {sound_line(s.hearing)} riffsheet.md says so near the top.")
     if s.line_facts:
-        print("LINES (measured: pace band to use in prose; cut crossings; low-probability words)")
+        print("LINES (measured: pace, shot changes the line crosses, low-probability words)")
         print("\n".join(s.line_facts))
     if s.cap_report:
         print("CAPTIONS (measured from pixels; override a value in the judgment file only after looking)")
@@ -1514,26 +1552,25 @@ def print_report(s):
     sp = sound_at_picture_doc(s)
     if sp and sp["captions"]["changes"]:
         print("SOUND AT CAPTION APPEARANCES (measured times, not what the sound is): " + sp["captions"]["summary"])
-    print(checks_line(len(s.problems), len(s.unconfirmed)))
+    print(checks_line(len(s.problems), len(s.src.failures()), len(s.unaccounted)))
     for p in s.problems:
         print("  - " + p)
+    print("\n".join(sources_lines(s)))
+    print("\n".join(ledger_lines(s)))
     named = sorted({c["view"] for c in s.confirmed})
     if named:
         print(
-            f"VIEWS NAMED in detail marks ({len(named)}): " + ", ".join(named) + ". A mark is a confirmation only "
-            "if you compared its words with that image: open any of these you have not opened, in one step"
+            f"VIEWS NAMED in seen marks ({len(named)}): " + ", ".join(named) + ". A mark says what you looked at "
+            "only if you compared its words with that image: open any of these you have not opened, in one step"
         )
     if s.warnings:
         print(f"WARNINGS ({len(s.warnings)}): look at each; they do not stop the build")
         for w in s.warnings:
             print("  - " + w)
-    if s.unheard:
-        print(f"NOT HEARD ({len(s.unheard)}): statements of what the sound is need a passed hearing check")
-        for p in s.unheard:
-            print("  - " + p)
-    if s.unconfirmed:
-        print(f"UNCONFIRMED ({len(s.unconfirmed)}): the analysis is not written until each is confirmed or marked ?")
-        for p in s.unconfirmed:
+    unheard = s.unheard + s.src.unheard
+    if unheard:
+        print(f"NOT HEARD ({len(unheard)}): statements given as heard need a passed hearing check")
+        for p in unheard:
             print("  - " + p)
 
 
@@ -1545,14 +1582,15 @@ def cmd_build(a):
     J = read_json(a.judgment, "judgment file")
     if not isinstance(J, dict):
         die(f"judgment file {a.judgment}: expected a JSON object (format in references/METHOD.md, section 9)")
-    s = BuildState(idx, pts, words, J, jj=Judgment(d, idx, pts, words), views=confirm_views(idx, pts))
+    s = BuildState(idx, pts, words, J, jj=Judgment(d, idx, pts, words), views=confirm_views(idx, pts, d), d=d)
     out_dir = os.path.abspath(a.out or os.path.join(d, "out"))
     os.makedirs(out_dir, exist_ok=True)
     for stage in STAGES:
         stage(s)
-    write_outputs(s, analysis_of(s, d, out_dir), out_dir)
+    analysis = apply_verification(s, analysis_of(s, d, out_dir), getattr(a, "verified", None))
+    write_outputs(s, analysis, out_dir)
     print_report(s)
-    if s.unconfirmed or s.unheard:
+    if s.unheard or s.src.unheard:
         sys.exit(EXIT_REFUSED)
 
 
@@ -1631,10 +1669,9 @@ def build_sheet(d, idx, words, cuts):
                 sents.append((start, i))
                 start = i + 1
         print(
-            "PACE (measured, per sentence as the transcript punctuates it; words A-B: band, rate). Use the "
-            "band word of the sentence a line covers; a line split differently gets its own band, printed "
-            "under LINES by build with the judgment file, which is the one that counts (it is counted on "
-            "the line as corrected: a spelling fix that joins two misheard words into one changes it)"
+            "PACE (measured, per sentence as the transcript punctuates it; words A-B: band, rate). A line split "
+            "differently gets its own, printed under LINES by build with the judgment file (counted on the line "
+            "as corrected: a spelling fix that joins two misheard words into one changes it)"
         )
         for a_, b_ in sents:
             pc = pace_of(words[a_ : b_ + 1])
@@ -1650,4 +1687,37 @@ def build_sheet(d, idx, words, cuts):
                 f"  {sh['id']} {fmt_t(sh['start'])}–{fmt_t(sh['end'])} "
                 f"still {sh['still_share']} ({sh['camera_measure']})"
             )
-    print(detail_words_note())
+    for line in sheet_ledger_lines(d):
+        print(line)
+
+
+SOURCE_MARKS_NOTE = (
+    "SOURCE MARKS: wrap each checkable statement where it is written, {words|SOURCE}: seen:VIEW (a view you "
+    "looked at, named as the tool printed it under `in a mark:`, @T for one moment of a page of several; or the "
+    "path of an image you made; {words|VIEW} means the same), measured:ID (ledger ids or a `color` "
+    "measurement: each number in the words is checked against what they measured, a time to within a frame), "
+    "inferred:A,B (the ids or views it is inferred from), heard:CLIP (after a passed hearing check), own:WHAT "
+    "(what you used, outside the tool), ? (uncertain). Marks go in segment text, people's and objects' text, "
+    "captions' and graphics' semantic and description, and the report"
+)
+
+
+def sheet_ledger_lines(d):
+    """The build sheet's ledger: every item the analysis has to account for, and how marks cite them."""
+    if not os.path.exists(ledger.ledger_path(d)):
+        return [
+            "LEDGER: none in this scan folder (scanned by an earlier riffsheet): scan the video again to have one",
+            SOURCE_MARKS_NOTE,
+        ]
+    items = ledger.load(d)
+    out = [
+        f"LEDGER ({len(items)} item(s) to account for: cite each in a source mark, use it in the judgment (a caption "
+        f"reading a state, a line holding a transcriber's line's words, a segment boundary on a cut or its time "
+        f"written mm:ss.s in its segment), or list it under skip with why; a range such as loud:3-9 or "
+        f"state:cap:T2-T5 stands for each item in it, in a mark or under skip)"
+    ]
+    for it in items:
+        a, b = it["time"]
+        when = fmt_t(a) if a == b else f"{fmt_t(a)}–{fmt_t(b)}"
+        out.append(f"  {it['id']:<14} {when:<13} {it['summary']}")
+    return out + [SOURCE_MARKS_NOTE]

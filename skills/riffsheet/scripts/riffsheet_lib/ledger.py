@@ -11,6 +11,7 @@ Ids name the kind and the item: `cut:3`, `flash:1`, `state:<region>:T4`, `line:L
 
 import os
 
+from .scandir import locked
 from .util import read_json, write_json
 
 LEDGER = "ledger.json"
@@ -39,15 +40,28 @@ def replace(scan_dir, items):
 
 def add(scan_dir, items, prefix=None):
     """Add a follow-up command's items. With `prefix`, the items whose id starts with it are first removed,
-    so running the same command again on the same region replaces what it added before."""
-    kept = [it for it in load(scan_dir) if prefix is None or not it["id"].startswith(prefix)]
-    seen = {it["id"] for it in kept}
-    for it in items:
-        if it["id"] in seen:
-            raise ValueError(f"ledger id given twice: {it['id']}")
-        seen.add(it["id"])
-        kept.append(it)
-    replace(scan_dir, kept)
+    so running the same command again on the same region replaces what it added before. Read, changed and
+    written under a lock: agents run several follow-up commands at once on one scan folder."""
+    with locked(ledger_path(scan_dir) + ".lock"):
+        kept = [it for it in load(scan_dir) if prefix is None or not it["id"].startswith(prefix)]
+        seen = {it["id"] for it in kept}
+        for it in items:
+            if it["id"] in seen:
+                raise ValueError(f"ledger id given twice: {it['id']}")
+            seen.add(it["id"])
+            kept.append(it)
+        replace(scan_dir, kept)
+    return kept
+
+
+def put(scan_dir, items, ids=()):
+    """Add items, each replacing the item of the same id, after removing the items of `ids` (a follow-up
+    command run again under the same name replaces its one item, or removes it when it measured nothing this
+    time: a prefix would also take `graphic:card2` along with `graphic:card`)."""
+    ids = set(ids) | {it["id"] for it in items}
+    with locked(ledger_path(scan_dir) + ".lock"):
+        kept = [it for it in load(scan_dir) if it["id"] not in ids] + list(items)
+        replace(scan_dir, kept)
     return kept
 
 
