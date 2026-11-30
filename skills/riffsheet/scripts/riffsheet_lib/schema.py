@@ -577,6 +577,49 @@ ANALYSIS_SCHEMA = {
                         },
                     },
                 },
+                "verification": {
+                    "type": "object",
+                    "description": "tool-written: what an independent verifier said of each statement the tool cannot "
+                    "check against its measurements (each marked statement but a measured one, and each sentence of "
+                    "segment prose with no mark). ran: build was given the verifier's folder (--verified); not_run: it "
+                    "was not, and nothing was verified. A claim the verifier did not answer, or that changed after it "
+                    "was given to the verifier, is not_verified (why). Absent in files written before riffsheet 0.4.0",
+                    "required": [
+                        "state",
+                        "statements",
+                        "confirmed",
+                        "refuted",
+                        "cannot_tell",
+                        "not_verified",
+                        "claims",
+                    ],
+                    "additionalProperties": False,
+                    "properties": {
+                        "state": {"enum": ["ran", "not_run"]},
+                        "statements": {"type": "integer"},
+                        "confirmed": {"type": "integer"},
+                        "refuted": {"type": "integer"},
+                        "cannot_tell": {"type": "integer"},
+                        "not_verified": {"type": "integer"},
+                        "claims": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["where", "text", "source", "time", "verdict"],
+                                "additionalProperties": False,
+                                "properties": {
+                                    "where": {"type": "string"},
+                                    "text": {"type": "string"},
+                                    "source": {"type": ["string", "null"]},
+                                    "time": {"type": "array", "items": _NUM},
+                                    "verdict": {"enum": ["confirmed", "refuted", "cannot_tell", "not_verified"]},
+                                    "saw": {"type": "string"},
+                                    "why": {"type": "string"},
+                                },
+                            },
+                        },
+                    },
+                },
             },
         },
     },

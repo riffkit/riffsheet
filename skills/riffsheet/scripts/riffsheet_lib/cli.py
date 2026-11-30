@@ -19,6 +19,8 @@ says whether they are here and what getting them costs.
   listen DIR [--from S --to E]                   after a passed hearing check: the sound, cut for listening
   build  DIR [--judgment J.json] [--out O]       no J: the measured sheet to judge against;
                                                  with J: riffsheet.json + riffsheet.md, plus checks
+         [--verified V]                          with the answers of an independent verifier (verify)
+  verify DIR --judgment J.json --out V           each statement to verify, with its evidence, for a verifier
 
 Boxes are fractions of the frame: x0,y0,x1,y1 with 0,0 = top-left. Overview cells carry a 10% grid.
 Every label shows the true timestamp of the frame it sits under (from the decoder, not a resampler).
@@ -42,6 +44,7 @@ from .scandir import remove_scratch
 from .text import cmd_text
 from .transcript import TRANSCRIBE_MODEL, cmd_transcribe
 from .util import die, set_entry
+from .verify import cmd_verify
 from .views import cmd_color, cmd_zoom, dense
 
 
@@ -148,7 +151,13 @@ def main(argv=None, entry=None):
     p.add_argument("dir")
     p.add_argument("--judgment", help="the agent's judgment JSON (omit to print the measured sheet)")
     p.add_argument("--out", help="output folder (default DIR/out)")
+    p.add_argument("--verified", help="a folder `verify` wrote, with the verifier's answers.json")
     p.set_defaults(fn=cmd_build)
+    p = sub.add_parser("verify", help="each statement of a judgment with its evidence, for an independent verifier")
+    p.add_argument("dir")
+    p.add_argument("--judgment", required=True, help="the agent's judgment JSON")
+    p.add_argument("--out", required=True, help="the folder to write the claims and their evidence to")
+    p.set_defaults(fn=cmd_verify)
     a = ap.parse_args(argv)
     try:
         a.fn(a)
