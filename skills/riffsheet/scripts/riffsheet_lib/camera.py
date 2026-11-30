@@ -74,11 +74,22 @@ EDGE = 0.5  # a change of the scale's log by z moves the frame's edges by z / 2 
 LATE = 0.5  # frames: a frame shown up to half a frame early or late on its path is on it (a frame-rate change
 # drops or repeats frames, so the picture moves on unevenly from frame to frame without leaving its path)
 UNRESOLVED_MOST = 0.5  # with more than this share of a shot unresolved, its steadiness is not measured
-HOLDS = 0.95  # a block of a shot's first frame this alike to its farthest-moved frame where it was, and more
-# alike there than where the path moved it (HOLDS_BETTER), holds still ...
-HOLDS_BETTER = 0.05
-HOLDS_SHARE = 1 / 3  # ... and when this share of the blocks does while the path moves, the camera may be locked
-# with something large moving in front of it
+# whether the background holds still while the whole-picture path moves (a locked camera, something in front moving)
+CELL_PX = 8  # cells of the shot's first frame this many pixels across (at CAM_PX) are compared, small enough that
+# most cells show either the background or what moves in front of it, ...
+CELL_STEP = 2  # ... on pixels this far apart
+CELL_MATCH = 0.9  # a cell is where it was (or where the path moved it) when it matches there this well ...
+CELL_BETTER = 0.1  # ... and this much better than at the other place
+SEPARATE_PX = 2.0  # checked at the first frame the path moves the frame's corners this many pixels, and at the
+# frame it moves them farthest
+CELLS_MIN = 6  # the background holds still in at least this many cells at each check ...
+HOLDS_OVER = 2  # ... and in this many times as many as move with the path: then the camera is locked (on real clips:
+# 4 times as many or more for a locked camera with someone moving in front, 1.1 to 1.5 times for a split screen with
+# a still pane over a moving one, under 1 for a moving camera)
+HOLDS_SHARE = 1 / 3  # with more cells holding still than moving with the path at both checks, but not HOLDS_OVER
+# times as many, or this share of the cells holding still at either check, the camera's steadiness is not given:
+# something large moves in front of a locked camera, or a moving camera has large still parts over its picture (a
+# picture of still bars with thin lines moving over it held 0.34 of its cells while its path followed the lines)
 
 
 class Frames:
@@ -780,23 +791,56 @@ def _why(r):
     return f"agreement {r['agreement']:.2f}"
 
 
-def holds_still(F, a, path, aspect):
-    """The share of the blocks of the shot's first frame (a) that hold still where they were in the frame the
-    path moves farthest from it (as alike as HOLDS, and HOLDS_BETTER more alike there than where the path moved
-    them), or None when the path moves no block by a pixel there."""
-    far = max(range(len(path)), key=lambda m: _reach(path[m], aspect))
-    if _reach(path[far], aspect) * F.msizes[0][1] < 1.0:
+def cell_points(img, w, h, anchor):
+    """The frame's pixels CELL_STEP apart, each with its cell (CELL_PX across), in the form block_sims takes."""
+    return [
+        (x - anchor[0], y - anchor[1], (y // CELL_PX) * w + x // CELL_PX, float(img[y * w + x]))
+        for y in range(CELL_STEP // 2, h - 1, CELL_STEP)
+        for x in range(CELL_STEP // 2, w - 1, CELL_STEP)
+    ]
+
+
+def background(F, a, path, aspect):
+    """Whether the background holds still while the whole-picture path moves: the cells of the shot's first frame
+    (a) with detail, at the first frame the path moves the frame's corners SEPARATE_PX pixels and at the frame it
+    moves them farthest, each where it was (held: as alike as CELL_MATCH there, and CELL_BETTER more alike than
+    where the path moved it) or where the path moved it (follows: the other way round). Returns the record (frames,
+    cells, held and follows as shares of the cells, `holds`: the background holds still, at both checks CELLS_MIN
+    cells or more held and HOLDS_OVER times as many as followed; `unclear`: it does not, but at both checks CELLS_MIN
+    or more held and more than followed, or at either check CELLS_MIN or more and HOLDS_SHARE of the cells held), or
+    None when the path moves the corners by less than a pixel."""
+    W0, H0 = F.msizes[0]
+    reach = [_reach(p, aspect) * H0 for p in path]
+    far = max(range(len(path)), key=reach.__getitem__)
+    if reach[far] < 1.0:
         return None
-    sizes = F.msizes
-    W0, H0 = sizes[0]
-    anchor = center(sizes[0])
-    PH = spread_points([F.motion[0][a]], sizes[:1], anchor, SPREAD_STEP)
-    img = F.motion[0][a + far]
-    S, R, X, Y = path[far]
-    here = block_sims(img, W0, H0, PH, (1.0, 0.0) + anchor)
-    moved = block_sims(img, W0, H0, PH, (S, R, anchor[0] + X * W0, anchor[1] + Y * H0))
-    held_ = [b for b, v in here.items() if v >= HOLDS and v >= moved.get(b, -1.0) + HOLDS_BETTER]
-    return round(len(held_) / len(here), 2) if here else None
+    first = next(m for m in range(len(path)) if reach[m] >= min(SEPARATE_PX, reach[far]))
+    anchor = center(F.msizes[0])
+    still = (1.0, 0.0) + anchor
+    P = cell_points(F.motion[0][a], W0, H0, anchor)
+    n = len(block_sims(F.motion[0][a], W0, H0, P, still))
+    held, follows = [], []
+    for m in (first, far):
+        img = F.motion[0][a + m]
+        S, R, X, Y = path[m]
+        here = block_sims(img, W0, H0, P, still)
+        moved = block_sims(img, W0, H0, P, (S, R, anchor[0] + X * W0, anchor[1] + Y * H0))
+        held.append(sum(1 for b, v in here.items() if v >= CELL_MATCH and v >= moved.get(b, -1.0) + CELL_BETTER))
+        follows.append(sum(1 for b, v in moved.items() if v >= CELL_MATCH and v >= here.get(b, -1.0) + CELL_BETTER))
+    checks = list(zip(held, follows))
+    locked = all(h >= CELLS_MIN and h >= HOLDS_OVER * f for h, f in checks)
+    return {
+        "frames": [a + first, a + far],
+        "cells": n,
+        "held": [round(k / max(1, n), 2) for k in held],
+        "follows": [round(k / max(1, n), 2) for k in follows],
+        "holds": locked,
+        "unclear": not locked
+        and (
+            all(h >= CELLS_MIN and h > f for h, f in checks)
+            or any(h >= CELLS_MIN and h >= HOLDS_SHARE * n for h, _ in checks)
+        ),
+    }
 
 
 def _reach(p, aspect):
@@ -900,7 +944,12 @@ def shot_camera(rows, a, b, pts, info, F=None):
     }
     spread = max(max(X) - min(X), max(Y) - min(Y), max(lnS) - min(lnS))
     rec["drift"] = round(spread, 4)  # the most the picture's place (share) or size (log) ranges over the shot
-    rec["holds_still"] = holds_still(F, a, path, aspect) if F is not None and F.motion else None
+    shakes = shake_t is not None and max(shake_t, shake_z) >= SHAKE
+    moved = bool(rec["moves"]) or spread > MOVE_MIN or shakes
+    bg = background(F, a, path, aspect) if moved and F is not None and F.motion else None
+    if bg:
+        bg["at"] = [round(pts[f], 3) for f in bg.pop("frames")]  # the two checks' times
+    rec["background"] = bg
     unknown = 1 - measured / steps
     if unknown > UNRESOLVED_MOST or shake_t is None:
         rec["steady"] = None
@@ -909,19 +958,24 @@ def shot_camera(rows, a, b, pts, info, F=None):
             if unknown > UNRESOLVED_MOST
             else "too few fitted frames in a row to tell shake from moves"
         )
-    elif max(shake_t, shake_z) < SHAKE and not rec["moves"]:
-        # a drift past MOVE_MIN while a third of the picture or more holds still is what moves in it
-        holds = (rec["holds_still"] or 0) >= HOLDS_SHARE
-        rec["steady"] = "locked" if spread <= MOVE_MIN or holds else "smooth"
-    elif (rec["holds_still"] or 0) >= HOLDS_SHARE:
+    elif bg and bg["holds"]:
+        # the background holds still where it was while the whole-picture path moves: the path follows something
+        # moving in front of a locked camera, and its moves are not the camera's
+        rec["steady"] = "locked"
+        rec["moves"] = []
+    elif bg and bg["unclear"]:
         rec["steady"] = None
+        (h1, h2), (f1, f2), (t1, t2) = bg["held"], bg["follows"], bg["at"]
         rec["steady_why"] = (
-            f"{rec['holds_still']:.2f} of the picture's blocks hold still where they were while the whole-picture "
-            f"fit moves them: a locked camera with something large moving in front of it, or a moving camera with "
-            f"large still parts over the picture; the moves listed are the whole picture's"
+            f"where the whole-picture fit moved it, {h1:.2f} and {h2:.2f} of the picture held still at {fmt_t(t1)} "
+            f"and {fmt_t(t2)} s, while {f1:.2f} and {f2:.2f} moved with the fit: a locked camera with something large "
+            f"moving in front of it, or a moving camera with large still parts over the picture; the moves listed are "
+            f"the whole picture's"
         )
-    elif max(shake_t, shake_z) >= SHAKE:
+    elif shakes:
         rec["steady"] = "handheld"
+    elif not rec["moves"] and spread <= MOVE_MIN:
+        rec["steady"] = "locked"
     else:
         rec["steady"] = "smooth"
     return rec
@@ -1053,6 +1107,11 @@ def move_size(mv):
     return abs(math.log(mv["scale"])) if mv["kind"] == "zoom" else math.hypot(*mv["shift"])
 
 
+def held_still(cam):
+    """Whether a shot reads locked because its background holds still while the whole-picture fit moves."""
+    return cam.get("steady") == "locked" and bool(cam.get("background")) and cam["background"]["holds"]
+
+
 def camera_words(cam, most=None):
     """A shot's camera in a few words for the SHOTS line: steadiness, the moves in time order (the `most` largest,
     the number of the others said), the unresolved stretches."""
@@ -1062,6 +1121,12 @@ def camera_words(cam, most=None):
     shake = cam["shake"]["place"]
     if st is None:
         head = f"steadiness not measured ({cam['steady_why']})"
+    elif held_still(cam):
+        bg = cam["background"]
+        head = (
+            f"locked (background holds still: {min(bg['held']):.2f} of the picture stays put, "
+            f"{max(bg['follows']):.2f} moves with the whole-picture fit, which drifts {cam['drift']:.2f})"
+        )
     elif st == "smooth" and not cam["moves"]:
         head = f"smooth (drift {cam['drift']:.2f} without a move, shake {shake:.4f})"
     else:
@@ -1187,11 +1252,25 @@ def camera_values(cam):
     """A shot's camera as (kind, name, value), for its ledger item, each amount with its direction: over the
     shot and for each move, the scale (over 1: larger) and the push in or pull out it makes, and the picture's
     shift (signed, right and down positive) with the pan and tilt it makes, named the camera's way (zoom_values,
-    shift_values); drift, shake, each move's and each unresolved stretch's times."""
+    shift_values); drift, shake, each move's and each unresolved stretch's times. A shot locked because its
+    background holds still has, in place of the shot's scale and shift, the shares of the picture that stay put and
+    that move with the whole-picture fit; one whose steadiness is not measured for its background, both checks."""
     if not cam or not cam.get("measured"):
         return []
-    out = zoom_values("", cam["scale"], ("pushed in over the shot", "pulled out over the shot"))
-    out += shift_values("", *cam["shift"])
+    out = []
+    bg = cam.get("background")
+    if held_still(cam):  # the whole picture's scale and shift follow what moves in front, not the camera
+        out += [("share", "background stays put", min(bg["held"])), ("share", "moves with the fit", max(bg["follows"]))]
+    else:
+        out += zoom_values("", cam["scale"], ("pushed in over the shot", "pulled out over the shot"))
+        out += shift_values("", *cam["shift"])
+    if cam.get("steady") is None and bg and bg["unclear"]:  # the two checks the steadiness was left unmeasured on
+        for k in (0, 1):
+            out += [
+                ("time", f"check {k + 1}", bg["at"][k]),
+                ("share", f"held still at check {k + 1}", bg["held"][k]),
+                ("share", f"moved with the fit at check {k + 1}", bg["follows"][k]),
+            ]
     out += [("share", "drift", cam["drift"]), ("share", "shake", cam["shake"]["place"])]
     for k, mv in enumerate(cam["moves"], 1):
         out += [("time", f"move {k} from", mv["from"]), ("time", f"move {k} to", mv["to"])]

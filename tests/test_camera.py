@@ -1,5 +1,6 @@
 """The camera `scan` measures: at each shot change, whether the picture after is the picture before pushed in or
-pulled out (a crop of it) or another picture; within each shot, the whole picture's path, its moves and its shake.
+pulled out (a crop of it) or another picture; within each shot, the whole picture's path, its moves and its shake,
+and whether the background holds still while the whole picture's fit moves.
 
 Two drawn clips of still textures (each in its own colors) seen through a drawn camera (each frame a crop of a
 texture scaled to the frame), so every value is known from how it was drawn. The first:
@@ -13,13 +14,14 @@ texture scaled to the frame), so every value is known from how it was drawn. The
 
 The second (states2, subject_box, make_camera2_clip): an eased push-in shown with a frame dropped in every five, a
 slow push-in, a slow pan, a locked camera with something large stepping toward it, the same framing with another
-subject and brighter light, two other pictures under one caption, and a split screen with a still pane (what stays
-in place is tested in later commits' tests).
+subject and brighter light, two other pictures under one caption, and a split screen with a still pane.
 
-The thresholds these clips check (camera.LINE_MIN, SHAKE, MOVE_MIN) also hold on real clips: on a talking-head video
-cut from one wide take, every punch-in and punch-out lines up 6 to 15 blocks against 0 for the picture turned upside
-down, while the cuts between handheld takes of one object line up 3 at most; locked shots shake under 0.0003 and
-hand-held shots 0.0016 to 0.006."""
+The thresholds these clips check (camera.LINE_MIN, SHAKE, MOVE_MIN, HOLDS_OVER) also hold on real clips: on a
+talking-head video cut from one wide take, every punch-in and punch-out lines up 6 to 15 blocks against 0 for the
+picture turned upside down, while the cuts between handheld takes of one object line up 3 at most; a locked camera
+with someone moving in front holds still in 4 times as many cells as move with the whole-picture fit or more, a split
+screen with a still pane 1.1 to 1.5 times; locked shots shake under 0.0003 (0.0007 at most where the background holds
+still while something in front moves) and hand-held shots 0.0016 to 0.006."""
 
 import json
 import math
@@ -447,6 +449,49 @@ class AnySpeed(unittest.TestCase):
         self.assertLessEqual(abs(mv["from"] - 180 / FPS), self.ENDS, mv)
         self.assertLessEqual(abs(mv["to"] - 269 / FPS), self.ENDS, mv)
         self.assertIn("pan right", riffsheet_lib.camera.move_words(mv))
+
+
+class Background(unittest.TestCase):
+    """A locked camera is its background holding still, whatever moves in front of it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.d = scan("camera2")
+        cls.ix = index(cls.d)
+
+    def test_locked_with_something_large_moving_in_front(self):
+        cam = shot_at(self.ix, 315)["camera"]
+        # the whole-picture fit follows what steps toward the camera: its path drifts past the least move ...
+        self.assertGreater(cam["drift"], riffsheet_lib.camera.MOVE_MIN, cam)
+        # ... while the background holds still where it was
+        self.assertEqual(cam["steady"], "locked", cam)
+        self.assertEqual(cam["moves"], [])
+        bg = cam["background"]
+        self.assertTrue(bg["holds"], bg)
+        self.assertGreaterEqual(min(bg["held"]), riffsheet_lib.camera.HOLDS_OVER * max(bg["follows"]), bg)
+        self.assertIn("locked (background holds still", riffsheet_lib.camera.camera_words(cam))
+        names = [name for _, name, *_ in riffsheet_lib.camera.camera_values(cam)]
+        self.assertIn("background stays put", names)
+        self.assertNotIn("scale (over 1: larger)", names)  # the whole picture's size is not the camera's
+
+    def test_a_moving_camera_does_not_hold_still(self):
+        for f in (45, 135, 225):
+            bg = shot_at(self.ix, f)["camera"]["background"]
+            self.assertFalse(bg["holds"] or bg["unclear"], (f, bg))
+
+    def test_a_split_screen_with_a_still_pane(self):
+        # a third of the picture or more holds still where the whole-picture fit moved it, and less than twice as much
+        # as moves with the fit: neither a locked camera nor a moving one is measured, and the moves are the whole
+        # picture's
+        cam = shot_at(self.ix, 540)["camera"]
+        self.assertIsNone(cam["steady"], cam)
+        bg = cam["background"]
+        self.assertTrue(bg["unclear"] and not bg["holds"], bg)
+        self.assertGreaterEqual(max(bg["held"]), riffsheet_lib.camera.HOLDS_SHARE, bg)
+        self.assertIn("held still", cam["steady_why"])
+        self.assertEqual([mv["kind"] for mv in cam["moves"]], ["place"])
+        names = [name for _, name, *_ in riffsheet_lib.camera.camera_values(cam)]
+        self.assertIn("held still at check 2", names)
 
 
 class Cited(unittest.TestCase):
