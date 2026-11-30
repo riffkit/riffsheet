@@ -357,7 +357,7 @@ class PossiblyNotSpeech(unittest.TestCase):
         r = cs("scan", CLIPS["main"], "--out", d, "--transcript", t)
         ok(self, r)
         flag = (
-            "POSSIBLY NOT SPEECH: words 0-1 (L0, 2.300–3.400), by the recognizer's own estimates (not "
+            "POSSIBLY NOT SPEECH: words 0-1 (L0, 2.300–3.400 s), by the recognizer's own estimates (not "
             "measurements of the sound): no-speech probability 0.41; language en detected with probability 0.40. "
             "Check the mouth before taking them as speech: "
         )
@@ -477,8 +477,8 @@ class PossiblyNotSpeech(unittest.TestCase):
             json.dump({"language": "en", "segments": [seg(2.3, 2.6, "hello"), seg(3.0, 3.4, "world")]}, f)
         r = cs("scan", CLIPS["main"], "--out", os.path.join(clips.WORK, "scan main one stretch"), "--transcript", t)
         ok(self, r)
-        self.assertIn("POSSIBLY NOT SPEECH: words 0-0 (L0, 2.300–2.600), ", r.stdout)
-        self.assertIn("POSSIBLY NOT SPEECH: words 1-1 (L1, 3.000–3.400), ", r.stdout)
+        self.assertIn("POSSIBLY NOT SPEECH: words 0-0 (L0, 2.300–2.600 s), ", r.stdout)
+        self.assertIn("POSSIBLY NOT SPEECH: words 1-1 (L1, 3.000–3.400 s), ", r.stdout)
 
 
 class OtherMeans(clips.MainClipCase):

@@ -438,7 +438,7 @@ def measure_element(video, info, pts, rough, t, tmp, cuts=()):
     out["evidence"] = (
         "held while the picture around it moved"
         if not out["crosses_cuts"]
-        else "held across cut(s) " + ", ".join(f"{c:.3f}" for c in out["crosses_cuts"])
+        else "held across cut(s) " + ", ".join(f"{c:.3f} s" for c in out["crosses_cuts"])
     )
     return out
 
@@ -789,12 +789,12 @@ def cmd_element(a):
 def element_line(m, name):
     if "on" not in m:
         return f"element {name}: not measured ({m.get('why', '')})"
-    s = f"element {name}: on {m['on']:.3f}"
+    s = f"element {name}: on {m['on']:.3f} s"
     if m.get("settled") is not None and abs(m["settled"] - m["on"]) > 1e-6:
-        s += f" (in place from {m['settled']:.3f})"
-    s += f", off {m['off']:.3f}" + (" (to the end)" if m.get("until_end") else "")
+        s += f" (in place from {m['settled']:.3f} s)"
+    s += f", off {m['off']:.3f} s" + (" (to the end)" if m.get("until_end") else "")
     if m.get("leaving_from") is not None:
-        s += f" (leaving from {m['leaving_from']:.3f})"
+        s += f" (leaving from {m['leaving_from']:.3f} s)"
     if m.get("box"):
         b = m["box"]
         s += (

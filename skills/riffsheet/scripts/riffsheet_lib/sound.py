@@ -400,7 +400,7 @@ def window_text(w):
     hs = w["transient"]
     hit = "sharp hits –" if hs is None else "no sharp hits"
     if hs:
-        times = " ".join(f"{h['t']:.2f}" for h in hs[:HIT_SHOWN]) + (" …" if len(hs) > HIT_SHOWN else "")
+        times = ", ".join(f"{h['t']:.2f} s" for h in hs[:HIT_SHOWN]) + (" …" if len(hs) > HIT_SHOWN else "")
         hit = f"{len(hs)} sharp hit{'s' if len(hs) != 1 else ''} at {times}"
     return f"{bed}; pitch stability {ps}; harmonic ratio {hr}; {hit}"
 
@@ -440,7 +440,7 @@ def record_sound(out, wins):
             w["id"],
             "sound",
             (w["from"], w["to"]),
-            f"{w['kind']} {w['from']:.2f}–{w['to']:.2f}: {window_text(w)}",
+            f"{w['kind']} {w['from']:.2f}–{w['to']:.2f} s: {window_text(w)}",
             window_values(w),
         )
         for w in wins
@@ -485,5 +485,5 @@ def sound_lines(wins):
         L.append("  not measured: the audio track did not decode")
         return L
     for w in wins:
-        L.append(f"  {w['id']:<9} {w['kind']:<7} {w['from']:.2f}–{w['to']:.2f}  {window_text(w)}")
+        L.append(f"  {w['id']:<9} {w['kind']:<7} {w['from']:.2f}–{w['to']:.2f} s  {window_text(w)}")
     return L

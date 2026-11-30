@@ -711,7 +711,7 @@ def cmd_text(a):
     ledger.add(d, items, prefix=f"state:{tag}:")
     nun = sum(1 for st in rows if st.get("unsure"))
     print(
-        f"text region {a.box}: {len(rows)} states in {fmt_t(a0)}–{fmt_t(a1)}. A state changes where the "
+        f"text region {a.box}: {len(rows)} states in {fmt_t(a0)}–{fmt_t(a1)} s. A state changes where the "
         f"layer's own pixels change (a swap, pop, fade, highlight move), not where the picture behind "
         f"moves or cuts. on = first frame showing it, off = first frame not showing it (measured)."
     )
@@ -754,7 +754,7 @@ def cmd_text(a):
         if lo + 0.02 < P["seam"] < hi - 0.02:
             print(
                 f"  This box crosses the seam between the panes of {P['id']} (at {P['seam']:.3f}, "
-                f"{fmt_t(P['on'])}–{fmt_t(P['off'])}): the two pictures change at different times, so the "
+                f"{fmt_t(P['on'])}–{fmt_t(P['off'])} s): the two pictures change at different times, so the "
                 f"style of many states cannot be separated from them and is left unmeasured. The times are "
                 f"measured. A caption lying wholly on one side measures better with a box on that side; one "
                 f"that sits across the seam keeps its measured times; where `build` then has no measured "
@@ -767,7 +767,7 @@ def cmd_text(a):
     )
     for st in rows:
         tr = (
-            f"  appears from {fmt_t(st['appearing_from'])} over {st['transition_frames']} fr"
+            f"  appears from {fmt_t(st['appearing_from'])} s over {st['transition_frames']} fr"
             if "appearing_from" in st
             else ""
         )
@@ -779,7 +779,7 @@ def cmd_text(a):
         )
         print(
             f"  {st['id']:>4}{'?' if st.get('unsure') else '~' if st.get('changes_inside') else ' '}"
-            f"{fmt_t(st['on'])}–{fmt_t(st['off'])} "
+            f"{fmt_t(st['on'])}–{fmt_t(st['off'])} s "
             f"{st['frames']:>3} fr{tr}{clip}"
             + ("  NO LAYER" if st.get("empty") else "")
             + (

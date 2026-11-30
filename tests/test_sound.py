@@ -261,7 +261,7 @@ class Scan(unittest.TestCase):
         self.assertIn("track ", r.stdout.split("NEXT")[1])  # the follow-up commands it names include `track`
         block = r.stdout.split("SOUND WINDOWS")[1].split("\n\n")[0]
         for w in ws:
-            self.assertIn(f"{w['id']:<9} {w['kind']:<7} {w['from']:.2f}–{w['to']:.2f}  {sound.window_text(w)}", block)
+            self.assertIn(f"{w['id']:<9} {w['kind']:<7} {w['from']:.2f}–{w['to']:.2f} s  {sound.window_text(w)}", block)
         self.assertIn("SOUND WINDOWS", read(os.path.join(d, "summary.txt")))
         # a scan of a video with no audio into the same folder leaves no sound windows behind
         ok(self, cs("scan", CLIPS["split"], "--out", d))

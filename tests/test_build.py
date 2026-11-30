@@ -589,9 +589,12 @@ class SourceMarkNames(MainClipCase):
         r = cs("build", self.d)
         ok(self, r)
         self.assertIn("LEDGER (", r.stdout)
-        for row in ("cut:1          2.000         cut into S2", "line:L0        2.300–3.400   transcriber's line L0"):
+        for row in (
+            "cut:1          2.000 s         cut into S2",
+            "line:L0        2.300–3.400 s   transcriber's line L0",
+        ):
             self.assertIn(row, r.stdout)
-        self.assertIn("graphic:red    4.500–5.500   drawn element red", r.stdout)
+        self.assertIn("graphic:red    4.500–5.500 s   drawn element red", r.stdout)
         self.assertIn("SOURCE MARKS: wrap each checkable statement where it is written", r.stdout)
         self.assertNotIn("DETAIL WORDS", r.stdout)
         r = cs("color", self.d, "--at", "5.0", "--box", "0.13,0.17,0.31,0.24")

@@ -93,9 +93,9 @@ class Prose(unittest.TestCase):
         )
         self.assertEqual(
             build.changes_line(s.idx),
-            "cuts at 4.000; fades at 3.000; flashes at 1.500 (a flash or dip starts no shot)",
+            "cuts at 4.000 s; fades at 3.000 s; flashes at 1.500 s (a flash or dip starts no shot)",
         )
-        self.assertEqual(build.changes_line(state().idx), "cuts at 3.000")
+        self.assertEqual(build.changes_line(state().idx), "cuts at 3.000 s")
 
     def test_panel_change_is_named(self):
         ev = {"id": "E1", "kind": "panel", "t": 1.5}

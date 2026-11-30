@@ -427,7 +427,7 @@ def between_line(r):
         if r["vs_before"] == r["vs_after"] == "lighter"
         else f"{than(r['vs_before'])} the frame before, {than(r['vs_after'])} the frame after"
     )
-    out = f"frame {fmt_t(r['t'])} #{r['frame']} is {shape}: mean luma {yb} -> {yk} -> {ya}"
+    out = f"frame {fmt_t(r['t'])} s #{r['frame']} is {shape}: mean luma {yb} -> {yk} -> {ya}"
     if r.get("tint_vs_before") and r["tint_vs_before"] != "same":
         out += f"; {r['tint_vs_before']} than the frame before"
     if "mix_of_neighbors" in r:
@@ -600,7 +600,9 @@ def picture_change_frames(events):
 def flat_line(r):
     """One measured sentence about a frame of one level in a fade, for the summary."""
     luma = f", mean luma {r['luma']}" if "luma" in r else ""
-    return f"frame {fmt_t(r['t'])} #{r['frame']} is nearly one level all over (luma spread {r['spread']} of 255{luma})"
+    return (
+        f"frame {fmt_t(r['t'])} s #{r['frame']} is nearly one level all over (luma spread {r['spread']} of 255{luma})"
+    )
 
 
 def still_share(grid, frames):

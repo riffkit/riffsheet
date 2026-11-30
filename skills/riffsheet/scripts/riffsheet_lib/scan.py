@@ -144,7 +144,11 @@ def flash_words(e, box):
     ones), the share of the picture that changed across it, and what that means."""
     rows = e["between"]
     a, b = rows[0], rows[-1]
-    own = f"{fmt_t(a['t'])} #{a['frame']}" if a is b else f"{fmt_t(a['t'])}–{fmt_t(b['t'])} #{a['frame']}–#{b['frame']}"
+    own = (
+        f"{fmt_t(a['t'])} s #{a['frame']}"
+        if a is b
+        else f"{fmt_t(a['t'])}–{fmt_t(b['t'])} s #{a['frame']}–#{b['frame']}"
+    )
     across = f"{own}, {e['changed_across']:.2f} of the picture changed from the frame before to the frame after"
     back = "the same framing comes back" + (", the box changed" if e["box"] else "")
     turns = "lighter" if e["kind"] == "flash" else "darker"
@@ -191,12 +195,12 @@ def sound_at_lines(res):
         L.append("  " + sound_at_summary(fl, noun) + " (a flash or dip starts no shot)")
     for c in sorted(res["changes"] + fl["changes"], key=lambda c: c["span"][0]):
         a, b = c["span"]
-        when = fmt_t(a) if a == b else f"{fmt_t(a)}–{fmt_t(b)}"
+        when = f"{fmt_t(a)} s" if a == b else f"{fmt_t(a)}–{fmt_t(b)} s"
         if c["on"]:
-            what = "on " + ", ".join(f"{SOUND_WORDS[x['type']]} {x['t']:.2f} ({x['dt']:+.2f} s)" for x in c["on"])
+            what = "on " + ", ".join(f"{SOUND_WORDS[x['type']]} {x['t']:.2f} s ({x['dt']:+.2f} s)" for x in c["on"])
         elif c["nearest"]:
             x = c["nearest"]
-            what = f"no sound event on it; nearest {SOUND_WORDS[x['type']]} {x['t']:.2f} ({x['dt']:+.2f} s)"
+            what = f"no sound event on it; nearest {SOUND_WORDS[x['type']]} {x['t']:.2f} s ({x['dt']:+.2f} s)"
         else:
             what = "no sound event within 1 s"
         L.append(f"  {c['id']} {c['kind']} {when}: {what}")
@@ -519,7 +523,7 @@ def summary_text(ix, out):
             if doubt and ii:
                 L.append(
                     f"POSSIBLY NOT SPEECH: words {ii[0]}-{ii[-1]} (L{ln['i']}, {fmt_t(ln['start'])}–"
-                    f"{fmt_t(ln['end'])}), by the recognizer's own estimates (not measurements of the sound): "
+                    f"{fmt_t(ln['end'])} s), by the recognizer's own estimates (not measurements of the sound): "
                     f"{doubt}. Check the mouth before taking them as speech: {CMD} mouth {shlex.quote(out)} "
                     f"--box x0,y0,x1,y1 --words {ii[0]}-{ii[-1]}"
                 )
@@ -563,7 +567,7 @@ def summary_text(ix, out):
                     if e.get("jump_cut")
                     else "cut"
                     if e["onset"] == "abrupt"
-                    else f"{word} {fmt_t(e['span'][0])}–{fmt_t(e['span'][1])}, peak {fmt_t(e['peak_t'])}"
+                    else f"{word} {fmt_t(e['span'][0])}–{fmt_t(e['span'][1])} s, peak {fmt_t(e['peak_t'])} s"
                 )
                 how = f"  in by {came} [{'+'.join(e['found_by'])}]"
                 for r in e.get("flat_frames", []):
@@ -584,7 +588,9 @@ def summary_text(ix, out):
                     how += "; " + framing_line(e["framing"])
         inner = ""
         if sh["inner_events"]:
-            inner = "  inner: " + ", ".join(f"{x} {evid[x]['kind']}@{fmt_t(evid[x]['t'])}" for x in sh["inner_events"])
+            inner = "  inner: " + ", ".join(
+                f"{x} {evid[x]['kind']} at {fmt_t(evid[x]['t'])} s" for x in sh["inner_events"]
+            )
         cam = ""
         if sh.get("still_share") is not None:
             cam = f"  still {sh['still_share']:.2f} ({sh['camera_measure']})"
@@ -593,7 +599,7 @@ def summary_text(ix, out):
         if sh.get("camera"):
             cam += "  " + camera_words(sh["camera"], MOVES_SHOWN)
         L.append(
-            f" {sh['id']:>3} {fmt_t(sh['start'])}–{fmt_t(sh['end'])} ({sh['end'] - sh['start']:.2f}s)"
+            f" {sh['id']:>3} {fmt_t(sh['start'])}–{fmt_t(sh['end'])} s ({sh['end'] - sh['start']:.2f} s)"
             f"  {sh['image']}{how}{inner}{cam}"
         )
     L.append("")
@@ -613,7 +619,7 @@ def summary_text(ix, out):
         if e["kind"] in FLASHES:
             bs, what = flash_words(e, bs)
         flag = "  POSSIBLE JUMP CUT, check on jumps.jpg" if e.get("possible_jump_cut") else ""
-        L.append(f"  {e['id']} {fmt_t(e['t'])} {e['kind']:<5} {bs}  ({what}){flag}")
+        L.append(f"  {e['id']} {fmt_t(e['t'])} s {e['kind']:<5} {bs}  ({what}){flag}")
         L += [f"      {between_line(r)} (measured)" for r in e.get("between", [])]
     if any(e.get("possible_jump_cut") for e in other):
         L.append(
@@ -671,16 +677,16 @@ def summary_text(ix, out):
             "  Skip one whose box shows no lettering, logo or drawn shape on the overview (leaves, an edge of "
             "furniture, a still object): say so under tool_gaps"
         )
-    span = ", ".join(f"{fmt_t(a_)}–{fmt_t(b_)}" for a_, b_ in fl.get("untested", []))
+    span = ", ".join(f"{fmt_t(a_)}–{fmt_t(b_)} s" for a_, b_ in fl.get("untested", []))
     if span and fl.get("note"):  # the test did not run
         L.append(
-            f"  not tested: {span} s, the whole video, since the test did not run: a caption that stays up is not "
+            f"  not tested: {span}, the whole video, since the test did not run: a caption that stays up is not "
             "listed here. A caption the overview shows: take its box from the overview, with a margin, and read it "
             "with `text`"
         )
     elif span:
         L.append(
-            f"  not tested: {span} s. In each of those seconds less than {FIX_MOVING:.0%} of the picture changed: a "
+            f"  not tested: {span}. In each of those seconds less than {FIX_MOVING:.0%} of the picture changed: a "
             f"caption held there cannot be told from the picture that held with it, so it is not listed here. A "
             f"caption the overview shows in those seconds{' and not listed above' if fl.get('layers') else ''}: take "
             f"its box from the overview, with a margin, and read it with `text`"
@@ -690,8 +696,8 @@ def summary_text(ix, out):
         L.append("  none found")
     for P in ix.get("panes") or []:
         L.append(
-            f"  {P['id']} {P['axis']} seam at {P['seam']:.4f} ({P['seam_px']} px), {fmt_t(P['on'])}–{fmt_t(P['off'])}; "
-            f"panes "
+            f"  {P['id']} {P['axis']} seam at {P['seam']:.4f} ({P['seam_px']} px), "
+            f"{fmt_t(P['on'])}–{fmt_t(P['off'])} s; panes "
             + "; ".join(",".join(f"{v:.3f}" for v in b) for b in P["panes"])
             + f"  (evidence: {', '.join(P['evidence'])})"
         )
@@ -714,9 +720,9 @@ def summary_text(ix, out):
     if au:
         L.append("SOUND (mixed track; cannot tell voice from music)")
         L.append(
-            "  silences < -40 dB, >= 0.3 s: " + (", ".join(f"{a:.1f}–{b:.1f}" for a, b in au["silences"]) or "none")
+            "  silences < -40 dB, >= 0.3 s: " + (", ".join(f"{a:.1f}–{b:.1f} s" for a, b in au["silences"]) or "none")
         )
-        ev = [f"{e['t']:.1f} {e['type']} {e['db']:.0f}dB" for e in au["events"] if not e["during_speech"]]
+        ev = [f"{e['t']:.1f} s {e['type']} {e['db']:.0f} dB" for e in au["events"] if not e["during_speech"]]
         ns = sum(1 for e in au["events"] if e["during_speech"])
         if heard:
             L.append(
@@ -729,7 +735,7 @@ def summary_text(ix, out):
                 "  loudness events (speech not transcribed: none is set against words): " + (", ".join(ev) or "none")
             )
         L.append(
-            "  momentary loudness peaks: " + (", ".join(f"{t:.1f}" for t in au["loudness_peaks_momentary"]) or "none")
+            "  momentary loudness peaks: " + (", ".join(f"{t:.1f} s" for t in au["loudness_peaks_momentary"]) or "none")
         )
         fx = au.get("facts") or {}
         if fx:
@@ -741,7 +747,8 @@ def summary_text(ix, out):
             L.append(
                 "    quietest 0.3 s stretches: "
                 + "; ".join(
-                    f"{a:.1f}–{b:.1f} {v:.0f} dB" + ((" (a word overlaps it)" if sp else " (no word)") if heard else "")
+                    f"{a:.1f}–{b:.1f} s {v:.0f} dB"
+                    + ((" (a word overlaps it)" if sp else " (no word)") if heard else "")
                     for a, b, v, sp in fx["quietest"]
                 )
             )
@@ -749,7 +756,7 @@ def summary_text(ix, out):
                 "    deepest drops: "
                 + (
                     "; ".join(
-                        f"{t:.1f} to {d:.0f} dB ({dd:+.0f} dB in 0.3 s"
+                        f"{t:.1f} s to {d:.0f} dB ({dd:+.0f} dB in 0.3 s"
                         + ((", under a word" if sp else ", no word") if heard else "")
                         + ")"
                         for t, d, dd, sp in fx["deepest_drops"]
@@ -763,7 +770,7 @@ def summary_text(ix, out):
                     if heard
                     else "    sound (>= 0.3 s above -40 dB; speech not transcribed, so words are not known): "
                 )
-                + ("; ".join(f"{a:.1f}–{b:.1f} {v:.0f} dB" for a, b, v in fx["sound_without_words"]) or "none")
+                + ("; ".join(f"{a:.1f}–{b:.1f} s {v:.0f} dB" for a, b, v in fx["sound_without_words"]) or "none")
             )
         uv = au.get("under_voice") or {}
         if uv.get("pauses") is not None and "speech_db" in uv:
@@ -781,7 +788,7 @@ def summary_text(ix, out):
                 f"quietest 20 ms in each pause (near silence = {BED_SILENT_DB} dB under speech or below -55; "
                 f"stays up = "
                 f"within {BED_UP_DB} dB and above -50): "
-                + (", ".join(f"{a:.1f}-{b:.1f} {f:.0f}" for a, b, f, _ in uv["pauses"]) or "none")
+                + (", ".join(f"{a:.1f}-{b:.1f} s {f:.0f} dB" for a, b, f, _ in uv["pauses"]) or "none")
             )
         L.append("  RMS dB per 0.5 s from 0.0: " + " ".join(str(x) for x in au["rms_db_per_0_5s"]))
         L.append("")

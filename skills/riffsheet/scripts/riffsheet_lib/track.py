@@ -1266,7 +1266,7 @@ class Cut:
             self._edge_unresolved(side, f0, f0, why, window=True)
             return
         r0, r1 = rows[f0], rows[nxt]
-        t0 = f"its {which} visible frame ({fmt_t(r0['t'])})"
+        t0 = f"its {which} visible frame ({fmt_t(r0['t'])} s)"
         s_b = r0["scale"] - (r1["scale"] - r0["scale"])
         o_b = r0["opacity"] - (r1["opacity"] - r0["opacity"])
         lim = self.opacity_limit(f0, beyond)
@@ -1607,7 +1607,7 @@ def draw_sheet(video, info, rec, tr, d, name, tmp):
 # ----------------------------------------------------------------------------- the command
 def seg_line(s, whole=False):
     """One segment, in a line of the printout and the summary of its ledger item."""
-    span = f"{fmt_t(s['from'])}-{fmt_t(s['to'])}"
+    span = f"{fmt_t(s['from'])}-{fmt_t(s['to'])} s"
     if s["kind"] in ("absent", "hold"):
         extra = ""
         if s["kind"] == "hold" and s["start"]:
@@ -1643,7 +1643,7 @@ def run_line(g, whole):
     """A run of small movements that is one ledger item, in a line of the printout and its item's summary."""
     sizes = [movement_size(s, whole) for s in g]
     return (
-        f"{fmt_t(g[0]['from'])}-{fmt_t(g[-1]['to'])} {len(g)} small movements in a row, with holds between, each "
+        f"{fmt_t(g[0]['from'])}-{fmt_t(g[-1]['to'])} s: {len(g)} small movements in a row, with holds between, each "
         f"under {SMALL_MOVE} of the frame or of its size (the largest {max(sizes):.4f}); each is in the record"
     )
 
@@ -1758,11 +1758,13 @@ def cmd_track(a):
 def print_track(rec, imgs, d, ref_given):
     where = "the whole frame" if rec["whole_frame"] else "box " + ",".join(f"{x:.3f}" for x in rec["box"])
     w0, w1 = rec["window"]
-    print(f"track {rec['name']}: {where}, {fmt_t(w0)}-{fmt_t(w1)} ({len(rec['frames'])} frames at {rec['fps']:g} fps)")
+    print(
+        f"track {rec['name']}: {where}, {fmt_t(w0)}-{fmt_t(w1)} s ({len(rec['frames'])} frames at {rec['fps']:g} fps)"
+    )
     how = "given" if ref_given else "the middle of the longest hold"
     eb = ",".join(f"{x:.3f}" for x in rec["element_box"])
     print(
-        f"  reference #{rec['ref_frame']} at {fmt_t(rec['ref_t'])} ({how}): the values of frames and segments are "
+        f"  reference #{rec['ref_frame']} at {fmt_t(rec['ref_t'])} s ({how}): the values of frames and segments are "
         f"relative to it, ENTER and EXIT to the state held after (before) the movement. The region's own pixels: "
         f"box {eb}, center {rec['anchor'][0]:.3f},{rec['anchor'][1]:.3f} (dx and dy follow this point)"
     )
@@ -1776,7 +1778,7 @@ def print_track(rec, imgs, d, ref_given):
             continue
         print(f"  {s.get('id', '') + ' ' if s.get('id') else ''}{seg_line(s, rec['whole_frame'])}")
     for u in rec["unresolved"]:
-        print(f"  UNRESOLVED {fmt_t(u['from'])}-{fmt_t(u['to'])}: {u['why']}")
+        print(f"  UNRESOLVED {fmt_t(u['from'])}-{fmt_t(u['to'])} s: {u['why']}")
     for side in ("enter", "exit"):
         if rec.get(side):
             print(f"  {side.upper()}: " + ", ".join(f"{k} {v}" for k, v in rec[side].items()))

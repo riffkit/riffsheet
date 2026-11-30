@@ -205,6 +205,25 @@ class Directions(unittest.TestCase):
         "unresolved": [],
     }
 
+    def test_the_tool_s_own_words_agree_with_its_values(self):
+        """A move as the scan prints it, with its times' unit, written into a measured statement as printed: each
+        time agrees with the move's own times (a range's unit is both its ends')."""
+        from riffsheet_lib import camera
+
+        words = camera.move_words(self.CAM["moves"][1])
+        self.assertEqual(words, "pan left 0.10 and tilt down 0.05 2.000-3.000 s")
+        values = [v[:3] for v in camera.camera_values(self.CAM)]
+        got = [(n[0], n[1], sources.agrees(n, values, FRAME)) for n in sources.numbers(words)]
+        self.assertEqual(
+            [x[:2] for x in got], [("0.10", "share"), ("0.05", "share"), ("2.000", "time"), ("3.000 s", "time")]
+        )
+        self.assertEqual([x[2] for x in got[2:]], ["move 1 to", "move 2 to"])  # move 1 ends where move 2 starts
+        self.assertTrue(all(x[2] for x in got), got)
+        self.assertIn(
+            "unresolved 1.000-1.200 s",
+            camera.camera_words(dict(self.CAM, steady="handheld", unresolved=[{"from": 1.0, "to": 1.2}])),
+        )
+
     def test_camera_values_carry_their_direction(self):
         from riffsheet_lib import camera
 
@@ -327,6 +346,28 @@ class Numbers(unittest.TestCase):
             [("0.13", "share"), ("6 frames", "count"), ("7", "count"), ("1.82 words/s", "rate"),
              ("2 per second", "rate")],
         )  # fmt: skip
+
+    def test_a_range_s_unit_is_both_its_ends(self):
+        """A number with no unit written straight before a dash or `to` and a number with a unit takes that unit:
+        a correct time range written with one unit is two times. A list or other words between are no range."""
+
+        def kinds(text):
+            return [(t, k, round(v, 4)) for t, k, v, _ in sources.numbers(text)]
+
+        self.assertEqual(kinds("1.0–2.0 s"), [("1.0", "time", 1.0), ("2.0 s", "time", 2.0)])
+        self.assertEqual(kinds("from 1.0 to 2.0 s"), [("1.0", "time", 1.0), ("2.0 s", "time", 2.0)])
+        self.assertEqual(kinds("1.000-2.000 s"), [("1.000", "time", 1.0), ("2.000 s", "time", 2.0)])
+        self.assertEqual(
+            kinds("1.0 - 1.5 - 2.0 s"), [("1.0", "time", 1.0), ("1.5", "time", 1.5), ("2.0 s", "time", 2.0)]
+        )
+        self.assertEqual(kinds("40–60%"), [("40", "share", 0.4), ("60%", "share", 0.6)])
+        self.assertEqual(kinds("200 to 300 ms"), [("200", "time", 0.2), ("300 ms", "time", 0.3)])
+        self.assertEqual(kinds("0.5 to 0.7x"), [("0.5", "scale", 0.5), ("0.7x", "scale", 0.7)])
+        self.assertEqual(kinds("0.13 and 2.0 s"), [("0.13", "share", 0.13), ("2.0 s", "time", 2.0)])
+        self.assertEqual(kinds("1.0, 2.0 s"), [("1.0", "share", 1.0), ("2.0 s", "time", 2.0)])
+        self.assertEqual(kinds("1.0 s to 0.5"), [("1.0 s", "time", 1.0), ("0.5", "share", 0.5)])
+        values = [("time", "on", 1.0), ("time", "off", 2.0)]
+        self.assertEqual([sources.agrees(n, values, FRAME) for n in sources.numbers("1.0–2.0 s")], ["on", "off"])
 
     def test_agrees_within_a_frame_and_the_precision_written(self):
         values = [("time", "on", 2.333), ("db", "level", -12.4), ("count", "frames", 21), ("color", "fill", "#FF0000")]

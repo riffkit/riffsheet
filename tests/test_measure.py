@@ -232,8 +232,8 @@ class CaptionsAndFrames(unittest.TestCase):
         self.assertLess(dip["luma"][1], 40)
         self.assertFalse(flash["mix_of_neighbors"])
         summary = read(os.path.join(self.d, "summary.txt"))
-        self.assertIn("frame 2.500 #75 is lighter than both neighbors (a flash)", summary)
-        self.assertIn("frame 3.000 #90 is darker than both neighbors (a dip)", summary)
+        self.assertIn("frame 2.500 s #75 is lighter than both neighbors (a flash)", summary)
+        self.assertIn("frame 3.000 s #90 is darker than both neighbors (a dip)", summary)
 
     def test_flash_over_the_bars_is_no_cut_and_the_dip_into_the_pattern_is_a_fade(self):
         ix = index(self.d)
@@ -255,9 +255,9 @@ class CaptionsAndFrames(unittest.TestCase):
         self.assertEqual(ix["shots"][1]["inner_events"], ["E2"])
         summary = read(os.path.join(self.d, "summary.txt"))
         self.assertIn(
-            "in by fade 3.000–3.033, peak 3.033 [scdet]; frame 3.000 #90 is nearly one level all over", summary
+            "in by fade 3.000–3.033 s, peak 3.033 s [scdet]; frame 3.000 s #90 is nearly one level all over", summary
         )
-        self.assertIn("E2 2.500 flash 2.500 #75, 0.00 of the picture changed", summary)  # its own frame
+        self.assertIn("E2 2.500 s flash 2.500 s #75, 0.00 of the picture changed", summary)  # its own frame
         self.assertIsNone(ix["events"][1]["box"])
         self.assertGreaterEqual(ix["events"][2]["changed_across"], 0.5)  # the whole picture: another one
 
@@ -361,12 +361,13 @@ class FlashesAndFades(unittest.TestCase):
         self.assertEqual(ix["shots"][0]["inner_events"], ["E1"])
         summary = read(os.path.join(d, "summary.txt"))
         self.assertIn(
-            "E1 1.000 flash 1.000 #30, 0.00 of the picture changed from the frame before to the frame after", summary
+            "E1 1.000 s flash 1.000 s #30, 0.00 of the picture changed from the frame before to the frame after",
+            summary,
         )
         self.assertIn(
             "(the whole picture turns lighter and the same framing comes back: not a cut, no new shot)", summary
         )
-        self.assertIn("in by fade 1.967–2.000", summary)
+        self.assertIn("in by fade 1.967–2.000 s", summary)
         # the flash and the fade each land on a burst, counted on their own lines against their own chance
         sc = ix["sound_at_cuts"]
         self.assertEqual([(c["id"], c["kind"], bool(c["on"])) for c in sc["changes"]], [("E2", "fade", True)])
@@ -376,10 +377,10 @@ class FlashesAndFades(unittest.TestCase):
         self.assertIn("  1 of 1 fades land on a loudness peak or rise", summary)
         self.assertIn("  1 of 1 flashes land on a loudness peak or rise", summary)
         self.assertIn("(a flash or dip starts no shot)", summary)
-        self.assertIn("  E1 flash 1.000–1.033: on", summary)
+        self.assertIn("  E1 flash 1.000–1.033 s: on", summary)
         r = cs("build", d)
         ok(self, r)
-        self.assertIn("cuts at none; fades at 1.967; flashes at 1.000 (a flash or dip starts no shot)", r.stdout)
+        self.assertIn("cuts at none; fades at 1.967 s; flashes at 1.000 s (a flash or dip starts no shot)", r.stdout)
 
     def test_two_pictures_joined_by_a_white_frame_stay_two_shots(self):
         d = self.scan_of(self.white, "white between two pictures")

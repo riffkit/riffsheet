@@ -218,7 +218,7 @@ def cmd_color(a):
         if min(rm) > 8:
             gain = [g / v for v in rm]
     print(
-        f"color at {fmt_t(pts[i])} (#{i}), box {a.box} ({cw}x{ch} source px): main colors of the box's "
+        f"color at {fmt_t(pts[i])} s (#{i}), box {a.box} ({cw}x{ch} source px): main colors of the box's "
         f"pixels (share, measured RGB, name with hue in degrees, saturation, lightness; center = share of "
         f"that color's pixels in the box's inner quarter, which is 25% for a color spread evenly)."
     )

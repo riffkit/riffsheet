@@ -997,7 +997,7 @@ def move_words(mv):
         if abs(dy) >= MOVE_MIN / 2:
             parts.append(f"tilt {'up' if dy > 0 else 'down'} {abs(dy):.2f}")
         what = " and ".join(parts)
-    out = f"{what} {fmt_t(mv['from'])}-{fmt_t(mv['to'])}"
+    out = f"{what} {fmt_t(mv['from'])}-{fmt_t(mv['to'])} s"
     if mv.get("partly_across"):
         out += " (partly measured end to end across an unresolved stretch)"
     return out
@@ -1032,7 +1032,7 @@ def camera_words(cam, most=None):
         parts.append(
             "unresolved "
             + ", ".join(
-                f"{fmt_t(u['from'])}-{fmt_t(u['to'])}" + (" (measured across)" if u.get("measured_across") else "")
+                f"{fmt_t(u['from'])}-{fmt_t(u['to'])} s" + (" (measured across)" if u.get("measured_across") else "")
                 for u in cam["unresolved"]
             )
         )

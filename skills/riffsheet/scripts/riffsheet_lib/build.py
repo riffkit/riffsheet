@@ -354,8 +354,8 @@ class BuildState:
         4.000"), else each with its own word ("fade 4.250, cut 6.375"); `at` goes after each word."""
         ws = [self.cut_word.get(c, "cut") for c in times]
         if all(w == "cut" for w in ws):
-            return f"{word}{at} " + ", ".join(fmt_t(c) for c in times)
-        return ", ".join(f"{w}{at} {fmt_t(c)}" for w, c in zip(ws, times))
+            return f"{word}{at} " + ", ".join(f"{fmt_t(c)} s" for c in times)
+        return ", ".join(f"{w}{at} {fmt_t(c)} s" for w, c in zip(ws, times))
 
     def person_ids(self):
         return {e["id"] for e in self.ents if e["kind"] in ("person", "source_image")}
@@ -385,12 +385,12 @@ def sentence_pause_warnings(k, a_, ws):
 def line_fact(k, ws, pace, crossing, low, text, doubt, span):
     """The LINES row `build` prints for one spoken line."""
     return (
-        f"  vs{k} {fmt_t(ws[0]['start'])}–{fmt_t(ws[-1]['end'])} {pace['per_s']} {pace['unit']}/s "
+        f"  vs{k} {fmt_t(ws[0]['start'])}–{fmt_t(ws[-1]['end'])} s {pace['per_s']} {pace['unit']}/s "
         f"= {pace['band']}"
         + (f", {pace['trend']}" if pace["trend"] and pace["trend"] != "even" else "")
         + (f", pauses {pace['pauses_over_0_4s']}" if pace["pauses_over_0_4s"] else "")
         + (
-            f", crosses {crossing}: its [voice:vs{k}] goes in the segment holding {fmt_t(ws[0]['start'])}, "
+            f", crosses {crossing}: its [voice:vs{k}] goes in the segment holding {fmt_t(ws[0]['start'])} s, "
             "where it starts"
             if crossing
             else ""
@@ -823,7 +823,7 @@ def caption_lines(e, trim):
 
     fill = val("color") if "color" in p_ else ("white" if ms.get("fill") else "-")
     return [
-        f"  {e['id']}: {e['time_range'][0]:.3f}–{e['time_range'][1]:.3f} y {val('position_y_ratio')} "
+        f"  {e['id']}: {e['time_range'][0]:.3f}–{e['time_range'][1]:.3f} s y {val('position_y_ratio')} "
         f"size {val('approximate_size')} fill {fill} outline {val('outline_color')} "
         f"box {val('box_color')} cue {val('cue_max_words')} "
         f"[{ms.get('states_measured')}/{ms.get('states')} states measured"
@@ -1753,10 +1753,10 @@ def changes_line(idx):
     for e in idx["events"]:
         if e["kind"] in FLASHES:
             at.setdefault(e["kind"], []).append(e["t"])
-    out = "cuts at " + (", ".join(fmt_t(c) for c in at.get("cut", [])) or "none")
+    out = "cuts at " + (", ".join(f"{fmt_t(c)} s" for c in at.get("cut", [])) or "none")
     for k in ("fade", "dissolve") + FLASHES:
         if at.get(k):
-            out += f"; {PLURALS[k]} at " + ", ".join(fmt_t(c) for c in at[k])
+            out += f"; {PLURALS[k]} at " + ", ".join(f"{fmt_t(c)} s" for c in at[k])
     return out + (" (a flash or dip starts no shot)" if any(at.get(k) for k in FLASHES) else "")
 
 
@@ -1812,7 +1812,7 @@ def build_sheet(d, idx, words, cuts):
                         parts.append(f"✂{fmt_t(c)}")
                 q = "?" if w.get("prob") is not None and w["prob"] < LOW_PROB else ""
                 parts.append(f"{i}:{w['word']}{q}@{w['start']:.2f}")
-            print(f" L{ln['i']} {fmt_t(words[idxs[0]]['start'])}–{fmt_t(words[idxs[-1]]['end'])}  " + " ".join(parts))
+            print(f" L{ln['i']} {fmt_t(words[idxs[0]]['start'])}–{fmt_t(words[idxs[-1]]['end'])} s  " + " ".join(parts))
             doubt = speech_doubt(ln, tm)
             if doubt:
                 print(
@@ -1845,7 +1845,7 @@ def build_sheet(d, idx, words, cuts):
     for sh in idx["shots"]:
         if sh.get("still_share") is not None:
             print(
-                f"  {sh['id']} {fmt_t(sh['start'])}–{fmt_t(sh['end'])} "
+                f"  {sh['id']} {fmt_t(sh['start'])}–{fmt_t(sh['end'])} s "
                 f"still {sh['still_share']} ({sh['camera_measure']})"
             )
     for line in sheet_ledger_lines(d):
@@ -1879,6 +1879,6 @@ def sheet_ledger_lines(d):
     ]
     for it in items:
         a, b = it["time"]
-        when = fmt_t(a) if a == b else f"{fmt_t(a)}–{fmt_t(b)}"
-        out.append(f"  {it['id']:<14} {when:<13} {it['summary']}")
+        when = f"{fmt_t(a)} s" if a == b else f"{fmt_t(a)}–{fmt_t(b)} s"
+        out.append(f"  {it['id']:<14} {when:<15} {it['summary']}")
     return out + [SOURCE_MARKS_NOTE]
