@@ -596,13 +596,13 @@ class FramesGiven(riffsheet_lib.text.RegionStates):
         t, n_px = riffsheet_lib.text, self.AW * self.AH
         self.aw, self.ah, self.n_px, self.G = self.AW, self.AH, n_px, self.frames
         size, cols, rows = t.CELL, self.AW // t.CELL, self.AH // t.CELL
-        self.nc = cols * rows
+        self.n_cells = cols * rows
         dif = [bytes(n_px)]
         dif += [bytes(abs(p - q) for p, q in zip(a, b)) for a, b in zip(self.frames, self.frames[1:])]
         self.cel = []
         for d in dif:
             cells = []
-            for cell in range(self.nc):
+            for cell in range(self.n_cells):
                 top, left = divmod(cell, cols)
                 starts = [(top * size + k) * self.AW + left * size for k in range(size)]
                 cells.append(sum(sum(d[i : i + size]) for i in starts) / size**2 / 255)
