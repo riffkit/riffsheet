@@ -464,6 +464,13 @@ class Numbers(unittest.TestCase):
         self.assertEqual(
             [t for t, *_ in sources.numbers("from 2.3–3.0 s, 2.3-3.0 s")], ["2.3", "3.0 s", "2.3", "3.0 s"]
         )
+        # the box in a default name, and an id's range, are part of the name; a range of numbers is two numbers
+        summary = "track_0.20_7.30_25-40-75-54: 1.000-1.500 s move, 15 frames"
+        self.assertEqual([t for t, *_ in sources.numbers(summary)], ["1.000", "1.500 s", "15 frames"])
+        self.assertEqual(sources.numbers("move:track_0.20_7.30_25-40-75-54:1, loud:3-9, color_5.00_13-17-31-24"), [])
+        self.assertEqual(
+            [t for t, *_ in sources.numbers("frames 10-12, 00:02.0-00:03.0")], ["10", "12", "00:02.0", "00:03.0"]
+        )
         # a zoom as the scan prints it (pushed in 1.56x) is a scale; a size such as 4x4 is a name
         self.assertEqual(
             [(t, k, v) for t, k, v, *_ in sources.numbers("pushed in 1.56x, a 4x4 grid, 1080x1920")],
