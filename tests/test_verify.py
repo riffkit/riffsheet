@@ -63,6 +63,31 @@ class Statements(unittest.TestCase):
         self.assertEqual(texts(got), [("She smiles.", "seen:shot_01"), ("Then she waves.", None)])
         self.assertNotIn("sentence", got[0])
 
+    def test_a_sentence_that_says_more_than_its_marks_is_a_claim(self):
+        """A sentence with four words or more outside its marks states something no mark covers: it is a claim,
+        whole, before its marks, which stay claims of their own; words that only join marks do not make one. The
+        words are counted, never read."""
+        got = sources.statements(
+            "Then {she smiles|seen:shot_01} and {waves|seen:shot_02}. "
+            "{She smiles|seen:shot_01} while the crowd behind her cheers. [image:P1] {waves|?} at the door.",
+            True,
+        )
+        self.assertEqual(
+            texts(got),
+            [
+                ("she smiles", "seen:shot_01"),
+                ("waves", "seen:shot_02"),
+                ("She smiles while the crowd behind her cheers.", None),
+                ("She smiles", "seen:shot_01"),
+                ("[image:P1] waves at the door.", None),
+                ("waves", "?"),
+            ],
+        )
+        self.assertEqual(
+            [[(m["text"], m["source"]) for m in c.get("marks") or []] for c in got if c["source"] is None],
+            [[("She smiles", "seen:shot_01")], [("waves", "?")]],
+        )
+
     def test_outside_prose_only_marked_statements_are_claims(self):
         self.assertEqual(texts(sources.statements("A woman. She {wears a cap|?}.", False)), [("wears a cap", "?")])
 
@@ -203,21 +228,22 @@ class Verify(unittest.TestCase):
                 ("c3", s1, "A test pattern plays.", None, [0.0, 2.0]),
                 ("c4", s1, "A tone sounds under the bars", "inferred:sound:1", [0.0, 2.0]),
                 ("c5", s1, "the cut lands at 00:02.0", "measured:cut:1", [0.0, 2.0]),
-                ("c6", s2, "table", f"seen:{self.zoom}@3", [2.0, 4.0]),
-                ("c7", s2, "hold still", "seen:moves", [2.0, 4.0]),
-                ("c8", s2, "HELLO pops in", f"inferred:state:cap:{hello},{self.move}", [2.0, 4.0]),
-                ("c9", s2, "The voice says hello world [voice:vs1].", None, [2.0, 4.0]),
-                ("c10", s3, "Cells swarm while a red block shows.", None, [4.0, 6.0]),
-                ("c11", s3, "A bell rings", "heard:whole", [4.0, 6.0]),
-                ("c12", s3, "Nothing moves at 00:05.0", "own:the overview, by eye", [4.0, 6.0]),
-                ("c13", s3, "A logo shows", "seen:zoom_9.99_none", [4.0, 6.0]),
-                ("c14", s3, "The block is red", f"seen:{self.own}", [4.0, 6.0]),
-                ("c15", "report swappable[0]", "the tone", "?", [0.0, 6.0]),
+                ("c6", s2, "Bars stand on a table.", None, [2.0, 4.0]),
+                ("c7", s2, "table", f"seen:{self.zoom}@3", [2.0, 4.0]),
+                ("c8", s2, "hold still", "seen:moves", [2.0, 4.0]),
+                ("c9", s2, "HELLO pops in", f"inferred:state:cap:{hello},{self.move}", [2.0, 4.0]),
+                ("c10", s2, "The voice says hello world [voice:vs1].", None, [2.0, 4.0]),
+                ("c11", s3, "Cells swarm while a red block shows.", None, [4.0, 6.0]),
+                ("c12", s3, "A bell rings", "heard:whole", [4.0, 6.0]),
+                ("c13", s3, "Nothing moves at 00:05.0", "own:the overview, by eye", [4.0, 6.0]),
+                ("c14", s3, "A logo shows", "seen:zoom_9.99_none", [4.0, 6.0]),
+                ("c15", s3, "The block is red", f"seen:{self.own}", [4.0, 6.0]),
+                ("c16", "report swappable[0]", "the tone", "?", [0.0, 6.0]),
             ],
         )
         self.assertFalse([k for c in claims for k in c if k.startswith("_")])
         c = {x["claim"]: x for x in claims}
-        self.assertEqual(c["c6"]["at"], 3.0)
+        self.assertEqual(c["c7"]["at"], 3.0)
         self.assertEqual(c["c4"]["sentence"], "A tone sounds under the bars; the cut lands at 00:02.0.")
 
         def pack(cid, k=0):
@@ -226,18 +252,23 @@ class Verify(unittest.TestCase):
         # a cited view goes in the pack as it is
         for cid, src in (
             ("c2", os.path.join(self.d, "shots", "shot_03.jpg")),
-            ("c6", os.path.join(self.d, "look", self.zoom + ".jpg")),
-            ("c7", os.path.join(self.d, "look", "moves.jpg")),
-            ("c14", self.own),
+            ("c7", os.path.join(self.d, "look", self.zoom + ".jpg")),
+            ("c8", os.path.join(self.d, "look", "moves.jpg")),
+            ("c15", self.own),
         ):
             self.assertEqual(len(c[cid]["pack"]), 1, c[cid])
             with open(pack(cid), "rb") as a, open(src, "rb") as b:
                 self.assertEqual(a.read(), b.read(), cid)
-        self.assertEqual(c["c14"]["pack"], ["packs/my frame.jpg"])
+        self.assertEqual(c["c15"]["pack"], ["packs/my frame.jpg"])
         # a movement `track` measured: its evidence sheet, with the items it cites as measured
-        self.assertEqual(c["c8"]["pack"], ["packs/hello.jpg"])
-        self.assertEqual([x["id"] for x in c["c8"]["cites"]], [f"state:cap:{hello}", self.move])
-        self.assertEqual(c["c8"]["cites"][1]["summary"], self.ledger[self.move]["summary"])
+        self.assertEqual(c["c9"]["pack"], ["packs/hello.jpg"])
+        self.assertEqual([x["id"] for x in c["c9"]["cites"]], [f"state:cap:{hello}", self.move])
+        self.assertEqual(c["c9"]["cites"][1]["summary"], self.ledger[self.move]["summary"])
+        # a sentence that says more than its mark: whole, with the mark's evidence and frames over its stretch
+        self.assertEqual(c["c6"]["marked"], [{"text": "table", "source": f"seen:{self.zoom}@3"}])
+        self.assertEqual(c["c6"]["pack"][0], c["c7"]["pack"][0])
+        self.assertTrue(c["c6"]["pack"][1].startswith("packs/frames"), c["c6"])
+        self.assertTrue(c["c6"]["moments"])
         # a measured statement: what it cites, as text (its summary and every value measured), no picture, so the
         # verifier checks the words against the measurement
         self.assertEqual(c["c5"]["pack"], ["packs/measured_cut_1.txt"])
@@ -262,12 +293,12 @@ class Verify(unittest.TestCase):
         self.assertEqual([x["id"] for x in nums["sound_windows"]], ["sound:1", "sound:2", "sound:3"])
         self.assertEqual([x["word"] for x in nums["words_recognized"]], ["hello"])
         # a heard: clip that listen did not cut: the statement's own stretch, and a note saying so
-        self.assertEqual(c["c11"]["pack"][0], "packs/sound_04.00_06.00.wav")
-        self.assertIn("'whole' is not one `listen` cut", c["c11"]["note"])
-        self.assertIn("'zoom_9.99_none' is not in the scan folder", c["c13"]["note"])
+        self.assertEqual(c["c12"]["pack"][0], "packs/sound_04.00_06.00.wav")
+        self.assertIn("'whole' is not one `listen` cut", c["c12"]["note"])
+        self.assertIn("'zoom_9.99_none' is not in the scan folder", c["c14"]["note"])
         # every other claim: a few frames over its stretch, on sheets shared between claims
-        framed = [x for x in claims if "moments" in x]
-        self.assertEqual([x["claim"] for x in framed], ["c1", "c3", "c9", "c10", "c12", "c13", "c15"])
+        framed = [x for x in claims if "moments" in x and not x.get("marked")]
+        self.assertEqual([x["claim"] for x in framed], ["c1", "c3", "c10", "c11", "c13", "c14", "c16"])
         for x in framed:
             self.assertTrue(1 <= len(x["moments"]) <= verify.PACK_MOMENTS, x)
             self.assertTrue(all(x["time"][0] <= t < x["time"][1] for t in x["moments"]), x)
@@ -283,12 +314,16 @@ class Verify(unittest.TestCase):
             sorted({os.path.basename(p) for x in claims for p in x["pack"]}),
         )
         guide = read(os.path.join(v, "README.md"))
-        self.assertIn("15 statements", guide)
+        self.assertIn("16 statements", guide)
         self.assertIn("answers.json", guide)
         self.assertNotIn(self.d, guide)
-        self.assertIn("verify: 15 claim(s) in", r.stdout)
-        self.assertIn("1 measured statement(s), 11 other marked statement(s), 3 sentence(s) of prose", r.stdout)
-        self.assertIn(f"NOTE c13 ({s3})", r.stdout)
+        self.assertIn("verify: 16 claim(s) in", r.stdout)
+        self.assertIn(
+            "1 measured statement(s), 11 other marked statement(s), 1 sentence(s) that say more than their marks, 3 "
+            "sentence(s) of prose",
+            r.stdout,
+        )
+        self.assertIn(f"NOTE c14 ({s3})", r.stdout)
 
     def test_each_run_starts_the_folder_afresh(self):
         j = judgment("Bars stand still.", *self.ids)
@@ -316,7 +351,9 @@ class Verify(unittest.TestCase):
             texts(claims),
             [
                 ("A test pattern plays; a hard cut at 00:02.0.", None),
+                ("Bars stand on a table.", None),
                 ("table", "seen:shot_02"),
+                ("They sit on a bench.", None),
                 ("bench", "?"),
                 ("The voice says hello world [voice:vs1]; a hard cut at 00:04.0.", None),
                 ("Cells swarm while a red block shows.", None),
@@ -326,9 +363,9 @@ class Verify(unittest.TestCase):
             json.dump(
                 [
                     {"claim": "c1", "verdict": "refuted", "saw": "a still card, not a pattern that plays"},
-                    {"claim": "c2", "verdict": "confirmed", "saw": ""},
                     {"claim": "c3", "verdict": "confirmed", "saw": ""},
-                    {"claim": "c4", "verdict": "cannot_tell", "saw": "no sound in the pack"},
+                    {"claim": "c5", "verdict": "confirmed", "saw": ""},
+                    {"claim": "c6", "verdict": "cannot_tell", "saw": "no sound in the pack"},
                 ],
                 f,
             )
@@ -340,12 +377,13 @@ class Verify(unittest.TestCase):
         ver = A["_local"]["verification"]
         self.assertEqual(
             {k: ver[k] for k in ("state", "statements", "confirmed", "uncertain", "refuted", "unchecked")},
-            {"state": "ran", "statements": 5, "confirmed": 2, "uncertain": 1, "refuted": 1, "unchecked": 1},
+            {"state": "ran", "statements": 7, "confirmed": 2, "uncertain": 1, "refuted": 1, "unchecked": 3},
         )
         self.assertEqual(
-            [x["verdict"] for x in ver["claims"]], ["refuted", "confirmed", "confirmed", "cannot_tell", "unchecked"]
+            [x["verdict"] for x in ver["claims"]],
+            ["refuted", "unchecked", "confirmed", "unchecked", "confirmed", "cannot_tell", "unchecked"],
         )
-        self.assertEqual(ver["claims"][4]["why"], verify.NO_ANSWER)
+        self.assertEqual(ver["claims"][6]["why"], verify.NO_ANSWER)
         # refuted: an open check, with what the verifier saw
         refuted_ = [p for p in A["_local"]["checks"] if p.startswith("REFUTED")]
         self.assertEqual(len(refuted_), 1)
@@ -354,14 +392,14 @@ class Verify(unittest.TestCase):
         self.assertIn("VERIFICATION (", r.stdout)
         # could not tell: it goes out uncertain; the {bench|?} the verifier confirmed no longer does
         unc = A["_prose_segments"][1]["claims"]["uncertain"]
-        self.assertEqual(unc, [sources.COULD_NOT_TELL + claims[3]["text"]])
+        self.assertEqual(unc, [sources.COULD_NOT_TELL + claims[5]["text"]])
         md = read(os.path.join(out, "riffsheet.md"))
         lines = md.splitlines()
         self.assertEqual(lines[0], "# main clip")
         self.assertEqual(
             lines[2],
-            "**Verification.** 5 statements given to an independent verifier: 2 confirmed, 1 refuted (under Open "
-            "checks), 1 uncertain (the verifier could not tell), 1 not checked (no answer).",
+            "**Verification.** 7 statements given to an independent verifier: 2 confirmed, 1 refuted (under Open "
+            "checks), 1 uncertain (the verifier could not tell), 3 not checked (no answer).",
         )
         self.assertIn("a still card, not a pattern that plays", md[md.index("## Open checks") :])
         self.assertIn("could not tell: The voice says", md[md.index("## Marked uncertain") :])
@@ -372,11 +410,11 @@ class Verify(unittest.TestCase):
         r = cs("build", self.d, "--judgment", self.write("verify build", j), "--verified", v, "--out", out)
         ok(self, r)
         ver = json.loads(read(os.path.join(out, "riffsheet.json")))["_local"]["verification"]
-        self.assertEqual((ver["confirmed"], ver["refuted"], ver["uncertain"], ver["unchecked"]), (2, 1, 0, 2))
+        self.assertEqual((ver["confirmed"], ver["refuted"], ver["uncertain"], ver["unchecked"]), (2, 1, 0, 4))
         self.assertEqual(
             read(os.path.join(out, "riffsheet.md")).splitlines()[2],
-            "**Verification.** 5 statements given to an independent verifier: 2 confirmed, 1 refuted (under Open "
-            f"checks), 0 uncertain (the verifier could not tell), 2 not checked (1 {verify.CHANGED}, 1 no answer).",
+            "**Verification.** 7 statements given to an independent verifier: 2 confirmed, 1 refuted (under Open "
+            f"checks), 0 uncertain (the verifier could not tell), 4 not checked (3 no answer, 1 {verify.CHANGED}).",
         )
 
         # without --verified nothing is verified, a {words|?} statement goes out uncertain, and riffsheet.md says
@@ -386,11 +424,11 @@ class Verify(unittest.TestCase):
         self.assertIn("VERIFICATION: not run", r.stdout)
         A = json.loads(read(os.path.join(out, "riffsheet.json")))
         self.assertEqual(A["_local"]["verification"]["state"], "not_run")
-        self.assertEqual(A["_local"]["verification"]["unchecked"], 5)
+        self.assertEqual(A["_local"]["verification"]["unchecked"], 7)
         self.assertEqual(A["_prose_segments"][1]["claims"]["uncertain"], [sources.MARKED_UNCERTAIN + "bench"])
         self.assertEqual(
             read(os.path.join(out, "riffsheet.md")).splitlines()[2],
-            "**Verification.** Did not run: none of its 5 statements was given to an independent verifier. The "
+            "**Verification.** Did not run: none of its 7 statements was given to an independent verifier. The "
             "statements below are the agent's, checked only by the tool's own checks (Open checks lists what those "
             "found).",
         )

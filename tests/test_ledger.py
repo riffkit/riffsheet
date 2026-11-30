@@ -276,9 +276,14 @@ class Claims(unittest.TestCase):
         src, unc = self.take()
         self.assertEqual(
             [(c["claim"], c["text"], c["source"], c["time"]) for c in src.claims],
-            [("c1", "red", "?", [2.0, 4.0]), ("c2", "sits", "?", [2.0, 4.0]),
-             ("c3", "Steam rises", "own:a slowed copy", [2.0, 4.0]), ("c4", "The end.", None, [2.0, 4.0])],
+            [("c1", "red", "?", [2.0, 4.0]),
+             ("c2", "It sits on a table.", None, [2.0, 4.0]),  # "on a table" rests on no mark: the whole sentence
+             ("c3", "sits", "?", [2.0, 4.0]),
+             ("c4", "Steam rises", "own:a slowed copy", [2.0, 4.0]), ("c5", "The end.", None, [2.0, 4.0])],
         )  # fmt: skip
+        self.assertEqual(src.claims[1]["marked"], [{"text": "sits", "source": "?"}])
+        self.assertEqual(src.claims[1]["_marks"], [("uncertain", [])])
+        self.assertNotIn("marked", src.claims[0])  # "A mug." says nothing beside its mark: four words are needed
         self.assertEqual(unc, [sources.MARKED_UNCERTAIN + "red", sources.MARKED_UNCERTAIN + "sits"])
         said = {
             "red": ("confirmed", "", ""),  # a {words|?} the verifier confirmed: no uncertain note

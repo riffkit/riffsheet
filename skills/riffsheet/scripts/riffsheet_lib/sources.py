@@ -17,7 +17,8 @@ recorded as passed, failed or not run (with why): a check that did not run is ne
 
 Taking the marks out also records the statements an independent verifier is given (`verify`): each marked statement
 (a measured one too: whether its words say what the numbers say, the direction and the quantity, is the verifier's
-to check), and each sentence of prose with no mark (the prose split after `.`, `?` or `!` and white space).
+to check), each sentence of prose with no mark (the prose split after `.`, `?` or `!` and white space), and each
+sentence of prose with UNMARKED_WORDS words or more outside its marks, whole.
 With a verifier's answers (`build --verified`), each statement's verdict decides how it goes out: a refuted one is
 an open check, one it could not tell goes out uncertain, a {words|?} one it confirmed goes out without its note."""
 
@@ -37,6 +38,10 @@ COULD_NOT_TELL = "the verifier could not tell: "  # the note a statement the ver
 STATEMENT_NOTES = (MARKED_UNCERTAIN, COULD_NOT_TELL)  # notes about one statement, not about a whole entity
 NOT_GIVEN = "not given to a verifier"  # why a statement is unchecked when build has no verifier's answers
 MAX_MARK_WORDS = 40  # a mark wraps one statement, not a paragraph
+# a sentence of prose with this many words or more outside its marks states something of its own (more than the
+# words that join its marked statements: "and", "while", "then, as"), which no mark covers: it is a claim, whole.
+# Told by how many words there are, never by which words they are; a marker such as [image:P1] counts as one
+UNMARKED_WORDS = 4
 EDGE_TOL_S = 0.05  # a moment this close outside a statement's stretch still counts as inside it
 IMAGE_TYPES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
 COLOR_TOL = 40  # a written #RRGGBB agrees with a measured color within this many levels in each channel
@@ -134,8 +139,9 @@ def split_marks(text):
 
 def statements(text, prose):
     """The statements of one piece of judgment text an independent verifier is given, in the order written: each
-    marked statement, and, in prose, each sentence that holds no mark. Each is {"text", "source" (source_text;
-    None for a sentence with no mark), "raw" (the text after the mark's bar), "sentence" (for a marked statement,
+    marked statement, and, in prose, each sentence that holds no mark or that has UNMARKED_WORDS words or more
+    outside its marks (it is given whole, with its marks listed under "marks"). Each is {"text", "source"
+    (source_text; None for a sentence), "raw" (the text after the mark's bar), "sentence" (for a marked statement,
     the sentence it stands in, when that holds more)}. A measured statement is given too: build compares its
     numbers with the measurements, and the verifier its words with what was measured."""
     plain, marks, sents = split_marks(text)
@@ -150,8 +156,20 @@ def statements(text, prose):
         items.append((a, c))
     if prose:
         for a, b in sents:
-            if not any(x < b and y > a for x, y, _, _ in marks) and re.search(r"\w", plain[a:b]):
+            inside = [(x, y, words, raw) for x, y, words, raw in marks if x < b and y > a]
+            if not re.search(r"\w", plain[a:b]):
+                continue
+            if not inside:
                 items.append((a, {"text": squeeze(plain[a:b]), "source": None, "raw": None}))
+                continue
+            rest, pos = [], a
+            for x, y, _, _ in inside:
+                rest.append(plain[pos:x])
+                pos = max(pos, y)
+            rest.append(plain[pos:b])
+            if len([w for w in " ".join(rest).split() if re.search(r"[^\W_]", w)]) >= UNMARKED_WORDS:
+                marks_in = [{"text": words, "source": source_text(raw), "raw": raw} for _, _, words, raw in inside]
+                items.append((a - 0.5, {"text": squeeze(plain[a:b]), "source": None, "raw": None, "marks": marks_in}))
     return [c for _, c in sorted(items, key=lambda x: x[0])]
 
 
@@ -313,6 +331,7 @@ class Sources:
         an open check; could not tell sends it out uncertain; a {words|?} statement goes out uncertain (one note)
         unless the verifier confirmed it."""
         raw = c.pop("raw")
+        marks = c.pop("marks", None)
         src = parse_source(raw) if raw is not None else None
         claim = {"claim": f"c{len(self.claims) + 1}", **c, "where": where, "time": span}
         if src and src["source"] == "seen":
@@ -321,6 +340,9 @@ class Sources:
                 claim["at"] = at
         claim["_kind"] = src["source"] if src else None
         claim["_refs"] = src["refs"] if src else []
+        if marks:  # a sentence that states something beside its marks: given whole, with what each mark rests on
+            claim["marked"] = [{"text": m["text"], "source": m["source"]} for m in marks]
+            claim["_marks"] = [(parse_source(m["raw"])["source"], parse_source(m["raw"])["refs"]) for m in marks]
         verdict, saw, why = self.answers.verdict(claim) if self.answers else ("unchecked", "", NOT_GIVEN)
         claim["_verdict"], claim["_saw"], claim["_why"] = verdict, saw, why
         self.claims.append(claim)

@@ -5,7 +5,8 @@ answers (V/answers.json).
 The statements are the ones `build` records as it takes the source marks out of the judgment (sources.Sources.take):
 each marked statement (`{words|measured:ID}`, `{words|seen:VIEW}`, the older `{words|VIEW}`,
 `{words|inferred:ID,VIEW}`, `{words|heard:CLIP}`, `{words|own:WHAT}`, `{words|?}`), wherever marks are allowed, and
-each sentence of segment prose with no mark in it. `verify` runs build's stages on the judgment to get them, so a
+each sentence of segment prose with no mark in it or with words of its own beside its marks (sources.UNMARKED_WORDS),
+given whole. `verify` runs build's stages on the judgment to get them, so a
 verifier is given exactly the statements, words, sources and times `build` matches its answers to. `build` compares
 a `measured` statement's numbers with the measurements; the verifier checks its words against them (the direction,
 which quantity, the times), from the measurements given as text.
@@ -43,7 +44,20 @@ SOUND_PAD_S = 0.5  # a cited sound item's window is heard with this much before 
 VERDICTS = ("confirmed", "refuted", "cannot_tell")
 WORST_FIRST = ("refuted", "cannot_tell", "confirmed")  # two answers to one claim: the less favorable one counts
 WRITTEN = ("claims.json", "answers.json", "README.md", "packs")  # what a verify folder holds; a new run removes it
-CLAIM_KEYS = ("claim", "text", "sentence", "where", "source", "time", "at", "cites", "pack", "moments", "note")
+CLAIM_KEYS = (
+    "claim",
+    "text",
+    "sentence",
+    "where",
+    "source",
+    "marked",
+    "time",
+    "at",
+    "cites",
+    "pack",
+    "moments",
+    "note",
+)
 NO_ANSWER, CHANGED = "no answer", "changed after it was given to the verifier"
 COUNTS = ("confirmed", "uncertain", "refuted", "unchecked")  # how each statement goes out, counted
 COUNTED_AS = {"cannot_tell": "uncertain"}  # a statement the verifier could not tell goes out uncertain
@@ -207,118 +221,80 @@ def gather(s, claims, v):
     """Fill in each claim's evidence: `cites` (the ledger items, sound windows and color measurements it names, as
     measured), `pack` (the files to check it on) and `note` (what could not be given, and why). Views, ids and clips
     are found as `build` finds them (s.src: sources.Sources). A measured statement's pack is what it cites, as text:
-    each measurement's summary and every value measured (measured_text), no picture."""
+    each measurement's summary and every value measured (measured_text), no picture. A sentence that states
+    something of its own beside its marks gets the evidence of each of its marks and frames over its stretch."""
     d, idx, pts = s.d, s.idx, s.pts
     sounds = sound_items(d)
     clips = listen_clips(d)
     P = Packs(d, idx, pts, s.words, v)
     has_audio = idx["facts"].get("has_audio")
     for ci, c in enumerate(claims):
-        kind, refs = c["_kind"], c["_refs"]
-        if kind == "measured":
-            measured_pack(s, P, c, refs)
-            continue
-        pics, cited, windows, notes = [], [], [], []
-        sound = kind == "heard"
-        for r in refs if kind in ("seen", "inferred", "heard") else []:
-            if kind == "heard" or clip_name(r) in clips or SOUND_WINDOW_RE.fullmatch(clip_name(r)):
-                span = clips.get(clip_name(r))
-                m = SOUND_WINDOW_RE.fullmatch(clip_name(r))
-                if span is None and m:
-                    span = [float(m.group(1)), float(m.group(2))]
-                if span is None:
-                    notes.append(f"the cited sound clip '{r}' is not one `listen` cut in this scan")
+        mixed = bool(c.get("_marks"))
+        texts, pics, cited, windows, notes = [], [], [], [], []
+        sound = False
+        for kind, refs in c["_marks"] if mixed else [(c["_kind"], c["_refs"])]:
+            if kind == "measured":
+                got = measured_files(s, P, refs)
+                cited += got[0]
+                texts += got[1]
+                notes += got[2]
+                continue
+            sound = sound or kind == "heard"
+            for r in refs if kind in ("seen", "inferred", "heard") else []:
+                if kind == "heard" or clip_name(r) in clips or SOUND_WINDOW_RE.fullmatch(clip_name(r)):
+                    span = clips.get(clip_name(r))
+                    m = SOUND_WINDOW_RE.fullmatch(clip_name(r))
+                    if span is None and m:
+                        span = [float(m.group(1)), float(m.group(2))]
+                    if span is None:
+                        notes.append(f"the cited sound clip '{r}' is not one `listen` cut in this scan")
+                    else:
+                        windows.append(span)
+                    sound = True
+                    continue
+                ids = expand(r, s.src.items) if kind == "inferred" else []
+                for iid in ids:
+                    it = s.src.items[iid]
+                    cited.append({k: it[k] for k in ("id", "kind", "time", "summary") if k in it})
+                    if iid in sounds:
+                        cited[-1]["measured"] = sounds[iid]
+                    sound = sound or iid.startswith(SOUND_ID_PREFIXES)
+                    if it.get("kind") == "move":
+                        pics += [P.view(x) for x in track_sheets(d, iid)]
+                if ids:
+                    continue
+                if kind == "inferred" and r in s.src.colors:
+                    col = s.src.colors[r]
+                    cited.append(
+                        {
+                            "id": r,
+                            "kind": "color",
+                            "time": [col["t"], col["t"]],
+                            "measured": {label: x for _, label, x in col["values"]},
+                        }
+                    )
+                    continue
+                view, _ = s.src.view(r)
+                if view:
+                    pics.append(P.view(view["image"] if view.get("own") else os.path.join(d, view["image"])))
+                elif kind == "seen":
+                    notes.append(f"the cited view '{r}' is not in the scan folder; frames over the stretch instead")
                 else:
-                    windows.append(span)
-                sound = True
-                continue
-            ids = expand(r, s.src.items) if kind == "inferred" else []
-            for iid in ids:
-                it = s.src.items[iid]
-                cited.append({k: it[k] for k in ("id", "kind", "time", "summary") if k in it})
-                if iid in sounds:
-                    cited[-1]["measured"] = sounds[iid]
-                sound = sound or iid.startswith(SOUND_ID_PREFIXES)
-                if it.get("kind") == "move":
-                    pics += [P.view(x) for x in track_sheets(d, iid)]
-            if ids:
-                continue
-            if kind == "inferred" and r in s.src.colors:
-                col = s.src.colors[r]
-                cited.append(
-                    {
-                        "id": r,
-                        "kind": "color",
-                        "time": [col["t"], col["t"]],
-                        "measured": {label: x for _, label, x in col["values"]},
-                    }
-                )
-                continue
-            view, _ = s.src.view(r)
-            if view:
-                pics.append(P.view(view["image"] if view.get("own") else os.path.join(d, view["image"])))
-            elif kind == "seen":
-                notes.append(f"the cited view '{r}' is not in the scan folder; frames over the stretch instead")
-            else:
-                notes.append(f"'{r}' is neither an item of the scan's ledger nor a view of this scan")
+                    notes.append(f"'{r}' is neither an item of the scan's ledger nor a view of this scan")
         if cited:
             c["cites"] = cited
-        c["pack"] = list(dict.fromkeys(pics))
+        c["pack"] = list(dict.fromkeys(texts + pics))
         if sound:
             if not has_audio:
                 notes.append("the video has no audio track")
             else:
                 c["pack"] += P.sound(*sound_window(c, cited, windows, P.dur), sounds)
-        elif not pics:
+        if mixed or not (sound or pics or texts):
             P.frames[ci] = moments(idx, pts, c["time"][0], c["time"][-1])
         if notes:
-            c["note"] = "; ".join(notes)
+            c["note"] = "; ".join(dict.fromkeys(notes))
     imgs = P.sheets(claims)
     return imgs, P
-
-
-UNITS = {"time": " s", "db": " dB", "scale": "x", "rate": " per second"}  # how a value of each kind is written
-VALUES_HEAD = (
-    "Measured values (times in seconds, levels in dB, shares as fractions of the frame's width or height or of a "
-    "whole, scales as how many times as large; right and down are positive):"
-)
-
-
-def measured_text(head, summary, values):
-    """One measurement as the verifier reads it: what it is, its summary, and each value measured with its unit."""
-    lines = [head] + ([summary] if summary else []) + [VALUES_HEAD]
-    for k, label, x in values:
-        lines.append(f"  {label}: " + (x if k == "color" else f"{x:g}{UNITS.get(k, '')}"))
-    return "\n".join(lines) + "\n"
-
-
-def measured_pack(s, P, c, refs):
-    """A measured statement's evidence: for each ledger item (each item of a range) and `color` measurement it
-    cites, a text file in the pack with its summary and every value measured, the numbers build compared the words
-    with; nothing else."""
-    cited, notes = [], []
-    c["pack"] = []
-    for r in refs:
-        ids = expand(r, s.src.items)
-        for iid in ids:
-            it = s.src.items[iid]
-            cited.append({k: it[k] for k in ("id", "kind", "time", "summary") if k in it})
-            a, b = it["time"]
-            head = f"{iid} ({it['kind']}), " + (f"{fmt_t(a)} s" if a == b else f"{fmt_t(a)}-{fmt_t(b)} s")
-            c["pack"].append(P.text(iid, measured_text(head, it.get("summary"), s.src.values(it))))
-        if ids:
-            continue
-        if r in s.src.colors:
-            col = s.src.colors[r]
-            cited.append({"id": r, "kind": "color", "time": [col["t"], col["t"]]})
-            head = f"{r} (a `color` measurement), at {fmt_t(col['t'])} s"
-            c["pack"].append(P.text(r, measured_text(head, None, col["values"])))
-        else:
-            notes.append(f"'{r}' is neither an item of the scan's ledger nor a `color` measurement of this scan")
-    if cited:
-        c["cites"] = cited
-    if notes:
-        c["note"] = "; ".join(notes)
 
 
 def sound_window(c, cited, windows, dur):
@@ -339,6 +315,46 @@ def sound_window(c, cited, windows, dur):
         m = (a + b) / 2
         a, b = max(0.0, m - SOUND_PAD_S), min(dur, m + SOUND_PAD_S)
     return round(a, 2), round(b, 2)
+
+
+UNITS = {"time": " s", "db": " dB", "scale": "x", "rate": " per second"}  # how a value of each kind is written
+VALUES_HEAD = (
+    "Measured values (times in seconds, levels in dB, shares as fractions of the frame's width or height or of a "
+    "whole, scales as how many times as large; right and down are positive):"
+)
+
+
+def measured_text(head, summary, values):
+    """One measurement as the verifier reads it: what it is, its summary, and each value measured with its unit."""
+    lines = [head] + ([summary] if summary else []) + [VALUES_HEAD]
+    for k, label, x in values:
+        lines.append(f"  {label}: " + (x if k == "color" else f"{x:g}{UNITS.get(k, '')}"))
+    return "\n".join(lines) + "\n"
+
+
+def measured_files(s, P, refs):
+    """What a measured statement cites, as text: for each ledger item (each item of a range) and `color`
+    measurement, a text file with its summary and every value measured, the numbers build compared the words with.
+    Returns (cites, files, notes)."""
+    cited, files, notes = [], [], []
+    for r in refs:
+        ids = expand(r, s.src.items)
+        for iid in ids:
+            it = s.src.items[iid]
+            cited.append({k: it[k] for k in ("id", "kind", "time", "summary") if k in it})
+            a, b = it["time"]
+            head = f"{iid} ({it['kind']}), " + (f"{fmt_t(a)} s" if a == b else f"{fmt_t(a)}-{fmt_t(b)} s")
+            files.append(P.text(iid, measured_text(head, it.get("summary"), s.src.values(it))))
+        if ids:
+            continue
+        if r in s.src.colors:
+            col = s.src.colors[r]
+            cited.append({"id": r, "kind": "color", "time": [col["t"], col["t"]]})
+            head = f"{r} (a `color` measurement), at {fmt_t(col['t'])} s"
+            files.append(P.text(r, measured_text(head, None, col["values"])))
+        else:
+            notes.append(f"'{r}' is neither an item of the scan's ledger nor a `color` measurement of this scan")
+    return cited, files, notes
 
 
 # ----------------------------------------------------------------------------- the verify folder
@@ -377,6 +393,9 @@ writer's work, other folders): each statement is checked against its own evidenc
 - `source`: what its writer says it rests on. `measured:` measurements the tool made, which the statement reports;
   `seen:` a picture; `inferred:` the measurements or pictures it was inferred from; `heard:` a sound file the writer
   listened to; `own:` other means the writer used; `?` the writer was not sure; `null` nothing named.
+- `marked`: for a whole sentence that says more than the parts its writer marked, those parts, each with what it
+  rests on. Check the whole sentence, the words outside those parts above all: the pack holds the evidence of each
+  part and frames over the sentence's stretch. Each part is also given as a statement of its own.
 - `cites`: the measurements it names, with their times in seconds and what was measured.
 - `pack`: the files to check it on, relative to this folder. A sheet of a movement (a caption, card or picture that
   comes in, moves or goes) shows each frame of it with a box drawn where the tool measured the moving thing, and the
@@ -443,10 +462,11 @@ def cmd_verify(a):
     write_text(os.path.join(v, "README.md"), readme(len(claims)))
     measured = sum(1 for c in claims if c["_kind"] == "measured")
     marked = sum(1 for c in claims if c["source"] is not None) - measured
+    mixed = sum(1 for c in claims if c.get("marked"))
     print(
         f"verify: {len(claims)} claim(s) in {v}/claims.json: {measured} measured statement(s), {marked} other marked "
-        f"statement(s), {len(claims) - marked - measured} sentence(s) of prose with no mark; their evidence in "
-        f"{v}/packs:"
+        f"statement(s), {mixed} sentence(s) that say more than their marks, {len(claims) - marked - measured - mixed} "
+        f"sentence(s) of prose with no mark; their evidence in {v}/packs:"
     )
     shown = sorted(
         {p for c in claims for p in c["pack"] if p.endswith(IMAGE_EXTS)} - {P.rel(im["path"]) for im in imgs}

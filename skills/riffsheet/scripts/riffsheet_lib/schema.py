@@ -595,7 +595,8 @@ ANALYSIS_SCHEMA = {
                     "type": "object",
                     "description": "tool-written: what an independent verifier said of each statement whose words "
                     "the tool cannot check (each marked statement, a measured one with what it cites given as text, "
-                    "wherever marks are allowed, and each sentence of segment prose with no mark). ran: build was "
+                    "wherever marks are allowed, and each sentence of segment prose with no mark or with four words "
+                    "or more outside its marks). ran: build was "
                     "given the verifier's folder (--verified); not_run: it was not (why), and nothing was "
                     "verified. The counts say how the statements went out: confirmed, uncertain (the verifier could "
                     "not tell), refuted (each an open check, with what the verifier saw) and unchecked (no answer, "
