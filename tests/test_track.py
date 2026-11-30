@@ -67,10 +67,11 @@ def texture_png(path, seed):
     )
 
 
-def element_clip(path, el, tex, n, states):
-    """The texture moving 3 px right and 2 px down a frame behind the element drawn as `states` says
-    (frame -> (scale, dx, dy, opacity) about its held center), and a 100 x 50 copy at x 20, y 30 on every frame.
-    Returns frame -> the drawn state: scale (mean of the drawn width and height ratios), center x, y, opacity."""
+def element_clip(path, el, tex, n, states, still=False):
+    """The texture moving 3 px right and 2 px down a frame (or, `still`, standing still) behind the element drawn
+    as `states` says (frame -> (scale, dx, dy, opacity) about its held center), and a 100 x 50 copy at x 20, y 30
+    on every frame. Returns frame -> the drawn state: scale (mean of the drawn width and height ratios), center
+    x, y, opacity. Overlays are drawn in 4:4:4, so an odd place is not rounded to an even one."""
     truth, runs = {}, []
     for f in range(n):
         st = states.get(f)
@@ -78,7 +79,8 @@ def element_clip(path, el, tex, n, states):
             runs[-1][1] = f
         else:
             runs.append([f, f, st])
-    g = ["[1:v]crop=360:640:x='mod(3*n\\,300)':y='mod(2*n\\,500)',setsar=1,format=yuv444p[b0]"]
+    move = "x=0:y=0" if still else "x='mod(3*n\\,300)':y='mod(2*n\\,500)'"
+    g = [f"[1:v]crop=360:640:{move},setsar=1,format=yuv444p[b0]"]
     k = 0
     for a, b, st in runs:
         if st is None:
@@ -170,6 +172,7 @@ SLIDE = 100  # from 108 px left of its place (0.3 of the frame's width) in 8 eve
 FADE0 = 130  # opacity 0, 1/8 ... 7/8 on 130-137 (a fade from nothing), held from 138 to 149
 FADE4 = 160  # opacity 0.4 rising evenly to 1 over 160-167, held from 168 to 179, then shrinking:
 SHRINK = 180  # 0.88 0.75 0.62 0.5 on 180-183, gone from 184
+GROW = 195  # 1/7, 2/7 ... 6/7 of its size on 195-200 (a grow from nothing), held from 201 to 219
 
 
 def make_track_clips():
@@ -192,8 +195,15 @@ def make_track_clips():
     S.update({FADE4 + i: (1.0, 0, 0, round(0.4 + 0.6 * i / 8, 3)) for i in range(8)})
     S.update({f: (1.0, 0, 0, 1.0) for f in range(FADE4 + 8, 180)})
     S.update({SHRINK + i: (s, 0, 0, 1.0) for i, s in enumerate([0.88, 0.75, 0.62, 0.5])})
+    S.update({GROW + i: (round((i + 1) / 7, 4), 0, 0, 1.0) for i in range(6)})
+    S.update({f: (1.0, 0, 0, 1.0) for f in range(GROW + 6, 220)})
     CLIPS["track"] = os.path.join(work, "element clip.mp4")
-    TRUTH["track"] = element_clip(CLIPS["track"], el, tex, 195, S)
+    TRUTH["track"] = element_clip(CLIPS["track"], el, tex, 220, S)
+    # the 1-frame pop from 0.7 again, over the texture standing still
+    still = {POP1: (0.7, 0, 0, 1.0)}
+    still.update({f: (1.0, 0, 0, 1.0) for f in range(POP1 + 1, 30)})
+    CLIPS["track_still"] = os.path.join(work, "still clip.mp4")
+    TRUTH["track_still"] = element_clip(CLIPS["track_still"], el, tex, 40, still, still=True)
     # a push-in from 1.0 to 1.2 in 12 even steps (frames 15-26), held before and after
     Z = {f: (1.0, 0, 0) for f in range(15)}
     Z.update({14 + k: (round(1 + 0.2 * k / 12, 4), 0, 0) for k in range(1, 13)})
@@ -224,11 +234,12 @@ class ElementEntrances(unittest.TestCase):
         return rec
 
     def check_frames(self, rec):
-        """Every frame where the element is found: scale, place and opacity against the drawing, relative to
-        the reference frame; and every frame it is drawn at full opacity and at least 0.5 of its size is found."""
+        """Every frame where the element is found: scale and place against the drawing, relative to the
+        reference frame, and opacity where it is drawn at full size (smaller, it reads up to 0.1 faint); and every
+        frame it is drawn at full opacity and at least 0.5 of its size is found."""
         truth = TRUTH["track"]
         ref = truth[rec["ref_frame"]]
-        errs = {"scale": 0.0, "dx": 0.0, "dy": 0.0}
+        errs = {"scale": 0.0, "dx": 0.0, "dy": 0.0, "opacity": 0.0}
         for row in rec["frames"]:
             t = truth.get(row["n"])
             if row["scale"] is None:
@@ -238,8 +249,11 @@ class ElementEntrances(unittest.TestCase):
             errs["scale"] = max(errs["scale"], abs(row["scale"] - t["scale"] / ref["scale"]))
             errs["dx"] = max(errs["dx"], abs(row["dx"] - (t["x"] - ref["x"]) / W))
             errs["dy"] = max(errs["dy"], abs(row["dy"] - (t["y"] - ref["y"]) / H))
+            if t["scale"] == 1.0:
+                errs["opacity"] = max(errs["opacity"], abs(row["opacity"] - t["opacity"]))
         self.assertLessEqual(errs["scale"], SIZE, errs)
         self.assertLessEqual(max(errs["dx"], errs["dy"]), PLACE, errs)
+        self.assertLessEqual(errs["opacity"], 0.05, errs)
         return errs
 
     def enter(self, rec, first, held):
@@ -324,6 +338,24 @@ class ElementEntrances(unittest.TestCase):
         self.assertLessEqual(abs(x["exit_scale"] - 0.5), SIZE, x)
         self.assertLessEqual(abs(x["exit_dur"] * FPS - 4), FRAME, x)
         self.assertEqual([s["kind"] for s in rec["segments"]], ["hold", "exit", "absent"])
+
+    def test_grow_from_nothing_is_unresolved(self):
+        rec = self.measure("grow", GROW, 220)
+        self.check_frames(rec)
+        self.assertNotIn("enter", rec)
+        self.assertTrue(rec["unresolved"], "a grow from nothing begins smaller than anything that can be found")
+        self.assertIn("grow from nothing", rec["unresolved"][0]["why"])
+
+    def test_pop_over_a_still_picture(self):
+        """Over a picture that stands still, the region's own pixels are those that differ where it is gone."""
+        for name, extra in (("still", ()), ("still_ref", ("--ref", "0.6"))):
+            rec, out, d = track(self, "track_still", name, f"{POP1 / FPS - 0.15}", "0.95", "--box", BOX, *extra)
+            e = rec["enter"]
+            self.assertLessEqual(abs(e["enter_scale"] - 0.7), SIZE, e)
+            self.assertLessEqual(abs(e["enter_dur"] * FPS - 1), FRAME, e)
+            b = rec["element_box"]  # the card is drawn at x 100-260, y 260-340
+            for got, want in zip(b, ((CX - EW / 2) / W, (CY - EH / 2) / H, (CX + EW / 2) / W, (CY + EH / 2) / H)):
+                self.assertLessEqual(abs(got - want), 0.02, b)
 
     def test_no_entrance(self):
         rec, out, d = track(self, "track", "logo", "1.0", "2.5", "--box", LOGO)
