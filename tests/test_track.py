@@ -535,6 +535,38 @@ class TrackRecords(unittest.TestCase):
         self.assertRegex(rec["sheet_note"], r"^the sheet shows \d+ of the \d+ frames its 2 movements")
         self.assertIn("SHEET: " + rec["sheet_note"], out)
 
+    def test_the_sheet_note_says_which_ends_it_kept(self):
+        """Capped, the sheet thins its frames over the whole window, which can drop some items' end frames: the
+        note says of how many items it shows the first and last frames, never "each" when it does not."""
+        T = riffsheet_lib.track
+        n, k = 120, 6  # six movements of 20 frames each
+        rec = {
+            "name": "fake",
+            "frames": [{"t": round(i / FPS, 3)} for i in range(n)],
+            "unresolved": [],
+            "segments": [
+                {"kind": "move", "id": f"move:fake:{j + 1}", "from": round(20 * j / FPS, 3),
+                 "to": round((20 * j + 19) / FPS, 3)}
+                for j in range(k)
+            ],
+        }  # fmt: skip
+
+        class Tr:
+            pass
+
+        tr = Tr()
+        tr.n, tr.ref = n, 0
+        for cap in (13, 7):
+            idx, note = T.sheet_frames(rec, tr, cap)
+            self.assertLessEqual(len(idx), cap)
+            ends = sum(1 for j in range(k) if 20 * j in idx and 20 * j + 19 in idx)
+            if ends == k:
+                self.assertIn("the first and last of each", note)
+            else:
+                self.assertNotIn("of each", note)
+                self.assertIn(f"the first and last of {ends} of the {k}", note)
+        self.assertLess(ends, k)  # cap 7 cannot hold every item's ends
+
     def test_which_movements_are_items(self):
         """A movement that changes nothing past the record's tolerance is no item; fewer than SMALL_RUN small ones
         in a row stay items each; a change of the whole picture is the scan's to account for."""

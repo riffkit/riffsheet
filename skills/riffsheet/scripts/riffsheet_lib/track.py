@@ -1412,8 +1412,8 @@ MOVE_TOL = {"dx": 0.002, "dy": 0.002, "scale": 0.01, "rot": 0.5, "opacity": 0.03
 SMALL_MOVE = 0.02  # a movement that changes the region by less than this (movement_size: a share of the frame, or
 # the log of its scale) is small: the least the camera's own measurement counts as a move (camera.MOVE_MIN) ...
 SMALL_RUN = 3  # ... and this many small ones in a row (handheld wobble, a busy picture) are one ledger item
-SHEET_MAX_PAGES = 3  # the evidence sheet holds at most this many pages: past what they hold, each movement keeps its
-# first and last frames and fewer between, and the record says so (sheet_note)
+SHEET_MAX_PAGES = 3  # the evidence sheet holds at most this many pages: past what they hold, fewer frames of each
+# movement, evenly spread, and the record says what it kept (sheet_note)
 
 
 def _runs(idx):
@@ -1530,7 +1530,9 @@ def sheet_frames(rec, tr, cap=None):
     each ledger item its frames from the one before it began (an entrance: the last frame without it) to the one
     after it ended (an exit: the first without it), sampled evenly past SHEET_MOVE_FRAMES (a run of small movements
     is one item: its frames are sampled over the whole run); for a change its first and last frames; each
-    unresolved span's frames. Past `cap` frames in all, each keeps its first and last frames and fewer between.
+    unresolved span's frames. Past `cap` frames in all, each keeps its first and last frames and fewer between,
+    then those are thinned evenly to `cap` over the whole window, which can drop some items' end frames: the note
+    says of how many items the first and last frames are shown.
     With none of these, the window's first and last frames."""
     t_of = {round(r["t"], 3): i for i, r in enumerate(rec["frames"])}
     spans, at = [], {}  # [first, last, only the ends] for each item, change and unresolved stretch
@@ -1554,10 +1556,17 @@ def sheet_frames(rec, tr, cap=None):
         every = sorted({i for a, b, _ in spans for i in range(max(0, a), min(tr.n - 1, b) + 1)} - {tr.ref})
         per = max(2, (cap - 1) // len(lists))
         want = _even(sorted({i for x in lists for i in _even(x, per)} - {tr.ref}), cap - 1)
+        shown = set(want) | {tr.ref}
+        ends = sum(1 for x in lists if x[0] in shown and x[-1] in shown)  # the thinning can drop an item's ends
+        kept = (
+            "the first and last of each and frames evenly between"
+            if ends == len(lists)
+            else f"frames evenly over them, with the first and last of {ends} of the {len(lists)}"
+        )
         note = (
             f"the sheet shows {len(want)} of the {len(every)} frames its {len(lists)} movements, changes and "
-            f"unresolved stretches span (on {SHEET_MAX_PAGES} pages at most, with the reference): the first and last "
-            f"of each and frames evenly between; look/{rec['name']}.json holds every frame's values"
+            f"unresolved stretches span (on {SHEET_MAX_PAGES} pages at most, with the reference): {kept}; "
+            f"look/{rec['name']}.json holds every frame's values"
         )
     return [tr.ref] + (want or sorted({0, tr.n - 1} - {tr.ref})), note
 
