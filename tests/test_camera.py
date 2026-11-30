@@ -192,9 +192,10 @@ class Framing(unittest.TestCase):
             items = {it["id"]: it for it in json.load(f)}
         cut1 = items["cut:1"]
         self.assertIn("same framing pushed in", cut1["summary"])
-        self.assertEqual(cut1["values"]["same framing"], 1)
-        self.assertAlmostEqual(cut1["values"]["scale"], cut_at(self.ix, 45)["framing"]["scale"])
-        self.assertEqual(items["cut:3"]["values"], {"same framing": 0})
+        values = {v["name"]: (v["kind"], v["value"]) for v in cut1["values"]}
+        self.assertEqual(values["same framing"], ("count", 1))
+        self.assertEqual(values["scale"], ("scale", cut_at(self.ix, 45)["framing"]["scale"]))
+        self.assertEqual(items["cut:3"]["values"], [{"name": "same framing", "kind": "count", "value": 0}])
         # a camera item for each shot, the cuts kept as cuts
         self.assertEqual(sorted(i for i in items if i.startswith("camera:")), [f"camera:S{k}" for k in range(1, 7)])
         self.assertEqual(sum(1 for i in items if i.startswith("cut:")), 5)

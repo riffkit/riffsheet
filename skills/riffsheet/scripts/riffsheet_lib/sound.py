@@ -406,15 +406,15 @@ def window_text(w):
 
 
 def window_values(w):
-    """The numbers of one window by name, for a statement that cites it as measured: the bed level, pitch
-    stability, harmonic ratio, how many sharp hits and each one's time and rise (a value not measured is left
-    out)."""
-    out = {k: w.get(k) for k in ("bed_db", "pitch_stability", "harmonic_ratio")}
+    """The numbers of one window as (kind, name, value), for a statement that cites it as measured: the bed level,
+    pitch stability, harmonic ratio, how many sharp hits and each one's time and rise (a value not measured is
+    left out of the ledger item)."""
+    out = [("db", "bed_db", w.get("bed_db"))]
+    out += [("share", k, w.get(k)) for k in ("pitch_stability", "harmonic_ratio")]
     if w.get("transient") is not None:
-        out["sharp hits"] = len(w["transient"])
+        out.append(("count", "sharp hits", len(w["transient"])))
         for k, h in enumerate(w["transient"], 1):
-            out[f"hit {k} at"] = h.get("t")
-            out[f"hit {k} rise_db"] = h.get("rise_db")
+            out += [("time", f"hit {k} at", h.get("t")), ("db", f"hit {k} rise_db", h.get("rise_db"))]
     return out
 
 

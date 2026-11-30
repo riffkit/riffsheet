@@ -139,9 +139,18 @@ class MeasuredValues(unittest.TestCase):
              "unresolved": {"harmonic_ratio": "too short"}}  # fmt: skip
         values = sound.window_values(w)
         self.assertEqual(
-            ledger.item("sound:2", "sound", (2.63, 2.97), "pause", values)["values"],
-            {"bed_db": -21.2, "pitch_stability": 1.0, "sharp hits": 1, "hit 1 at": 2.8, "hit 1 rise_db": 18.5},
-        )  # the harmonic ratio was not measured: no value
+            [
+                (v["kind"], v["name"], v["value"])
+                for v in ledger.item("sound:2", "sound", (2.63, 2.97), "", values)["values"]
+            ],
+            [
+                ("db", "bed_db", -21.2),
+                ("share", "pitch_stability", 1.0),
+                ("count", "sharp hits", 1),
+                ("time", "hit 1 at", 2.8),
+                ("db", "hit 1 rise_db", 18.5),
+            ],
+        )  # the harmonic ratio was not measured: no value; each value with its kind
         rec = {
             "segments": [
                 {"kind": "absent", "from": 0.2, "to": 0.3, "frames": 4},
@@ -154,11 +163,14 @@ class MeasuredValues(unittest.TestCase):
         }  # fmt: skip
         enter = ledger.item("move:pop:1", "move", (0.333, 0.533), "pop", track.move_values(rec, rec["segments"][1]))
         self.assertEqual(
-            enter["values"],
-            {"frames": 6, "duration": 0.2, "enter_dx": 0.0, "enter_dy": 0.05, "enter_scale": 0.5,
-             "enter_opacity": 1.0, "enter_dur": 0.2},
+            {v["name"]: (v["kind"], v["value"]) for v in enter["values"]},
+            {"frames": ("count", 6), "duration": ("time", 0.2), "enter_dx": ("share", 0.0),
+             "enter_dy": ("share", 0.05), "enter_scale": ("share", 0.5), "enter_opacity": ("share", 1.0),
+             "enter_dur": ("time", 0.2)},
         )  # fmt: skip
-        self.assertEqual(track.move_values(rec, rec["segments"][3]), {"frames": 3, "duration": 0.1})  # no exit keys
+        self.assertEqual(  # no exit keys
+            track.move_values(rec, rec["segments"][3]), [("count", "frames", 3), ("time", "duration", 0.1)]
+        )
         sw = ledger.item("sound:2", "sound", (2.63, 2.97), "pause", values)
         items = {it["id"]: it for it in (sw, enter)}
         src = sources.Sources("", {}, items, lambda it: coverage.item_values("", it, None, []), {}, {}, False, FRAME)
@@ -225,7 +237,7 @@ class Numbers(unittest.TestCase):
                 ("2.33 s", "time", 2.33, 0.005),
                 ("300 ms", "time", 0.3, 0.0005),
                 ("-12 dB", "db", -12.0, 0.5),
-                ("45%", "ratio", 0.45, 0.005),
+                ("45%", "share", 0.45, 0.005),
                 ("21 fr", "count", 21.0, 0.5),
                 ("#fe0000", "color", "#FE0000", 0),
             ],
@@ -233,11 +245,17 @@ class Numbers(unittest.TestCase):
         self.assertEqual(
             [t for t, *_ in sources.numbers("from 2.3–3.0 s, 2.3-3.0 s")], ["2.3", "3.0 s", "2.3", "3.0 s"]
         )
-        # a zoom as the scan prints it (pushed in 1.56x) is a number with no unit; a size such as 4x4 is a name
+        # a zoom as the scan prints it (pushed in 1.56x) is a scale; a size such as 4x4 is a name
         self.assertEqual(
             [(t, k, v) for t, k, v, _ in sources.numbers("pushed in 1.56x, a 4x4 grid, 1080x1920")],
-            [("1.56x", "any", 1.56)],
+            [("1.56x", "scale", 1.56)],
         )
+        # with no unit, a decimal is a share and a whole number a count; a rate has its own unit
+        self.assertEqual(
+            [(t, k) for t, k, _, _ in sources.numbers("pan right 0.13, 6 frames, 7 hits, 1.82 words/s, 2 per second")],
+            [("0.13", "share"), ("6 frames", "count"), ("7", "count"), ("1.82 words/s", "rate"),
+             ("2 per second", "rate")],
+        )  # fmt: skip
 
     def test_agrees_within_a_frame_and_the_precision_written(self):
         values = [("time", "on", 2.333), ("db", "level", -12.4), ("count", "frames", 21), ("color", "fill", "#FF0000")]
@@ -257,7 +275,38 @@ class Numbers(unittest.TestCase):
         self.assertIsNone(agree("20 frames"))
         self.assertEqual(agree("#EE1010"), "fill")
         self.assertIsNone(agree("#0000FF"))
-        self.assertEqual(agree("21"), "frames")  # no unit: any value
+        self.assertEqual(agree("21"), "frames")  # no unit and no decimal point: a count
+
+    def test_a_number_is_compared_only_with_values_of_its_kind(self):
+        """A number agrees only with a value of its own kind on the items cited, each kind with its own tolerance:
+        a zoom written 2x is no reading of 1.56x, a share 0.6 is not a time, a count is not a share."""
+        values = [("time", "start", 0.6), ("scale", "zoom", 1.56), ("share", "pan", 0.13), ("count", "frames", 6),
+                  ("db", "level", -12.4), ("rate", "words per second", 1.82)]  # fmt: skip
+
+        def agree(text):
+            (n,) = sources.numbers(text)
+            return sources.agrees(n, values, FRAME)
+
+        self.assertEqual(agree("1.56x"), "zoom")
+        self.assertEqual(agree("1.6x"), "zoom")  # written to a tenth: within half of one
+        self.assertIsNone(agree("2x"))  # a scale is read to a twentieth at the coarsest
+        self.assertIsNone(agree("1.56"))  # no unit: a share, and no share is 1.56
+        self.assertIsNone(agree("0.6x"))  # the time 0.6 is no scale
+        self.assertIsNone(agree("0.6"))  # nor a share
+        self.assertEqual(agree("0.6 s"), "start")
+        self.assertEqual(agree("0.13"), "pan")
+        self.assertEqual(agree("13%"), "pan")
+        self.assertIsNone(agree("0.2"))  # a share written 0.2 is not 0.13
+        self.assertIsNone(agree("6 s"))  # the 6 frames are no time
+        self.assertEqual(agree("6 frames"), "frames")
+        self.assertIsNone(agree("12"))  # a count; the level is in dB
+        self.assertEqual(agree("1.8 words per second"), "words per second")
+        self.assertIsNone(agree("1.82 s"))
+        msg = sources._nearest(sources.numbers("2.33")[0], values)
+        self.assertIn("2.33 vs pan 0.13", msg)
+        msg = sources._nearest(sources.numbers("-12")[0], [("db", "level", -12.4)])
+        self.assertIn("read as a count", msg)
+        self.assertIn("write the number with its unit", msg)
 
 
 class Marks(unittest.TestCase):

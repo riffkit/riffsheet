@@ -515,7 +515,7 @@ class MeasuredMarks(MainClipCase):
                 ("it is plain", "not_run"),
             ],
         )
-        self.assertIn("5.6 s agrees with no measured value of graphic:red: 5.6 s vs graphic:red end 5.5", r.stdout)
+        self.assertIn("5.6 s agrees with no measured time of graphic:red: 5.6 s vs graphic:red end 5.5", r.stdout)
         self.assertIn("(1: no number in the words to compare)", r.stdout)
 
     def test_an_id_must_exist_and_lie_inside_the_statement(self):

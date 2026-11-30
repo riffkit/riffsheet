@@ -27,15 +27,33 @@ def load(scan_dir):
     return read_json(path, "ledger") if os.path.exists(path) else []
 
 
+# what a measured value is: a number of a measured statement is compared only with values of its own kind
+VALUE_KINDS = (
+    "time",  # seconds
+    "db",  # a level or a step in dB
+    "share",  # a fraction: of the frame's width or height (a place, a size, a shift), of a whole, an opacity
+    "scale",  # how many times as large (a zoom), as SHOTS prints it with x
+    "count",  # a whole number: frames, pixels, words, hits
+    "rate",  # per second
+    "color",  # #RRGGBB
+)
+
+
 def item(id_, kind, time, summary, values=None):
     """One ledger item: its id, its kind, its time range in seconds [a, b] and a one-line summary; `values`, the
-    numbers it measured by name, which a statement citing it as measured is checked against (the numbers left out:
-    a value not measured, or not a number)."""
+    numbers it measured, as (kind, name, value) with kind one of VALUE_KINDS, which a statement citing it as
+    measured is checked against. Kept as {"name", "kind", "value"}, in order; a value not measured (not a number)
+    is left out."""
     a, b = time
     out = {"id": id_, "kind": kind, "time": [round(float(a), 3), round(float(b), 3)], "summary": summary}
-    nums = {k: v for k, v in (values or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
-    if nums:
-        out["values"] = nums
+    vals = []
+    for k, name, v in values or ():
+        if k not in VALUE_KINDS:
+            raise ValueError(f"value {name!r} of {id_}: kind {k!r} is not one of {', '.join(VALUE_KINDS)}")
+        if isinstance(v, (int, float)) and not isinstance(v, bool) or k == "color" and isinstance(v, str):
+            vals.append({"name": name, "kind": k, "value": v})
+    if vals:
+        out["values"] = vals
     return out
 
 

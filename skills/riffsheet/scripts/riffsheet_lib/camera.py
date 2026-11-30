@@ -1060,44 +1060,43 @@ def measure_camera(video, info, pts, events, shots, tmp):
 
 
 def framing_values(rec):
-    """A shot change's framing as numbers by name, for its ledger item (the zoom as the words give it: 1.56 for
-    pushed in and for pulled out 1.56x)."""
+    """A shot change's framing as (kind, name, value), for its ledger item (the zoom as the words give it: 1.56x
+    for pushed in and for pulled out 1.56x)."""
     if not rec or rec.get("same_framing") is None:
-        return {}
-    out = {"same framing": 1 if rec["same_framing"] else 0}
+        return []
+    out = [("count", "same framing", 1 if rec["same_framing"] else 0)]
     if rec["same_framing"]:
-        out["scale"] = rec["scale"]
-        out["zoom"] = round(max(rec["scale"], 1 / rec["scale"]), 3)
-        for name, v in zip(("crop x0", "crop y0", "crop x1", "crop y1"), rec["crop"]):
-            out[name] = v
-        out["offset x"], out["offset y"] = rec["offset"]
+        out.append(("scale", "scale", rec["scale"]))
+        out.append(("scale", "zoom", round(max(rec["scale"], 1 / rec["scale"]), 3)))
+        out += [("share", name, v) for name, v in zip(("crop x0", "crop y0", "crop x1", "crop y1"), rec["crop"])]
+        out += [("share", "offset x", rec["offset"][0]), ("share", "offset y", rec["offset"][1])]
     return out
 
 
 def camera_values(cam):
-    """A shot's camera as numbers by name, for its ledger item, as the words give them: amounts without their
+    """A shot's camera as (kind, name, value), for its ledger item, as the words give them: amounts without their
     direction (a pan right 0.13 is 0.13), a zoom as how many times larger or smaller."""
     if not cam or not cam.get("measured"):
-        return {}
-    out = {
-        "scale": cam["scale"],
-        "zoom": round(max(cam["scale"], 1 / cam["scale"]), 3),
-        "pan": abs(cam["shift"][0]),
-        "tilt": abs(cam["shift"][1]),
-        "drift": cam["drift"],
-    }
-    if cam["shake"]["place"] is not None:
-        out["shake"] = cam["shake"]["place"]
+        return []
+    out = [
+        ("scale", "scale", cam["scale"]),
+        ("scale", "zoom", round(max(cam["scale"], 1 / cam["scale"]), 3)),
+        ("share", "pan", abs(cam["shift"][0])),
+        ("share", "tilt", abs(cam["shift"][1])),
+        ("share", "drift", cam["drift"]),
+        ("share", "shake", cam["shake"]["place"]),
+    ]
     for k, mv in enumerate(cam["moves"], 1):
-        out[f"move {k} from"] = mv["from"]
-        out[f"move {k} to"] = mv["to"]
+        out += [("time", f"move {k} from", mv["from"]), ("time", f"move {k} to", mv["to"])]
         if mv["kind"] == "zoom":
-            out[f"move {k} zoom"] = round(max(mv["scale"], 1 / mv["scale"]), 3)
+            out.append(("scale", f"move {k} zoom", round(max(mv["scale"], 1 / mv["scale"]), 3)))
             if _about_inside(mv):
-                out[f"move {k} toward x"], out[f"move {k} toward y"] = mv["about"]
+                out += [
+                    ("share", f"move {k} toward x", mv["about"][0]),
+                    ("share", f"move {k} toward y", mv["about"][1]),
+                ]
         else:
-            out[f"move {k} pan"], out[f"move {k} tilt"] = abs(mv["shift"][0]), abs(mv["shift"][1])
+            out += [("share", f"move {k} pan", abs(mv["shift"][0])), ("share", f"move {k} tilt", abs(mv["shift"][1]))]
     for k, u in enumerate(cam["unresolved"], 1):
-        out[f"unresolved {k} from"] = u["from"]
-        out[f"unresolved {k} to"] = u["to"]
+        out += [("time", f"unresolved {k} from", u["from"]), ("time", f"unresolved {k} to", u["to"])]
     return out

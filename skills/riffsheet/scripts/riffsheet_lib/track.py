@@ -1561,14 +1561,21 @@ def seg_line(s, whole=False):
     return line
 
 
+KEY_KINDS = {"dx": "share", "dy": "share", "scale": "share", "opacity": "share", "dur": "time"}  # an enter_* key's
+
+
 def move_values(rec, s):
-    """The numbers of one movement by name, for a statement that cites it as measured: its frames (steps from its
-    start to its end) and duration in seconds, and for an entrance or exit the keys a caption or graphic takes
-    (enter_*, exit_*; enter_ease and exit_ease are curves, not numbers)."""
-    out = {"frames": s.get("frames"), "duration": round(s["to"] - s["from"], 3)}
+    """The numbers of one movement as (kind, name, value), for a statement that cites it as measured: its frames
+    (steps from its start to its end) and duration in seconds, and for an entrance or exit the keys a caption or
+    graphic takes (enter_*, exit_*; the style is a word and the ease a curve, not numbers). enter_scale is the
+    size at the first frame as a share of the held one, as `0.7 of its size` gives it."""
+    out = [("count", "frames", s.get("frames")), ("time", "duration", round(s["to"] - s["from"], 3))]
     first = next((x for x in rec["segments"] if x["kind"] == s["kind"]), None)
     if s["kind"] in ("enter", "exit") and first is s:  # the keys are the first entrance's (exit's): Cut.keys
-        out.update(rec.get(s["kind"]) or {})
+        for key, v in (rec.get(s["kind"]) or {}).items():
+            kind = KEY_KINDS.get(key.split("_", 1)[1])
+            if kind:
+                out.append((kind, key, v))
     return out
 
 

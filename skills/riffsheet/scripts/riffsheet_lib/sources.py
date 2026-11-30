@@ -39,14 +39,17 @@ MAX_MARK_WORDS = 40  # a mark wraps one statement, not a paragraph
 EDGE_TOL_S = 0.05  # a moment this close outside a statement's stretch still counts as inside it
 IMAGE_TYPES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
 COLOR_TOL = 40  # a written #RRGGBB agrees with a measured color within this many levels in each channel
-# a number in a measured statement: a color, a time written mm:ss(.s), or a number with an optional unit (`x`:
-# times as large, as the scan prints a zoom, `pushed in 1.56x`, compared like a number with no unit). A number that
-# is part of a name (S2, vs1, L3, T4, 2nd, 4K, 4x4) is no number of a measurement
+# a number in a measured statement: a color, a time written mm:ss(.s), or a number with an optional unit. The unit
+# says what kind of value it is (ledger.VALUE_KINDS): s or ms a time, dB a level, % or no unit with a decimal point
+# a share, x a scale (times as large, as the scan prints a zoom: `pushed in 1.56x`), fr, frames or px or no unit
+# and no decimal point a count, words/s or per second a rate. A number that is part of a name (S2, vs1, L3, T4,
+# 2nd, 4K, 4x4) is no number of a measurement
 NUMBER_RE = re.compile(
     r"(?P<hex>#[0-9A-Fa-f]{6})(?![0-9A-Za-z])"
     r"|(?<![\w.:#])(?P<mm>\d{1,2}):(?P<ss>\d{2}(?:\.\d+)?)(?![\w:])"
     r"|(?<![\w.:#])(?P<neg>(?<![\w.])[-−])?(?P<num>\d+(?:\.\d+)?)"
-    r"(?:\s?(?P<unit>ms|seconds?|secs?|s|dB|db|%|frames?|fr|px|fps|x))?(?![\w.]?\w)"
+    r"(?:\s?(?P<unit>ms|seconds?|secs?|s|dB|db|%|frames?|fr|px|fps|x"
+    r"|(?:(?:words?|characters?)\s?)?(?:/\s?s|per\s+second)))?(?![\w.]?\w)"
 )
 UNIT_KIND = {
     "ms": "time",
@@ -56,12 +59,18 @@ UNIT_KIND = {
     "second": "time",
     "seconds": "time",
     "db": "db",
-    "%": "ratio",
+    "%": "share",
+    "x": "scale",
     "fr": "count",
     "frame": "count",
     "frames": "count",
     "px": "count",
 }
+# how far a written number may lie from a measured value of its kind: the measurement's own step (a frame for a
+# time), or half a unit of the number's last digit when it is written coarser, but never coarser than COARSEST
+# (a zoom written 2x is no reading of 1.56x; a share written 0.1 may stand for 0.13)
+FLOOR = {"db": 0.05, "share": 0.005, "scale": 0.005, "rate": 0.005}
+COARSEST = {"time": 0.5, "db": 0.5, "share": 0.05, "scale": 0.05, "rate": 0.05}
 
 
 def parse_source(ref):
@@ -157,8 +166,8 @@ def split_at(ref):
 
 
 def numbers(words):
-    """The numbers in a statement: (text, kind, value, precision). kind is time, db, ratio, count, color or
-    any (a number with no unit); precision is half a unit of the last digit written."""
+    """The numbers in a statement: (text, kind, value, precision), kind the kind of value it is compared with (one
+    of ledger.VALUE_KINDS, by its unit, NUMBER_RE); precision is half a unit of the last digit written."""
     out = []
     for m in NUMBER_RE.finditer(words):
         if m.group("hex"):
@@ -177,7 +186,8 @@ def numbers(words):
         unit = (m.group("unit") or "").lower()
         if unit == "fps":
             continue  # no item measures a frame rate
-        kind = UNIT_KIND.get(unit, "any")
+        # a unit not in UNIT_KIND is a rate's (words/s, per second)
+        kind = UNIT_KIND.get(unit, "rate") if unit else "share" if "." in num else "count"
         if unit == "ms":
             val, prec = val / 1000, prec / 1000
         elif unit == "%":
@@ -187,23 +197,25 @@ def numbers(words):
 
 
 def agrees(number, values, frame):
-    """The measured value a written number agrees with, as its label, or None. A time agrees within one frame
-    interval, or within half a unit of its last digit when it is written coarser than that (2.3 agrees with 2.333
-    at 30 fps, 2.4 does not); a level, a share or a rate within half a unit of its last digit; a count exactly; a
-    color within COLOR_TOL levels in each channel. A number written with no unit is compared with every value."""
+    """The measured value a written number agrees with, as its label, or None. A number is compared only with the
+    values of its own kind (a time with times, a scale with scales, a level with levels, a share with shares, a
+    count with counts, a rate with rates, a color with colors). A time agrees within one frame interval, or within
+    half a unit of its last digit when it is written coarser than that (2.3 agrees with 2.333 at 30 fps, 2.4 does
+    not); a level, a share, a scale or a rate within half a unit of its last digit, but at least FLOOR and at most
+    COARSEST; a count exactly; a color within COLOR_TOL levels in each channel."""
     _, kind, val, prec = number
     for vk, label, x in values:
-        if kind == "color" or vk == "color":
-            if kind == vk == "color" and _near(val, x, COLOR_TOL):
+        if vk != kind:
+            continue
+        if kind == "color":
+            if _near(val, x, COLOR_TOL):
                 return label
             continue
-        if kind != "any" and vk not in (kind, "number"):
-            continue
-        if vk == "count":
+        if kind == "count":
             if abs(val - round(val)) <= 1e-9 and abs(val - x) <= 1e-9:
                 return label
             continue
-        tol = max(prec, {"time": frame, "ratio": 0.005, "db": 0.05, "rate": 0.005}.get(vk, 0.0))
+        tol = max(frame if kind == "time" else FLOOR[kind], min(prec, COARSEST[kind]))
         if abs(val - x) <= tol + 1e-9:
             return label
     return None
@@ -476,11 +488,12 @@ class Sources:
                 bad.append(n)
         rec["agrees"] = told
         if bad:
-            near = "; ".join(_nearest(n, values) for n in bad)
+            cited = ", ".join(rec["refs"])
             rec["checks"]["numbers agree"] = check(
                 "failed",
-                f"{', '.join(n[0] for n in bad)} {'agrees' if len(bad) == 1 else 'agree'} with no measured value of "
-                f"{', '.join(rec['refs'])}: {near}",
+                "; ".join(
+                    f"{n[0]} agrees with no measured {KIND_NAME[n[1]]} of {cited}: {_nearest(n, values)}" for n in bad
+                ),
             )
         else:
             rec["checks"]["numbers agree"] = check("passed")
@@ -518,15 +531,32 @@ class Sources:
             rec["checks"]["says what was used"] = check("passed")
 
 
+KIND_WORDS = {  # each kind of value, and how a number of it is written
+    "time": "time (s, ms or mm:ss.s)",
+    "db": "level (dB)",
+    "share": "share (a number with a decimal point, or %)",
+    "scale": "scale (x)",
+    "count": "count (a whole number, fr or px)",
+    "rate": "rate (per second)",
+    "color": "color (#RRGGBB)",
+}
+
+KIND_NAME = {k: v.split(" (")[0] for k, v in KIND_WORDS.items()}
+
+
 def _nearest(n, values):
-    """The measured values nearest a number that agreed with none, for the message."""
+    """The measured values of its kind nearest a number that agreed with none, for the message; when none of its
+    kind is measured, the kinds that are."""
     _, kind, val, _ = n
     if kind == "color":
         cols = [f"{label} {x}" for vk, label, x in values if vk == "color"]
         return f"{n[0]} vs " + (", ".join(cols[:3]) if cols else "no color measured")
-    same = [(abs(x - val), label, x) for vk, label, x in values if vk != "color" and kind in ("any", vk)]
+    same = [(abs(x - val), label, x) for vk, label, x in values if vk == kind]
     if not same:
-        return f"{n[0]}: nothing of that kind is measured"
+        kinds = sorted({vk for vk, _, _ in values}, key=list(KIND_WORDS).index)
+        return f"{n[0]} is read as a {KIND_WORDS[kind]}, and no {kind} is measured there" + (
+            f" (measured: {', '.join(KIND_WORDS[k] for k in kinds)}; write the number with its unit)" if kinds else ""
+        )
     same.sort(key=lambda z: z[0])
     return f"{n[0]} vs " + ", ".join(f"{label} {x:g}" for _, label, x in same[:2])
 
@@ -546,7 +576,7 @@ def color_measurements(idx, pts):
             for key in ("hex", "hex_ref"):
                 if c.get(key):
                     values.append(("color", f"{c.get('name')} ({key.replace('hex_ref', 'with --ref')})", c[key]))
-            values.append(("ratio", f"share of {c.get('name')}", c.get("share")))
+            values.append(("share", f"share of {c.get('name')}", c.get("share")))
         out[color_name(t, f.get("box"))] = {
             "t": t,
             "box": f.get("box"),

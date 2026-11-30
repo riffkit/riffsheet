@@ -418,7 +418,8 @@ class TrackRecords(unittest.TestCase):
         keys = {k: v for k, v in rec["enter"].items() if k not in ("enter_style", "enter_ease")}
         seg = next(s for s in rec["segments"] if s.get("id"))
         self.assertEqual(
-            item["values"], {"frames": seg["frames"], "duration": round(seg["to"] - seg["from"], 3), **keys}
+            {v["name"]: v["value"] for v in item["values"]},
+            {"frames": seg["frames"], "duration": round(seg["to"] - seg["from"], 3), **keys},
         )
         self.assertEqual(seg["id"], "move:ledgered:1")
         self.assertIn("move:ledgered:1", out)

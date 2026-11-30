@@ -14,6 +14,7 @@ import re
 import statistics
 
 from .camera import camera_values, camera_words, framing_values, framing_words
+from .ledger import item as _ledger_item
 from .picture import FLASHES
 from .transcript import join_words
 from .util import mmss, read_json
@@ -26,10 +27,7 @@ POINT_KINDS = CHANGE_KINDS + ("loud",)  # items at a moment: a segment naming th
 
 
 def _item(id_, kind, a, b, summary, values=None):
-    out = {"id": id_, "kind": kind, "time": [round(float(a), 3), round(float(b), 3)], "summary": summary}
-    if values:
-        out["values"] = values
-    return out
+    return _ledger_item(id_, kind, (a, b), summary, values)
 
 
 def change_kind(e):
@@ -161,16 +159,16 @@ def _times(out, label, a, b):
 def _box(out, label, b):
     if b:
         for name, x in zip(("x0", "y0", "x1", "y1"), b):
-            _v(out, "ratio", f"{label} {name}", x)
-        _v(out, "ratio", f"{label} width", round(b[2] - b[0], 4))
-        _v(out, "ratio", f"{label} height", round(b[3] - b[1], 4))
+            _v(out, "share", f"{label} {name}", x)
+        _v(out, "share", f"{label} width", round(b[2] - b[0], 4))
+        _v(out, "share", f"{label} height", round(b[3] - b[1], 4))
 
 
 def item_values(d, item, src, pts):
-    """The measured values of one ledger item, as (kind, label, value): kind is time (seconds), db, count,
-    rate (per second), ratio (a share of the frame or of the picture) or color (#RRGGBB). `src` is what the item
-    stands for (scan_items), or None for an item a follow-up command added; for an item of a kind this module
-    does not know, its time and any numbers under its optional `values`."""
+    """The measured values of one ledger item, as (kind, label, value), kind one of ledger.VALUE_KINDS: time
+    (seconds), db, share (a fraction of the frame or of a whole), scale (times as large), count, rate (per second)
+    or color (#RRGGBB). `src` is what the item stands for (scan_items), or None for an item a follow-up command
+    added; for an item of a kind this module does not know, its time and the values it carries."""
     out = []
     a, b = item["time"]
     _times(out, item["id"], a, b)
@@ -188,12 +186,12 @@ def item_values(d, item, src, pts):
                 sum(1 for t in pts if e["span"][0] - 1e-6 <= t <= e["span"][1] + 1e-6),
             )
         _v(out, "time", "change", e["t"])
-        _v(out, "ratio", "share that changed", e.get("changed_across"))
-        _v(out, "ratio", "share that changed", e.get("changed_fraction"))
+        _v(out, "share", "share that changed", e.get("changed_across"))
+        _v(out, "share", "share that changed", e.get("changed_fraction"))
         sh = src.get("shot")
         if sh:
             _times(out, sh["id"], sh["start"], sh["end"])
-            _v(out, "ratio", f"{sh['id']} still share", sh.get("still_share"))
+            _v(out, "share", f"{sh['id']} still share", sh.get("still_share"))
     elif kind == "line" and src:
         ws = src["words"]
         for w in ws:
@@ -213,7 +211,7 @@ def item_values(d, item, src, pts):
         _v(out, "db", "step", e.get("delta_db"))
     elif kind == "split" and src:
         P = src["pane"]
-        _v(out, "ratio", "seam", P["seam"])
+        _v(out, "share", "seam", P["seam"])
         _v(out, "count", "seam px", P.get("seam_px"))
         for k, pb in enumerate(P.get("panes") or [], 1):
             _box(out, f"pane {k}", pb)
@@ -237,7 +235,7 @@ def item_values(d, item, src, pts):
             if ly.get("measured"):
                 _box(out, "layer", ly.get("box"))
                 for name, x in zip(("x", "y"), ly.get("center") or ()):
-                    _v(out, "ratio", f"layer center {name}", x)
+                    _v(out, "share", f"layer center {name}", x)
                 _v(out, "count", "rows", ly.get("rows"))
     elif kind == "graphic":
         name = item["id"].split(":", 1)[1]
@@ -249,8 +247,11 @@ def item_values(d, item, src, pts):
             for key, label in (("settled", "in place from"), ("leaving_from", "leaving from")):
                 _v(out, "time", label, m.get(key))
             _box(out, "box", m.get("box"))
-    for k, x in sorted((item.get("values") or {}).items()):
-        _v(out, "number", k, x)
+    for v in item.get("values") or []:
+        if v.get("kind") == "color":
+            out.append(("color", v["name"], v["value"]))
+        else:
+            _v(out, v.get("kind"), v.get("name"), v.get("value"))
     return out
 
 

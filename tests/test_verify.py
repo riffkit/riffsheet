@@ -155,7 +155,8 @@ class Verify(unittest.TestCase):
         # that run, in the shape `track` writes one, for a claim to cite
         cls.move = "move:hello:1"
         summary = "hello: 2.267-2.300 enter, 1 frame: scale 0.700 to 1.000; ease [0.0, 0.0, 1.0, 1.0]"
-        item = ledger.item(cls.move, "move", (2.267, 2.3), summary, {"frames": 1, "duration": 0.033})
+        values = [("count", "frames", 1), ("time", "duration", 0.033)]
+        item = ledger.item(cls.move, "move", (2.267, 2.3), summary, values)
         ledger.add(cls.d, [item], prefix="move:hello:")
         cls.ledger = {it["id"]: it for it in json.loads(read(os.path.join(cls.d, "ledger.json")))}
         cls.sound = json.loads(read(os.path.join(cls.d, "sound.json")))
