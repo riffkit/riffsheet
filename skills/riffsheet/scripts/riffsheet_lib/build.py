@@ -28,6 +28,7 @@ from .coverage import (
     item_values,
     named_in,
     scan_items,
+    segment_body,
     structural,
 )
 from .details import confirm_views
@@ -1031,7 +1032,7 @@ def check_cuts_named(s):
         if any(abs(c - b) <= BOUNDARY_TOL_S for b in bounds):
             continue
         seg = s.segment_at(c)
-        if seg and not named_in(c, seg["text"]):
+        if seg and not named_in(c, segment_body(seg)):
             s.problems.append(
                 f"{s.cut_word[c]} at {fmt_t(c)} is neither a segment boundary nor named ({mmss(c)}) in its segment"
             )
@@ -1046,7 +1047,7 @@ def check_panel_changes_named(s):
             if (
                 seg
                 and not any(abs(ev["t"] - b) <= BOUNDARY_TOL_S for b in bounds)
-                and not named_in(ev["t"], seg["text"])
+                and not named_in(ev["t"], segment_body(seg))
             ):
                 s.problems.append(
                     f"{ev['id']} panel change at {fmt_t(ev['t'])} (a cut inside one pane?) is not named in its segment"

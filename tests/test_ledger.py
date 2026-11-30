@@ -381,6 +381,22 @@ class Accounting(unittest.TestCase):
             },
         )
 
+    def test_the_window_build_writes_before_a_segment_names_nothing(self):
+        """`build` heads each segment's prose with its window ([00:03.0-00:05.0]): a time there is the tool's, so a
+        loudness event at the segment's start is not accounted for by it, only by the agent's own words."""
+        ix = scan_index()
+        s = build.BuildState(ix, pts=[], words=ix["_words"], J={})
+        s.ledger = [it for it, _ in coverage.scan_items(ix)]
+        s.jj = type("J", (), {"d": tempfile.mkdtemp()})()
+        s.psegs = [
+            {"window": [0.0, 2.98], "text": "[00:00.0-00:03.0] one"},
+            {"window": [2.98, 8.0], "text": "[00:03.0-00:08.0] a fade at 00:04.0"},
+        ]
+        self.assertNotIn("loud:1", coverage.structural(s, s.ledger))  # loud:1 is at 2.99
+        s.psegs[1]["text"] = "[00:03.0-00:08.0] a rise at 00:03.0, a fade at 00:04.0"
+        self.assertEqual(coverage.structural(s, s.ledger)["loud:1"], ["named at 00:03.0 in segment 2"])
+        self.assertEqual(coverage.segment_body(s.psegs[1]), "a rise at 00:03.0, a fade at 00:04.0")
+
 
 if __name__ == "__main__":
     unittest.main()

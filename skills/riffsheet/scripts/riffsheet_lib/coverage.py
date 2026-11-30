@@ -276,6 +276,16 @@ def named_in(t, text):
     return any(mmss(t + dt) in text for dt in NAMED_TIME_STEPS_S)
 
 
+SEGMENT_HEAD_RE = re.compile(r"\[\d+:\d+\.\d-\d+:\d+\.\d\] ")  # the window `build` writes before a segment's prose
+
+
+def segment_body(p):
+    """A prose segment's text as the agent wrote it, without the head `build` writes before it ([mm:ss.s-mm:ss.s],
+    the segment's window): a time in that head is the tool's, not one the agent named."""
+    m = SEGMENT_HEAD_RE.match(p["text"])
+    return p["text"][m.end() :] if m else p["text"]
+
+
 def word_span(spec):
     a, _, b = str(spec).strip().partition("-")
     try:
@@ -345,7 +355,7 @@ def structural(s, items):
                     say(it["id"], "a segment boundary")
                     break
                 seg = s.segment_at(t, before=EDGE_TOL_S)
-                if seg and named_in(t, seg["text"]):
+                if seg and named_in(t, segment_body(seg)):
                     say(it["id"], f"named at {mmss(t)} in segment {s.psegs.index(seg) + 1}")
                     break
         elif it["kind"] == "split":
