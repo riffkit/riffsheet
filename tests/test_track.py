@@ -5,6 +5,7 @@ within one frame."""
 
 import json
 import os
+import random
 import sys
 import unittest
 
@@ -217,6 +218,28 @@ def make_track_clips():
     P.update({f: (1.0, 48, -40) for f in range(25, 45)})
     CLIPS["track_pan"] = os.path.join(work, "pan clip.mp4")
     TRUTH["track_pan"] = camera_clip(CLIPS["track_pan"], tex2, P, os.path.join(work, "pan"), 1)
+    CLIPS["track_wobble"] = os.path.join(work, "wobble clip.mp4")
+    TRUTH["track_wobble"] = camera_clip(CLIPS["track_wobble"], tex2, wobble_states(), os.path.join(work, "wobble"), 1)
+
+
+def wobble_states():
+    """A camera that wobbles, then pans: 4 frames held, then 3 frames moving 4 to 6 px sideways and 2 to 5 px up or
+    down (about 0.015 of the frame, each way at random), 12 times over frames 0-83; then a pan of 72 px (0.2 of the
+    frame's width) over frames 84-93; held to frame 119."""
+    rnd = random.Random(3)
+    S, x, y, f = {}, 0, 0, 0
+    while f < 84:
+        for _ in range(4):
+            S[f], f = (1.0, x, y), f + 1
+        dx, dy = rnd.choice((-1, 1)) * rnd.randint(4, 6), rnd.choice((-1, 1)) * rnd.randint(2, 5)
+        for k in range(1, 4):
+            S[f], f = (1.0, round(x + dx * k / 3), round(y + dy * k / 3)), f + 1
+        x, y = x + dx, y + dy
+    for k in range(1, 11):
+        S[f], f = (1.0, x + round(72 * k / 10), y), f + 1
+    while f < 120:
+        S[f], f = (1.0, x + 72, y), f + 1
+    return S
 
 
 def track(test, clip, name, start, end, *extra):
@@ -414,8 +437,12 @@ class TrackRecords(unittest.TestCase):
         self.assertEqual(item["kind"], "move")
         self.assertEqual(item["time"], [round(POP6 / FPS, 3), round((POP6 + 6) / FPS, 3)])
         self.assertIn("enter", item["summary"])
-        # its numbers, for a statement citing it as measured: the steps, the length and the entrance's keys
+        # its numbers, for a statement citing it as measured: the steps, the length and the entrance's keys, the
+        # offsets also as amounts named by their direction
         keys = {k: v for k, v in rec["enter"].items() if k not in ("enter_style", "enter_ease")}
+        dx, dy = keys["enter_dx"], keys["enter_dy"]
+        keys[f"enter: starts {'right of' if dx >= 0 else 'left of'} where it holds"] = abs(dx)
+        keys[f"enter: starts {'below' if dy >= 0 else 'above'} where it holds"] = abs(dy)
         seg = next(s for s in rec["segments"] if s.get("id"))
         self.assertEqual(
             {v["name"]: v["value"] for v in item["values"]},
@@ -482,6 +509,46 @@ class TrackRecords(unittest.TestCase):
         refused(self, cs("zoom", d, "--at", "1.0", "--name", "logo_track"), "`track` already wrote")
         refused(self, cs("frames", d, "--from", "1", "--to", "1.2", "--name", "logo_text"), "`text` already wrote")
         track(self, "track", "logo_track", "1.0", "1.5", "--box", LOGO)  # its own name: replaced
+
+    def test_small_movements_in_a_row_are_one_item(self):
+        """A wobbling camera: each small movement (under 0.02 of the frame) is in the record, but the run of them is
+        one ledger item, printed once; the pan after it is an item of its own."""
+        rec, out, d = track(self, "track_wobble", "wobble", "0", "3.95")
+        items = [it for it in riffsheet_lib.ledger.load(d) if it["id"].startswith("move:wobble:")]
+        self.assertEqual([it["id"] for it in items], ["move:wobble:1", "move:wobble:2"])
+        run = [s for s in rec["segments"] if s.get("id") == "move:wobble:1"]
+        self.assertGreaterEqual(len(run), riffsheet_lib.track.SMALL_RUN)
+        values = {v["name"]: v["value"] for v in items[0]["values"]}
+        self.assertEqual(values["movements"], len(run))
+        self.assertLess(values["largest movement"], riffsheet_lib.track.SMALL_MOVE)
+        self.assertEqual(items[0]["time"], [run[0]["from"], run[-1]["to"]])
+        self.assertIn(f"{len(run)} small movements in a row", items[0]["summary"])
+        self.assertEqual(out.count("move:wobble:1"), 1)
+        pan = next(s for s in rec["segments"] if s.get("id") == "move:wobble:2")  # with the last wobble before it
+        self.assertLessEqual(abs(pan["end"]["dx"] - pan["start"]["dx"] + 72 / W), 0.02, pan)
+        self.assertLessEqual(len(rec["images"]), riffsheet_lib.track.SHEET_MAX_PAGES)
+
+    def test_the_evidence_sheet_is_capped_with_a_note(self):
+        """Over a box, cells are large: the sheet holds SHEET_MAX_PAGES pages at most, and says what it left out."""
+        rec, out, d = track(self, "track_wobble", "wobble_box", "0", "3.95", "--box", "0.2,0.2,0.6,0.6")
+        self.assertEqual(len(rec["images"]), riffsheet_lib.track.SHEET_MAX_PAGES)
+        self.assertRegex(rec["sheet_note"], r"^the sheet shows \d+ of the \d+ frames its 2 movements")
+        self.assertIn("SHEET: " + rec["sheet_note"], out)
+
+    def test_which_movements_are_items(self):
+        """A movement that changes nothing past the record's tolerance is no item; fewer than SMALL_RUN small ones
+        in a row stay items each; a change of the whole picture is the scan's to account for."""
+        held = {"dx": 0.0, "dy": 0.0, "scale": 1.0, "rot": 0.0, "opacity": 1.0}
+
+        def move(t, dx):
+            return {"kind": "move", "from": t, "to": t + 0.1, "frames": 3, "start": held, "end": dict(held, dx=dx)}
+
+        segs = [move(0.0, 0.001), {"kind": "hold", "from": 0.1, "to": 0.3}, move(0.3, 0.01), move(0.4, 0.01),
+                {"kind": "absent", "from": 0.5, "to": 0.6}, move(0.6, 0.01), move(0.7, 0.01), move(0.8, 0.01),
+                {"kind": "change", "from": 0.9, "to": 1.0}]  # fmt: skip
+        groups = riffsheet_lib.track.item_groups(segs, whole=True)
+        self.assertEqual([[s["from"] for s in g] for g in groups], [[0.3], [0.4], [0.6, 0.7, 0.8]])
+        self.assertEqual(len(riffsheet_lib.track.item_groups(segs, whole=False)), 4)  # a box's change is one
 
     def test_reference_given(self):
         rec, out, d = track(

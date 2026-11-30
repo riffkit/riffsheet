@@ -31,7 +31,7 @@ from .scandir import (
     record_followup,
     scratch_dir,
 )
-from .sheets import cell_dims, compose, report_images
+from .sheets import cell_dims, compose, label_fs, plan_grid, report_images
 from .util import _box_px, _hex, at_most, die, even, fmt_t, write_json, write_text
 
 # ----------------------------------------------------------------------------- sizes
@@ -1401,6 +1401,11 @@ class Cut:
 
 MOVE_TOL = {"dx": 0.002, "dy": 0.002, "scale": 0.01, "rot": 0.5, "opacity": 0.03}  # a quantity changes (or
 # overshoots) only past these: about the fit's own spread on a held region
+SMALL_MOVE = 0.02  # a movement that changes the region by less than this (movement_size: a share of the frame, or
+# the log of its scale) is small: the least the camera's own measurement counts as a move (camera.MOVE_MIN) ...
+SMALL_RUN = 3  # ... and this many small ones in a row (handheld wobble, a busy picture) are one ledger item
+SHEET_MAX_PAGES = 3  # the evidence sheet holds at most this many pages: past what they hold, each movement keeps its
+# first and last frames and fewer between, and the record says so (sheet_note)
 
 
 def _runs(idx):
@@ -1413,16 +1418,62 @@ def _runs(idx):
     return [tuple(r) for r in out]
 
 
+def changed(s):
+    """Whether a movement changes anything past what the record counts as a change (MOVE_TOL), from its start
+    to its end or past its end (overshoot): a movement that changes nothing (`no change`) is no ledger item."""
+    a, b = s.get("start"), s.get("end")
+    if not (a and b):
+        return True
+    return bool(s.get("overshoot")) or any(abs(b[k] - a[k]) > MOVE_TOL[k] for k in STATE_KEYS)
+
+
+def movement_size(s, whole):
+    """How much a movement changes the region at most: its place (shares of the frame), its size (the log of its
+    scale), its turn (the share of the region's half-width its corners move) and, for a box, its opacity, each
+    from its start to its end with any overshoot past it."""
+    a, b, over = s["start"], s["end"], s.get("overshoot") or {}
+    sizes = [
+        abs(b["dx"] - a["dx"]) + over.get("dx", 0),
+        abs(b["dy"] - a["dy"]) + over.get("dy", 0),
+        abs(math.log(max(1e-6, b["scale"]) / max(1e-6, a["scale"]))) + over.get("scale", 0),
+        (abs(b["rot"] - a["rot"]) + over.get("rot", 0)) * math.pi / 180 * 0.5,
+    ]
+    if not whole:  # the whole picture's contrast against its reference changes with what it shows
+        sizes.append(abs(b["opacity"] - a["opacity"]) + over.get("opacity", 0))
+    return max(sizes)
+
+
+def item_groups(segs, whole):
+    """The segments that are ledger items, grouped one list per item, in time order: each entrance, exit and
+    change (of a box: the whole picture showing something else is a shot change or its content changing, which
+    the scan's own items already account for) and each movement that changes something (changed()); a run of
+    SMALL_RUN movements or more in a row, each under SMALL_MOVE (handheld wobble, a busy picture), with only holds
+    between them, is one item."""
+    groups, run = [], []
+
+    def flush():
+        groups.extend([run[:]] if len(run) >= SMALL_RUN else [[x] for x in run])
+        run.clear()
+
+    for s in segs:
+        if s["kind"] == "hold" or s["kind"] == "move" and not changed(s):
+            continue
+        if s["kind"] == "move" and movement_size(s, whole) < SMALL_MOVE:
+            run.append(s)
+            continue
+        flush()
+        if s["kind"] in MOVES and not (whole and s["kind"] == "change"):
+            groups.append([s])
+    flush()
+    return groups
+
+
 def track_record(tr, name):
     """The record `look/<name>.json` holds."""
     rows = frame_rows(tr)
     cut = Cut(tr, rows)
-    k = 0
-    for s in cut.segs:
-        # the whole picture showing something else is a shot change or its content changing, which the
-        # scan's own items already account for
-        if s["kind"] in MOVES and not (tr.box is None and s["kind"] == "change"):
-            k += 1
+    for k, group in enumerate(item_groups(cut.segs, tr.box is None), 1):
+        for s in group:
             s["id"] = f"move:{name}:{k}"
     fr = [tr.pts[tr.frames[i + 1]] - tr.pts[tr.frames[i]] for i in range(tr.n - 1)]
     rec = {
@@ -1458,41 +1509,55 @@ MOVES = ("enter", "move", "exit", "change")
 
 
 # ----------------------------------------------------------------------------- the evidence sheet
-def sheet_frames(rec, tr):
-    """Window indices to show: the reference, then for each movement its frames from the one before it began
-    (an entrance: the last frame without it) to the one after it ended (an exit: the first without it),
-    sampled evenly past SHEET_MOVE_FRAMES; for a change its first and last frames; each unresolved span's
-    frames. With none of these, the window's first and last frames."""
+def _even(idx, cap):
+    """At most cap of these indices, the first and last among them, the rest evenly between."""
+    idx = list(idx)
+    if len(idx) <= cap:
+        return idx
+    return sorted({idx[round(k * (len(idx) - 1) / (cap - 1))] for k in range(cap)})
+
+
+def sheet_frames(rec, tr, cap=None):
+    """Window indices to show, and a note when they are fewer than the frames to show: the reference, then for
+    each ledger item its frames from the one before it began (an entrance: the last frame without it) to the one
+    after it ended (an exit: the first without it), sampled evenly past SHEET_MOVE_FRAMES (a run of small movements
+    is one item: its frames are sampled over the whole run); for a change its first and last frames; each
+    unresolved span's frames. Past `cap` frames in all, each keeps its first and last frames and fewer between.
+    With none of these, the window's first and last frames."""
     t_of = {round(r["t"], 3): i for i, r in enumerate(rec["frames"])}
-    want = []
-
-    def span(a, b, cap=SHEET_MOVE_FRAMES):
-        idx = list(range(max(0, a), min(tr.n - 1, b) + 1))
-        if len(idx) > cap:
-            idx = sorted({idx[round(k * (len(idx) - 1) / (cap - 1))] for k in range(cap)})
-        want.extend(idx)
-
+    spans, at = [], {}  # [first, last, only the ends] for each item, change and unresolved stretch
     for s in rec["segments"]:
         a, b = t_of[s["from"]], t_of[s["to"]]
-        if s["kind"] == "enter":
-            span(a - 1, b)
-        elif s["kind"] == "exit":
-            span(a, b + 1)
-        elif s["kind"] == "move":
-            span(a, b)
-        elif s["kind"] == "change":
-            want.extend([a, b])
-    for u in rec["unresolved"]:
-        span(t_of[u["from"]], t_of[u["to"]])
-    if not want:
-        want = [0, tr.n - 1]
-    return [tr.ref] + sorted(set(want) - {tr.ref})
+        a, b = a - (s["kind"] == "enter"), b + (s["kind"] == "exit")
+        if s.get("id") in at:
+            spans[at[s["id"]]][1] = b
+        elif s.get("id") or s["kind"] == "change":
+            if s.get("id"):
+                at[s["id"]] = len(spans)
+            spans.append([a, b, s["kind"] == "change"])
+    spans += [[t_of[u["from"]], t_of[u["to"]], False] for u in rec["unresolved"]]
+    lists = [
+        [max(0, a), min(tr.n - 1, b)] if ends else _even(range(max(0, a), min(tr.n - 1, b) + 1), SHEET_MOVE_FRAMES)
+        for a, b, ends in spans
+    ]
+    want = sorted({i for x in lists for i in x} - {tr.ref})
+    note = None
+    if cap and len(want) > cap - 1:
+        every = sorted({i for a, b, _ in spans for i in range(max(0, a), min(tr.n - 1, b) + 1)} - {tr.ref})
+        per = max(2, (cap - 1) // len(lists))
+        want = _even(sorted({i for x in lists for i in _even(x, per)} - {tr.ref}), cap - 1)
+        note = (
+            f"the sheet shows {len(want)} of the {len(every)} frames its {len(lists)} movements, changes and "
+            f"unresolved stretches span (on {SHEET_MAX_PAGES} pages at most, with the reference): the first and last "
+            f"of each and frames evenly between; look/{rec['name']}.json holds every frame's values"
+        )
+    return [tr.ref] + (want or sorted({0, tr.n - 1} - {tr.ref})), note
 
 
 def draw_sheet(video, info, rec, tr, d, name, tmp):
     """look/<name>.jpg: each frame sheet_frames picks, with the box the fit places the region in drawn on it
     and the measured values under it (pages _01, _02 ... when they do not fit on one)."""
-    idx = sheet_frames(rec, tr)
+    idx, _ = sheet_frames(rec, tr)
     rows = rec["frames"]
     kind_at = {}
     for s in rec["segments"]:
@@ -1507,6 +1572,11 @@ def draw_sheet(video, info, rec, tr, d, name, tmp):
         mx, my = 0.25 * (x1 - x0), 0.25 * (y1 - y0)
         crop = [max(0.0, x0 - mx), max(0.0, y0 - my), min(1.0, x1 + mx), min(1.0, y1 + my)]
     cw, ch, _ = cell_dims(info, crop, CELL_LONG)
+    lines = 3  # the labels under each cell, as compose lays them: the cap is SHEET_MAX_PAGES pages of these cells
+    cols, rows_ = plan_grid(cw, ch + lines * round(label_fs(cw) * 1.25) + 6, 10**6)
+    idx, note = sheet_frames(rec, tr, SHEET_MAX_PAGES * cols * rows_)
+    if note:
+        rec["sheet_note"] = note
     cellmap = extract_cells(video, [tr.frames[i] for i in idx], crop, cw, ch, tmp, "tk", info)
     W, H = info["width"], info["height"]
     cx, cy, cpw, cph = _box_px(crop, W, H) if crop else (0, 0, W, H)  # the crop as extracted
@@ -1559,6 +1629,35 @@ def seg_line(s, whole=False):
     if s["ease"]:
         line += f"; ease {s['ease']}"
     return line
+
+
+def run_line(g, whole):
+    """A run of small movements that is one ledger item, in a line of the printout and its item's summary."""
+    sizes = [movement_size(s, whole) for s in g]
+    return (
+        f"{fmt_t(g[0]['from'])}-{fmt_t(g[-1]['to'])} {len(g)} small movements in a row, with holds between, each "
+        f"under {SMALL_MOVE} of the frame or of its size (the largest {max(sizes):.4f}); each is in the record"
+    )
+
+
+def run_values(g, whole):
+    """The numbers of a run of small movements as (kind, name, value): how many, their frames, the run's duration
+    and the largest movement's size."""
+    return [
+        ("count", "movements", len(g)),
+        ("count", "frames", sum(s["frames"] for s in g)),
+        ("time", "duration", round(g[-1]["to"] - g[0]["from"], 3)),
+        ("share", "largest movement", round(max(movement_size(s, whole) for s in g), 4)),
+    ]
+
+
+def item_segments(rec):
+    """{ledger id: its segments, in order}: one segment, or the run of small movements the item stands for."""
+    out = {}
+    for s in rec["segments"]:
+        if s.get("id"):
+            out.setdefault(s["id"], []).append(s)
+    return out
 
 
 KEY_KINDS = {"dx": "share", "dy": "share", "scale": "share", "opacity": "share", "dur": "time"}  # an enter_* key's
@@ -1624,12 +1723,15 @@ def cmd_track(a):
     shutil.rmtree(tmp, ignore_errors=True)
     write_json(os.path.join(d, "look", name + ".json"), rec, indent=1, ensure_ascii=False)
     items = []
-    for s in rec["segments"]:
-        if s.get("id"):
-            summary = f"{name}: " + seg_line(s)
-            if any(u["from"] <= s["to"] and s["from"] <= u["to"] for u in rec["unresolved"]):
-                summary += f"; partly unresolved (look/{name}.json says why)"
-            items.append(ledger.item(s["id"], "move", (s["from"], s["to"]), summary, move_values(rec, s)))
+    for iid, g in item_segments(rec).items():
+        t0, t1 = g[0]["from"], g[-1]["to"]
+        if len(g) == 1:
+            summary, values = f"{name}: " + seg_line(g[0]), move_values(rec, g[0])
+        else:
+            summary, values = f"{name}: " + run_line(g, rec["whole_frame"]), run_values(g, rec["whole_frame"])
+        if any(u["from"] <= t1 and t0 <= u["to"] for u in rec["unresolved"]):
+            summary += f"; partly unresolved (look/{name}.json says why)"
+        items.append(ledger.item(iid, "move", (t0, t1), summary, values))
     ledger.add(d, items, prefix=f"move:{name}:")
     record_followup(
         d,
@@ -1656,7 +1758,14 @@ def print_track(rec, imgs, d, ref_given):
         f"relative to it, ENTER and EXIT to the state held after (before) the movement. The region's own pixels: "
         f"box {eb}, center {rec['anchor'][0]:.3f},{rec['anchor'][1]:.3f} (dx and dy follow this point)"
     )
+    runs = {i: g for i, g in item_segments(rec).items() if len(g) > 1}
     for s in rec["segments"]:
+        if s.get("id") in runs:  # a run of small movements, one item: one line, its holds and movements inside
+            if s is runs[s["id"]][0]:
+                print(f"  {s['id']} {run_line(runs[s['id']], rec['whole_frame'])}")
+            continue
+        if s["kind"] == "hold" and any(g[0]["from"] <= s["from"] and s["to"] <= g[-1]["to"] for g in runs.values()):
+            continue
         print(f"  {s.get('id', '') + ' ' if s.get('id') else ''}{seg_line(s, rec['whole_frame'])}")
     for u in rec["unresolved"]:
         print(f"  UNRESOLVED {fmt_t(u['from'])}-{fmt_t(u['to'])}: {u['why']}")
@@ -1667,4 +1776,6 @@ def print_track(rec, imgs, d, ref_given):
         f"  saved as look/{rec['name']}.json (every frame: present, dx, dy, scale, rot, opacity, color, residual); "
         f"the fitted box on each frame of each movement, to check by eye:"
     )
+    if rec.get("sheet_note"):
+        print(f"  SHEET: {rec['sheet_note']}")
     report_images(imgs, d, [f"{{words|seen:{view_name(im['path'])}}}" for im in imgs])
