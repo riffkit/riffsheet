@@ -185,4 +185,6 @@ To check an install, change into the skill's folder (`skills/riffsheet` in the r
 
 Wrong readings and bugs go to [Issues](../../issues/new/choose): there is a template for a statement in a riffsheet that is wrong, one for a bug or install problem, and one for something the tool lacked (what you or your agent needed, and what was used instead). How to run the tests and the rules for changes are in [CONTRIBUTING.md](CONTRIBUTING.md); changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
+If riffsheet is useful to you, a star on GitHub helps other people find it.
+
 MIT. See [`LICENSE`](LICENSE).

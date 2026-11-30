@@ -187,4 +187,6 @@ Swap 还能换的其他东西，例如外套的颜色，或者同时换衣服和
 
 读错的内容和 bug 请提到 [Issues](../../issues/new/choose)：有一个模板用于报告 riffsheet 里某句话错了，一个用于报告 bug 或安装问题，还有一个用于报告工具缺了什么（你或 agent 需要什么、改用了什么）。如何运行测试、修改需要遵守的规则见 [CONTRIBUTING.md](CONTRIBUTING.md)；改动记录见 [CHANGELOG.md](CHANGELOG.md)。
 
+如果 riffsheet 对你有用，在 GitHub 上点个星，能让更多人找到它。
+
 MIT。见 [`LICENSE`](LICENSE)。
