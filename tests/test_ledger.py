@@ -582,6 +582,11 @@ class Marks(unittest.TestCase):
         _, m, _ = self.take("{a hard cut|measured:cut:1}")
         self.assertEqual(self.states(m), {"cited ids exist": "passed", "inside the statement": "passed"})
         self.assertNotIn("agrees", m)
+        # every number inside a measured mark is compared: a label with a number goes outside it (METHOD.md)
+        _, m, _ = self.take("{shot 1 of 3, a hard cut at 00:02.0|measured:cut:1}")
+        self.assertEqual(m["checks"]["numbers agree"]["state"], "failed")
+        _, m, _ = self.take("Shot 1 of 3, {a hard cut at 00:02.0|measured:cut:1}.")
+        self.assertEqual(m["checks"]["numbers agree"]["state"], "passed")
         _, m, _ = self.take("{the cut at 00:02.5|measured:cut:1}")
         self.assertEqual(m["checks"]["numbers agree"]["state"], "failed")
         _, m, _ = self.take("{the cut at 00:02.0|measured:cut:1}", window=(5.0, 6.0))
@@ -607,7 +612,7 @@ class Marks(unittest.TestCase):
         self.assertEqual(self.src.unheard, ["here: {a click|heard:whole}"])
         out, m, unc = self.take("A {maybe red|?} mug.")
         self.assertEqual((out, m["source"], unc), ("A maybe red mug.", "uncertain", ["marked uncertain: maybe red"]))
-        self.assertEqual(self.src.cited(), {"cut:1": ["here"] * 6})
+        self.assertEqual(self.src.cited(), {"cut:1": ["here"] * 8})
 
     def test_a_mark_is_one_statement(self):
         _, m, _ = self.take("{" + " ".join(["word"] * 41) + "|shot_02}")
