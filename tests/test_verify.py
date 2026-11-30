@@ -1,9 +1,10 @@
-"""`verify`: the claims of a judgment with their evidence."""
+"""`verify`: the claims of a judgment with their evidence, and `build --verified` applying a verifier's answers."""
 
 import json
 import os
 import shutil
 import sys
+import tempfile
 import unittest
 import wave
 
@@ -11,7 +12,7 @@ from tests import clips
 from tests.clips import CLIPS, cs, index, jpeg_size, judgment, ok, read, refused
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
-from riffsheet_lib import constants, verify  # noqa: E402
+from riffsheet_lib import constants, schema, verify  # noqa: E402
 
 
 def setUpModule():
@@ -65,8 +66,66 @@ class Statements(unittest.TestCase):
         self.assertEqual(texts(verify.statements("A woman. She {wears a cap|?}.", False)), [("wears a cap", "?")])
 
 
+class Answers(unittest.TestCase):
+    """How answers count: by claim, the less favorable of two, only while the claim reads as it did."""
+
+    def test_answers(self):
+        v = tempfile.mkdtemp(prefix="riffsheet-verify-")
+        self.addCleanup(shutil.rmtree, v, True)
+        claims = [
+            {"claim": f"c{k}", "where": "segments[0].text", "text": f"Statement {k}.", "source": None, "time": [0, 2]}
+            for k in range(1, 6)
+        ]
+        with open(os.path.join(v, "claims.json"), "w", encoding="utf-8") as f:
+            json.dump(claims, f)
+        answers = [
+            {"claim": "c1", "verdict": "confirmed", "saw": ""},
+            {"claim": "c1", "verdict": "refuted", "saw": "a blue cap"},
+            {"claim": "c2", "verdict": "probably", "saw": ""},
+            {"claim": "c3", "verdict": "cannot_tell", "saw": "too small"},
+            {"claim": "c9", "verdict": "confirmed"},
+            "not an answer",
+        ]
+        with open(os.path.join(v, "answers.json"), "w", encoding="utf-8") as f:
+            json.dump(answers, f)
+        now = [dict(c) for c in claims]
+        now[3]["text"] = "Statement 4, rewritten."  # changed after the verifier was given it
+        got, msgs = verify.answers_for(v, now)
+        self.assertEqual(
+            got,
+            [
+                ("refuted", "a blue cap", ""),
+                ("not_verified", "", verify.NO_ANSWER),
+                ("cannot_tell", "too small", ""),
+                ("not_verified", "", verify.CHANGED),
+                ("not_verified", "", verify.NO_ANSWER),
+            ],
+        )
+        self.assertTrue(any("c1 has answers that disagree" in m for m in msgs), msgs)
+        self.assertTrue(any("'probably'" in m for m in msgs), msgs)
+        self.assertTrue(any(m.startswith("2 answer(s) name no claim") for m in msgs), msgs)
+
+    def test_first_line_of_the_account(self):
+        line = verify.verification_line
+        self.assertEqual(
+            line({"state": "not_run", "statements": 1}),
+            "**Verification.** Nothing in this account was verified: its 1 statement was not given to an independent "
+            "verifier.",
+        )
+        self.assertEqual(
+            line({"state": "ran", "statements": 0}),
+            "**Verification.** This account holds no statement for an independent verifier to check.",
+        )
+        ver = {"state": "ran", "statements": 2, "confirmed": 2, "refuted": 0, "cannot_tell": 0, "not_verified": 0}
+        self.assertEqual(
+            line(ver),
+            "**Verification.** 2 statements given to an independent verifier: 2 verified, 0 uncertain (the verifier "
+            "could not tell), 0 not verified.",
+        )
+
+
 class Verify(unittest.TestCase):
-    """verify on a scan of the main clip, with a ledger and sound windows written beside it."""
+    """verify and build --verified on a scan of the main clip, with a ledger and sound windows written beside it."""
 
     @classmethod
     def setUpClass(cls):
@@ -221,6 +280,92 @@ class Verify(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(v, "notes.txt")))
         self.assertIn("notes.txt", r.stdout)
         refused(self, cs("verify", self.d, "--judgment", jp, "--out", self.d), "no claims.json")
+
+    def test_answers_go_into_the_riffsheet(self):
+        j = judgment("Bars stand on a {table|shot_02}. They sit on a {bench|?}.", *self.ids)
+        jp = self.write("verify build", j)
+        v = os.path.join(clips.WORK, "verify build")
+        ok(self, cs("verify", self.d, "--judgment", jp, "--out", v))
+        claims = json.loads(read(os.path.join(v, "claims.json")))
+        self.assertEqual(
+            texts(claims),
+            [
+                ("A test pattern plays; a hard cut at 00:02.0.", None),
+                ("table", "seen:shot_02"),
+                ("bench", "?"),
+                ("The voice says hello world [voice:vs1]; a hard cut at 00:04.0.", None),
+                ("Cells swarm while a red block shows.", None),
+            ],
+        )
+        with open(os.path.join(v, "answers.json"), "w", encoding="utf-8") as f:
+            json.dump(
+                [
+                    {"claim": "c1", "verdict": "refuted", "saw": "a still card, not a pattern that plays"},
+                    {"claim": "c2", "verdict": "confirmed", "saw": ""},
+                    {"claim": "c3", "verdict": "confirmed", "saw": ""},
+                    {"claim": "c4", "verdict": "cannot_tell", "saw": "no sound in the pack"},
+                ],
+                f,
+            )
+        out = os.path.join(clips.WORK, "verify build out")
+        r = cs("build", self.d, "--judgment", jp, "--verified", v, "--out", out)
+        ok(self, r)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        self.assertEqual(schema.validate(A, schema.ANALYSIS_SCHEMA), [])
+        ver = A["_local"]["verification"]
+        self.assertEqual(
+            {k: ver[k] for k in ("state", "statements", "confirmed", "refuted", "cannot_tell", "not_verified")},
+            {"state": "ran", "statements": 5, "confirmed": 2, "refuted": 1, "cannot_tell": 1, "not_verified": 1},
+        )
+        self.assertEqual(
+            [x["verdict"] for x in ver["claims"]], ["refuted", "confirmed", "confirmed", "cannot_tell", "not_verified"]
+        )
+        self.assertEqual(ver["claims"][4]["why"], verify.NO_ANSWER)
+        # refuted: a problem, with what the verifier saw
+        refuted_ = [p for p in A["_local"]["checks"] if p.startswith("REFUTED")]
+        self.assertEqual(len(refuted_), 1)
+        self.assertIn("a still card, not a pattern that plays", refuted_[0])
+        self.assertIn("REFUTED by the verifier, segment 1", r.stdout)
+        # could not tell: marked uncertain; the {bench|?} the verifier confirmed is no longer
+        unc = A["_prose_segments"][1]["claims"]["uncertain"]
+        self.assertEqual(unc, [verify.NOT_VERIFIED_NOTE + claims[3]["text"]])
+        md = read(os.path.join(out, "riffsheet.md"))
+        lines = md.splitlines()
+        self.assertEqual(lines[0], "# main clip")
+        self.assertEqual(
+            lines[2],
+            "**Verification.** 5 statements given to an independent verifier: 2 verified, 1 refuted (under Open "
+            "checks), 1 uncertain (the verifier could not tell), 1 not verified (no answer).",
+        )
+        self.assertIn("a still card, not a pattern that plays", md[md.index("## Open checks") :])
+        self.assertIn("could not tell: The voice says", md[md.index("## Marked uncertain") :])
+        self.assertNotIn("bench", md[md.index("## Marked uncertain") :])
+
+        # a statement changed after the verifier saw it is not verified; the other answers still count
+        j["segments"][1]["text"] = j["segments"][1]["text"].replace("hello world", "hello, world")
+        r = cs("build", self.d, "--judgment", self.write("verify build", j), "--verified", v, "--out", out)
+        ok(self, r)
+        ver = json.loads(read(os.path.join(out, "riffsheet.json")))["_local"]["verification"]
+        self.assertEqual((ver["confirmed"], ver["refuted"], ver["cannot_tell"], ver["not_verified"]), (2, 1, 0, 2))
+        self.assertEqual(
+            read(os.path.join(out, "riffsheet.md")).splitlines()[2],
+            "**Verification.** 5 statements given to an independent verifier: 2 verified, 1 refuted (under Open "
+            f"checks), 0 uncertain (the verifier could not tell), 2 not verified (1 {verify.CHANGED}, 1 no answer).",
+        )
+
+        # without --verified nothing is verified, and riffsheet.md says so first
+        r = cs("build", self.d, "--judgment", jp, "--out", out)
+        ok(self, r)
+        self.assertIn("VERIFICATION: not run", r.stdout)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        self.assertEqual(A["_local"]["verification"]["state"], "not_run")
+        self.assertEqual(A["_local"]["verification"]["not_verified"], 5)
+        self.assertEqual(
+            read(os.path.join(out, "riffsheet.md")).splitlines()[2],
+            "**Verification.** Nothing in this account was verified: none of its 5 statements was given to an "
+            "independent verifier.",
+        )
+        refused(self, cs("build", self.d, "--judgment", jp, "--verified", out, "--out", out), "no claims.json")
 
 
 if __name__ == "__main__":

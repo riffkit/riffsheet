@@ -38,6 +38,7 @@ from .scandir import load_dir
 from .schema import ANALYSIS_SCHEMA, validate
 from .transcript import counts_by_character, is_unspaced_script, join_words, speech_doubt
 from .util import die, fmt_t, mmss, private, private_doc, read_json, weighted_median, write_json, write_text
+from .verify import apply_verified
 
 PAUSE_LISTED_S = 0.4  # pauses longer than this are listed with a line's pace (a breath, not a word gap)
 TREND_MIN_WORDS = 7  # a speed-up or slow-down is judged only on lines this long: halves of 3+ words each
@@ -1550,7 +1551,7 @@ def cmd_build(a):
     os.makedirs(out_dir, exist_ok=True)
     for stage in STAGES:
         stage(s)
-    write_outputs(s, analysis_of(s, d, out_dir), out_dir)
+    write_outputs(s, apply_verified(s, analysis_of(s, d, out_dir), getattr(a, "verified", None)), out_dir)
     print_report(s)
     if s.unconfirmed or s.unheard:
         sys.exit(EXIT_REFUSED)

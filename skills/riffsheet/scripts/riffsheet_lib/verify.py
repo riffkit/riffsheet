@@ -40,8 +40,13 @@ IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 # what holds through a stretch, few enough that a sheet of 480 px cells carries the frames of two claims
 PACK_MOMENTS = 4
 SOUND_PAD_S = 0.5  # a cited sound item's window is heard with this much before and after it (an event is a moment)
+VERDICTS = ("confirmed", "refuted", "cannot_tell")
+WORST_FIRST = ("refuted", "cannot_tell", "confirmed")  # two answers to one claim: the less favorable one counts
 WRITTEN = ("claims.json", "answers.json", "README.md", "packs")  # what a verify folder holds; a new run removes it
 CLAIM_KEYS = ("claim", "text", "sentence", "where", "source", "time", "at", "cites", "pack", "moments", "note")
+NOT_VERIFIED_NOTE = "not confirmed by the verifier, which could not tell: "
+NO_ANSWER, CHANGED, NOT_GIVEN = "no answer", "changed after it was given to the verifier", "not given to a verifier"
+AGENT_UNCERTAIN_NOTE = "not confirmed on a large view: "  # the note `build` gives a {words|?} statement
 
 
 # ----------------------------------------------------------------------------- the claims of a judgment
@@ -516,3 +521,179 @@ def cmd_verify(a):
         f"comes back as a problem to rewrite; after revising, run verify again (each run starts the folder afresh) "
         f"until none is refuted."
     )
+
+
+# ----------------------------------------------------------------------------- build --verified
+def answers_for(vdir, claims):
+    """Each claim's (verdict, what the verifier saw, why not verified), from V's claims and answers. An answer counts
+    for a claim of this judgment only while the claim reads as it did when V was written (where, words, source,
+    time); one that changed since is not verified. Also returns lines to print about answers that do not count."""
+    v = os.path.abspath(vdir)
+    cp, ap = os.path.join(v, "claims.json"), os.path.join(v, "answers.json")
+    if not os.path.isfile(cp):
+        die(f"--verified {vdir}: no claims.json there; run verify DIR --judgment J --out {vdir} first")
+    given = read_json(cp, "verify claims")
+    if not (isinstance(given, list) and all(isinstance(g, dict) and isinstance(g.get("claim"), str) for g in given)):
+        die(f"{cp} is not a claims file `verify` wrote; run verify again")
+    answers = read_json(ap, "verifier's answers") if os.path.exists(ap) else []
+    if not isinstance(answers, list):
+        die(f"{ap}: expected a JSON list of {{claim, verdict, saw}} (format in {v}/README.md)")
+    known = {g["claim"] for g in given}
+    said, msgs, stray = {}, [], 0
+    for x in answers:
+        cid = x.get("claim") if isinstance(x, dict) else None
+        if cid not in known:
+            stray += 1
+            continue
+        if x.get("verdict") not in VERDICTS:
+            msgs.append(f"the answer for {cid} gives verdict {x.get('verdict')!r}, not one of {', '.join(VERDICTS)}")
+            continue
+        saw = " ".join(str(x.get("saw") or "").split())
+        old = said.get(cid)
+        if old and old[0] != x["verdict"]:
+            msgs.append(f"{cid} has answers that disagree; the less favorable one counts")
+        if not old or WORST_FIRST.index(x["verdict"]) < WORST_FIRST.index(old[0]):
+            said[cid] = (x["verdict"], saw)
+        elif old[0] == x["verdict"] and saw and saw not in old[1]:
+            said[cid] = (old[0], (old[1] + "; " + saw).strip("; "))
+    if stray:
+        msgs.append(f"{stray} answer(s) name no claim of {cp}: not counted")
+    if not os.path.exists(ap):
+        msgs.append(f"no answers.json in {v}: the verifier has not answered")
+    pending = {}
+    for g in given:
+        pending.setdefault(_key(g), []).append(g["claim"])
+    out = []
+    for c in claims:
+        ids = pending.get(_key(c))
+        if not ids:
+            out.append(("not_verified", "", CHANGED))
+        else:
+            cid = ids.pop(0)
+            out.append(said[cid] + ("",) if cid in said else ("not_verified", "", NO_ANSWER))
+    return out, msgs
+
+
+def _notes_of(s, c, create):
+    """The list of uncertain notes a claim's statement goes out with: its segment's, or its entity's."""
+    coll, k = c["_place"]
+    if coll == "segments":
+        if k >= len(s.psegs):
+            return None
+        ps = s.psegs[k]
+        if create:
+            return ps.setdefault("claims", {}).setdefault("uncertain", [])
+        return (ps.get("claims") or {}).get("uncertain")
+    ident = (s.J.get(coll) or [])[k].get("id")
+    kind = "person" if coll == "people" else "source_image"
+    e = next((e for e in s.ents if e["id"] == ident and e["kind"] == kind), None)
+    if e is None:
+        return None
+    return e.setdefault("_notes", []) if create else e.get("_notes")
+
+
+def _lift(s, c):
+    """A {words|?} statement the verifier confirmed: the uncertain note `build` gave it is taken back."""
+    notes = _notes_of(s, c, False)
+    want = _squeeze(AGENT_UNCERTAIN_NOTE + c["text"])
+    k = next((i for i, x in enumerate(notes or []) if _squeeze(str(x)) == want), None)
+    if k is None:
+        return
+    del notes[k]
+    coll, i = c["_place"]
+    if notes:
+        return
+    if coll == "segments":
+        tags = s.psegs[i]["claims"]
+        del tags["uncertain"]
+        if not tags:
+            del s.psegs[i]["claims"]
+    else:
+        ident = (s.J.get(coll) or [])[i].get("id")
+        for e in s.ents:
+            if e["id"] == ident and e.get("_notes") is notes:
+                del e["_notes"]
+
+
+def apply_verified(s, analysis, vdir):
+    """`build --verified V`: a refuted claim becomes a problem (Open checks), with what the verifier saw; one it
+    could not tell goes out marked uncertain, as {words|?} does; a {words|?} statement it confirmed loses that mark;
+    one it did not answer, or that changed since, is not verified. Without V nothing is verified, and the analysis
+    says so. Writes `_local.verification`, which riffsheet.md's first line reads."""
+    claims = claims_of(s.J, s.jj.t)
+    if vdir:
+        results, msgs = answers_for(vdir, claims)
+    else:
+        results, msgs = [("not_verified", "", NOT_GIVEN)] * len(claims), []
+    counts = {k: 0 for k in VERDICTS + ("not_verified",)}
+    rows, why_not = [], {}
+    for c, (verdict, saw, why) in zip(claims, results):
+        counts[verdict] += 1
+        uncertain = c["_how"][0] == UNCERTAIN
+        if verdict == "refuted":
+            s.problems.append(
+                f"REFUTED by the verifier, {c['_label']}: '{c['text']}': it saw instead: {saw or '(it did not say)'}"
+            )
+        elif verdict == "cannot_tell" and not uncertain:
+            notes = _notes_of(s, c, True)
+            if notes is not None:
+                notes.append(NOT_VERIFIED_NOTE + c["text"])
+        elif verdict == "confirmed" and uncertain:
+            _lift(s, c)
+        row = {"where": c["where"], "text": c["text"], "source": c["source"], "time": c["time"], "verdict": verdict}
+        if saw:
+            row["saw"] = saw
+        if why:
+            row["why"] = why
+            why_not[why] = why_not.get(why, 0) + 1
+        rows.append(row)
+    ver = {"state": "ran" if vdir else "not_run", "statements": len(claims), **counts, "claims": rows}
+    if vdir:
+        print(
+            f"VERIFICATION ({os.path.abspath(vdir)}): {len(claims)} statement(s): {counts['confirmed']} confirmed, "
+            f"{counts['cannot_tell']} the verifier could not tell (marked uncertain), {counts['refuted']} refuted "
+            f"(problems under CHECKS), {counts['not_verified']} not verified"
+            + (" (" + ", ".join(f"{n} {w}" for w, n in why_not.items()) + ")" if why_not else "")
+        )
+        for m in msgs:
+            print("  - " + m)
+    else:
+        print(
+            f"VERIFICATION: not run: none of the {len(claims)} statement(s) a verifier would check was checked "
+            f"(riffsheet.md says so on its first line). To check them: {util.CMD} verify DIR --judgment J --out V"
+        )
+    analysis["_local"]["verification"] = ver
+    analysis["_local"]["checks"] = s.problems or "all passed"
+    return analysis
+
+
+def _count(n, word):
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def verification_line(ver):
+    """riffsheet.md's first line under its title: how many statements an independent verifier confirmed, how many
+    are uncertain and how many were not verified; or that nothing was."""
+    ver = ver or {}
+    n = ver.get("statements", 0)
+    if not n:
+        return "**Verification.** This account holds no statement for an independent verifier to check."
+    if ver.get("state") != "ran":
+        given = "its 1 statement was not given" if n == 1 else f"none of its {n} statements was given"
+        return f"**Verification.** Nothing in this account was verified: {given} to an independent verifier."
+    why = {}
+    for c in ver.get("claims") or []:
+        if c.get("why"):
+            why[c["why"]] = why.get(c["why"], 0) + 1
+    if len(why) == 1:
+        reasons = f" ({next(iter(why))})"
+    else:
+        reasons = " (" + ", ".join(f"{k} {w}" for w, k in why.items()) + ")" if why else ""
+    parts = [
+        f"{ver['confirmed']} verified",
+        f"{ver['cannot_tell']} uncertain (the verifier could not tell)",
+        f"{ver['not_verified']} not verified{reasons}",
+    ]
+    if ver.get("refuted"):
+        parts.insert(1, f"{ver['refuted']} refuted (under Open checks)")
+    return f"**Verification.** {_count(n, 'statement')} given to an independent verifier: " + ", ".join(parts) + "."

@@ -280,11 +280,12 @@ class Stages(unittest.TestCase):
         self.assertEqual(A["_local"]["stages"]["speech_recognition"]["state"], "not_run")
         self.assertEqual(A["metadata"]["_src"]["speaking_mode"], "cannot_judge_locally")
         md = read(os.path.join(out, "riffsheet.md")).splitlines()
-        self.assertIn("· speech not transcribed", md[2])
+        self.assertTrue(md[2].startswith("**Verification.** "), md[2])  # first under the title, then the headline
+        self.assertIn("· speech not transcribed", md[4])
         self.assertNotIn("no speech", "\n".join(md))
-        self.assertTrue(md[4].startswith("**Sound.** Not judged: no hearing check was taken"), md[4])
-        self.assertTrue(md[6].startswith("**Not in this analysis.** Speech recognition did not run:"), md[6])
-        self.assertIn("whether anyone speaks is not known", md[6])
+        self.assertTrue(md[6].startswith("**Sound.** Not judged: no hearing check was taken"), md[6])
+        self.assertTrue(md[8].startswith("**Not in this analysis.** Speech recognition did not run:"), md[8])
+        self.assertIn("whether anyone speaks is not known", md[8])
 
 
 def fake_transcribe(t, *extra, no_speech=0.412):
@@ -403,9 +404,9 @@ class PossiblyNotSpeech(unittest.TestCase):
         A = json.loads(read(os.path.join(out, "riffsheet.json")))
         self.assertEqual((A["metadata"]["speaking_mode"], A["metadata"]["_src"]["speaking_mode"]), ("none", "inferred"))
         md = read(os.path.join(out, "riffsheet.md")).split("\n")
-        self.assertIn(" · no speech · ", md[2])
+        self.assertIn(" · no speech · ", md[4])
         self.assertRegex(
-            md[4],
+            md[6],
             r"^\*\*Set aside as not speech\.\*\* The agent judged these words, which the speech recognizer returned, "
             r"not to be speech, so no spoken line holds them: “[^”]+” \(00:02\.3–00:03\.4\)\. Its reason: Flagged "
             r"POSSIBLY NOT SPEECH at 0\.41, and no face is in frame\.$",
@@ -454,7 +455,7 @@ class PossiblyNotSpeech(unittest.TestCase):
         self.assertEqual([v["text"] for v in A["audio"]["voice_segments"]], ["hello world"])
         md = read(os.path.join(out, "riffsheet.md")).split("\n")
         self.assertEqual(
-            md[4:6],
+            md[6:8],
             [
                 "**Set aside as not speech.** The agent judged these words, which the speech recognizer returned, "
                 "not to be speech, so no spoken line holds them: “na na na” (00:04.2–00:04.8). Its reason: No mouth "

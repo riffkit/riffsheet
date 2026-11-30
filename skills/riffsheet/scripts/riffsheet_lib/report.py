@@ -7,6 +7,7 @@ import re
 from .capabilities import sound_line, stage_lines, untested_lines
 from .constants import CLOSING_QUOTES
 from .util import mmss
+from .verify import verification_line
 
 FORMAT_WORDS = {
     "single_shot": "one picture at a time",
@@ -146,8 +147,9 @@ def report_md(idx, A, J):
                 nm = (f"a {o} person", f"the {o} person")
                 k += 1
             # what the agent tagged uncertain about the person itself (whether every clip shows the same
-            # one) is said where the person is first named, so the account does not state it as settled
-            own = [x for x in e.get("_notes") or [] if not str(x).startswith("not confirmed on a large view")]
+            # one) is said where the person is first named, so the account does not state it as settled; a detail
+            # not confirmed (on a large view, or by the verifier) is listed under Marked uncertain instead
+            own = [x for x in e.get("_notes") or [] if not str(x).startswith("not confirmed")]
             names[e["id"]] = ((nm[0] + " (uncertain: " + "; ".join(own) + ")") if own else nm[0], nm[1])
         elif e["kind"] == "source_image":
             sem = re.sub(r"^(a|an|the)\s+", "", e["semantic"].strip().rstrip("."), flags=re.I)
@@ -157,7 +159,14 @@ def report_md(idx, A, J):
     lines = {v["id"]: v["text"] for v in A["audio"]["voice_segments"]}
     title = os.path.splitext(os.path.basename(idx["video"]))[0]
     n_lines = len(A["audio"]["voice_segments"])
-    L = [f"# {title}", "", headline(m, len(idx["shots"]), n_lines)]
+    # first, what an independent verifier confirmed of what follows (or that nothing was verified)
+    L = [
+        f"# {title}",
+        "",
+        verification_line(A["_local"].get("verification")),
+        "",
+        headline(m, len(idx["shots"]), n_lines),
+    ]
     music = A["_local"].get("dropped_as_music") or []
     if music:  # words the agent judged not speech (music_words): the line above rests on that judgment
         ws = idx.get("_words") or []
