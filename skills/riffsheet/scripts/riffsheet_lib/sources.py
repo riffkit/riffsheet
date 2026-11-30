@@ -50,17 +50,22 @@ COLOR_TOL = 40  # a written #RRGGBB agrees with a measured color within this man
 # says what kind of value it is (ledger.VALUE_KINDS): s or ms a time, dB a level, % or no unit with a decimal point
 # a share, x a scale (times as large, as the scan prints a zoom: `pushed in 1.56x`), ° or degrees an angle (a turn,
 # as `track` prints it), fr, frames or px or no unit and no decimal point a count, words/s or per second a rate; a
-# range's unit is both its ends' (numbers()). A number that is part of a name (S2, vs1, L3, T4, 2nd, 4K, 4x4) is no
-# number of a measurement
+# range's unit is both its ends' (numbers()). A number that is part of a name (S2, vs1, L3, T4, 2nd, 4K, 4x4, 16:9)
+# is no number of a measurement
 NUMBER_RE = re.compile(
     r"(?P<hex>#[0-9A-Fa-f]{6})(?![0-9A-Za-z])"
     r"|(?<![\w.:#])(?P<mm>\d{1,2}):(?P<ss>\d{2}(?:\.\d+)?)(?![\w:])"
     r"|(?<![\w.:#])(?P<sign>(?<![\w.])[-−+])?(?P<num>\d+(?:\.\d+)?)"
     r"(?:\s?(?P<unit>ms|seconds?|secs?|s|dB|db|%|frames?|fr|px|fps|x|°|deg(?:rees?)?"
-    r"|(?:(?:words?|characters?)\s?)?(?:/\s?s|per\s+second)))?(?![\w.]?\w)"
+    r"|(?:(?:words?|characters?)\s?)?(?:/\s?s|per\s+second)))?(?![\w.:]?\w)"
 )
 SIGNS = ("+", "-", "−")  # a number written with one of these is signed (comparable())
-RANGE_JOIN_RE = re.compile(r"\s*[-–—]\s*|\s+to\s+")  # what joins the two ends of a range: 1.0–2.0 s, 1.0 to 2.0 s
+# what joins the two ends of a range: a dash (a hyphen, an en or em dash, or a minus sign), with or without white
+# space either side, or `to`: 1.0–2.0 s, 1.0 - 2.0 s, 1.0−2.0 s, 1.0 to 2.0 s
+RANGE_JOIN_RE = re.compile(r"\s*[-–—−]\s*|\s+to\s+")
+# the kinds of value that are never below zero: a minus written on such a number straight after another number,
+# with white space between and none after it (4.0 -4.4 s), is the dash of a range, not a sign
+NEVER_NEGATIVE = ("time", "scale", "count", "rate")
 UNIT_KIND = {
     "ms": "time",
     "s": "time",
@@ -195,15 +200,28 @@ def split_at(ref):
 def numbers(words):
     """The numbers in a statement: (text, kind, value, precision), kind the kind of value it is compared with (one
     of ledger.VALUE_KINDS, by its unit, NUMBER_RE); precision is half a unit of the last digit written. A range's
-    unit is both its ends': a number with no unit written straight before a dash or `to` and a number with a unit
-    takes that unit (`1.0–2.0 s`, `1.0 to 2.0 s`: both times)."""
+    unit is both its ends': a number with no unit written straight before a dash (RANGE_JOIN_RE) or `to` and a
+    number with a unit takes that unit (`1.0–2.0 s`, `1.0−2.0 s`, `1.0 to 2.0 s`: both times). A minus written on a
+    number of a kind that is never below zero (NEVER_NEGATIVE), straight after another number with only white space
+    between, is that dash, not a sign (`4.0 -4.4 s`: 4.0 s to 4.4 s); on a level, a share or an angle it is a sign
+    (`-12 -6 dB`, `dx +0.12 -0.05`)."""
     found = list(NUMBER_RE.finditer(words))
     units = [(m.group("unit") or "").lower() if m.group("num") else None for m in found]
-    for i in range(len(found) - 2, -1, -1):  # from the last, so each end of a longer range takes the unit
-        if units[i] == "" and units[i + 1] and RANGE_JOIN_RE.fullmatch(words[found[i].end() : found[i + 1].start()]):
-            units[i] = units[i + 1]
+    dash = [False] * len(found)  # the minus written on this number is the dash of a range
+    for i in range(len(found) - 1, 0, -1):  # from the last, so each end of a longer range takes the unit
+        m, before = found[i], found[i - 1]
+        gap = words[before.end() : m.start()]
+        dash[i] = (
+            bool(units[i])
+            and UNIT_KIND.get(units[i], "rate") in NEVER_NEGATIVE
+            and m.group("sign") in ("-", "−")
+            and not before.group("hex")
+            and gap.isspace()
+        )
+        if units[i - 1] == "" and units[i] and (dash[i] or RANGE_JOIN_RE.fullmatch(gap)):
+            units[i - 1] = units[i]
     out = []
-    for m, unit in zip(found, units):
+    for i, (m, unit) in enumerate(zip(found, units)):
         if m.group("hex"):
             out.append((m.group("hex"), "color", m.group("hex").upper(), 0))
             continue
@@ -215,7 +233,10 @@ def numbers(words):
         num = m.group("num")
         dec = len(num.partition(".")[2])
         val, prec = float(num), 0.5 * 10**-dec
-        if m.group("sign") in ("-", "−"):
+        text = m.group(0).strip()
+        if dash[i]:
+            text = text[1:]  # the dash before it, not its sign
+        elif m.group("sign") in ("-", "−"):
             val = -val
         if unit == "fps":
             continue  # no item measures a frame rate
@@ -225,7 +246,7 @@ def numbers(words):
             val, prec = val / 1000, prec / 1000
         elif unit == "%":
             val, prec = val / 100, prec / 100
-        out.append((m.group(0).strip(), kind, val, prec))
+        out.append((text, kind, val, prec))
     return out
 
 

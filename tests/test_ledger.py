@@ -465,6 +465,33 @@ class Numbers(unittest.TestCase):
         values = [("time", "on", 1.0), ("time", "off", 2.0)]
         self.assertEqual([sources.agrees(n, values, FRAME) for n in sources.numbers("1.0–2.0 s")], ["on", "off"])
 
+    def test_a_range_s_dash_in_each_spelling(self):
+        """Any dash joins a range: a hyphen, an en or em dash or a minus sign, with or without white space either side.
+        A minus written on a time, a scale, a count or a rate (never below zero) straight after another number is that
+        dash, not a sign; on a level, a share or an angle it stays a sign."""
+
+        def kinds(text):
+            return [(t, k, round(v, 4)) for t, k, v, _ in sources.numbers(text)]
+
+        both = [("4.0", "time", 4.0), ("4.4 s", "time", 4.4)]
+        for text in ("4.0 -4.4 s", "4.0−4.4 s", "4.0 −4.4 s", "4.0 − 4.4 s", "4.0- 4.4 s", "4.0 — 4.4 s"):
+            self.assertEqual(kinds(text), both, text)
+        self.assertEqual(kinds("4.0 s -4.4 s"), [("4.0 s", "time", 4.0), ("4.4 s", "time", 4.4)])
+        self.assertEqual(kinds("00:04.0 -00:04.4"), [("00:04.0", "time", 4.0), ("00:04.4", "time", 4.4)])
+        self.assertEqual(kinds("1.0 -1.5 -2.0 s"), [("1.0", "time", 1.0), ("1.5", "time", 1.5), ("2.0 s", "time", 2.0)])
+        self.assertEqual(kinds("0.5 -0.7x"), [("0.5", "scale", 0.5), ("0.7x", "scale", 0.7)])
+        self.assertEqual(kinds("3 -5 frames"), [("3", "count", 3.0), ("5 frames", "count", 5.0)])
+        # a sign where the kind can be below zero, or with no number before it
+        self.assertEqual(kinds("dx +0.12 -0.05"), [("+0.12", "share", 0.12), ("-0.05", "share", -0.05)])
+        self.assertEqual(kinds("-12 -6 dB"), [("-12", "count", -12.0), ("-6 dB", "db", -6.0)])
+        self.assertEqual(kinds("turned 0 -12°"), [("0", "count", 0.0), ("-12°", "angle", -12.0)])
+        self.assertEqual(kinds("at -0.03 s"), [("-0.03 s", "time", -0.03)])
+        values = [("time", "on", 4.0), ("time", "off", 4.4)]
+        found = sources.numbers("4.0 -4.4 s")
+        self.assertEqual([sources.agrees(n, values, FRAME) for n in found], ["on", "off"])
+        self.assertFalse(sources.signed(found[1]))
+        self.assertEqual(kinds("a 16:9 frame, a 3:2 crop"), [])  # a ratio is a name
+
     def test_agrees_within_a_frame_and_the_precision_written(self):
         values = [("time", "on", 2.333), ("db", "level", -12.4), ("count", "frames", 21), ("color", "fill", "#FF0000")]
 
