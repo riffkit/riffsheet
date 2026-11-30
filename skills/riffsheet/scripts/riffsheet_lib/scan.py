@@ -7,7 +7,7 @@ import shutil
 import statistics
 import time
 
-from . import VERSION, util
+from . import VERSION, ledger, util
 from .audio import (
     BED_SILENT_DB,
     BED_UP_DB,
@@ -20,6 +20,7 @@ from .audio import (
 )
 from .capabilities import STAGE_RECORDS, stage_lines, stages_of, untested_lines
 from .constants import LONG_VIDEO_S, REGION_SETTLE_MIN, STILL_LOCKED, STILL_MOVING
+from .coverage import scan_items
 from .elements import element_candidates, element_line, element_record, find_panes
 from .hearing import forget
 from .media import extract_cells, probe, run, run_timeout_for, set_timeout
@@ -452,6 +453,8 @@ def cmd_scan(a):
             os.path.join(out, "look", m["id"] + ".json"), element_record(m, m["id"]), indent=1, ensure_ascii=False
         )
     write_json(os.path.join(out, "frames.json"), {"pts": pts})
+    # what the analysis has to account for starts over with the scan: follow-up commands add their items
+    ledger.replace(out, [it for it, _ in scan_items(index)])
     index["scan_seconds"] = round(time.time() - t0, 2)
     write_json(os.path.join(out, "index.json"), index, indent=1, ensure_ascii=False)
     summ = summary_text(index, out)
@@ -742,6 +745,16 @@ def summary_text(ix, out):
     if ix.get("sound_at_cuts"):
         L += sound_at_lines(ix["sound_at_cuts"])
         L.append("")
+    items = [it for it, _ in scan_items(ix)]
+    kinds = {}
+    for it in items:
+        kinds[it["kind"]] = kinds.get(it["kind"], 0) + 1
+    L.append(
+        f"LEDGER ({ledger.LEDGER}): {len(items)} measured item(s) the analysis accounts for"
+        + (" (" + ", ".join(f"{n} {k}" for k, n in kinds.items()) + ")" if items else "")
+        + "; `text` and `element` add theirs; `build DIR` lists each with its id and time"
+    )
+    L.append("")
     L.append("IMAGES (pixel size, estimated tokens = ceil(w/28) x ceil(h/28))")
     tot = 0
     for im in ix["images"]:

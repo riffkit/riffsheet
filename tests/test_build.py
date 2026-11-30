@@ -111,9 +111,13 @@ class Build(unittest.TestCase):
             x.pop("scan_seconds")
             x.pop("followups", None)
         self.assertEqual(a, b)
+        base = [it["id"] for it in json.loads(read(os.path.join(d2, "ledger.json")))]
+        self.assertEqual(base, ["cut:1", "cut:2", "line:L0"])
+        here = [it["id"] for it in json.loads(read(os.path.join(self.d, "ledger.json")))]
+        self.assertEqual(here[:3], base)  # what the follow-up commands added comes after
         for root, _, files in os.walk(d2):
             for f in files:
-                if f.endswith((".jpg", ".json")) and f != "index.json":
+                if f.endswith((".jpg", ".json")) and f not in ("index.json", "ledger.json"):
                     rel = os.path.relpath(os.path.join(root, f), d2)
                     with open(os.path.join(d2, rel), "rb") as x, open(os.path.join(self.d, rel), "rb") as y:
                         self.assertEqual(x.read(), y.read(), rel)
