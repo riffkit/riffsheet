@@ -286,7 +286,7 @@ def cadence(ch, runs):
         return None
     other = _period(keys, vals, P, phase)
     if other != P:  # the steps repeat over another period: near it, the class that stands apart most, when found
-        got = best(other, other * CADENCE_DRIFT / span * max(other / P, P / other))
+        got = best(other, other * other / span)
         if got and min(1.0, 2 * classes * _tail(got[0])) <= CADENCE_CHANCE:
             z, P, phase = got
             chance = min(1.0, 2 * classes * _tail(z))
