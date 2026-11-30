@@ -24,6 +24,9 @@ says whether they are here and what getting them costs.
                                                  with J: riffsheet.json + riffsheet.md, plus checks
          [--verified V]                          with the answers of an independent verifier (verify)
   verify DIR --judgment J.json --out V           each statement to verify, with its evidence, for a verifier
+  compare RESULT REMAKE_DIR [--read R.json] [--out C]
+                                                 a remake's scan against a riffsheet: shot changes, shots,
+                                                 captions, graphics and cuts on loudness, paired and timed
 
 Boxes are fractions of the frame: x0,y0,x1,y1 with 0,0 = top-left. Overview cells carry a 10% grid.
 Every label shows the true timestamp of the frame it sits under (from the decoder, not a resampler).
@@ -40,6 +43,7 @@ import sys
 from . import FORMAT_VERSION, VERSION
 from .build import cmd_build
 from .capabilities import cmd_check
+from .compare import PAIR_WITHIN_S, cmd_compare
 from .elements import cmd_element
 from .hearing import cmd_hear_check, cmd_listen
 from .scan import cmd_scan
@@ -170,6 +174,22 @@ def main(argv=None, entry=None):
     p.add_argument("--judgment", required=True, help="the agent's judgment JSON")
     p.add_argument("--out", required=True, help="the folder to write the claims and their evidence to")
     p.set_defaults(fn=cmd_verify)
+    p = sub.add_parser("compare", help="a remake's scan against a riffsheet: structure and times, paired")
+    p.add_argument("result", help="the original's riffsheet.json, or the folder `build` wrote it to")
+    p.add_argument("remake", help="the remake's scan folder (after `scan`, and the `text` and `element` runs on it)")
+    p.add_argument(
+        "--read",
+        help="the remake's captions (and graphics) as you read them: "
+        '{"captions": [{"region": "NAME", "read": [["T4", "words"]]}], "graphics": [{"region": "NAME"}]}',
+    )
+    p.add_argument("--original-scan", help="the scan folder the riffsheet was built from (default: as it records)")
+    p.add_argument(
+        "--within",
+        type=float,
+        help=f"pair items at most this many seconds apart (default {PAIR_WITHIN_S})",
+    )
+    p.add_argument("--out", help="folder for compare.json (default REMAKE_DIR/compare)")
+    p.set_defaults(fn=cmd_compare)
     a = ap.parse_args(argv)
     try:
         a.fn(a)
