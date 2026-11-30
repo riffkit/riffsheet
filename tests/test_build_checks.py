@@ -305,8 +305,9 @@ class Report(unittest.TestCase):
         )
         # a check that did not run is never among the passed: no "all passed" while one is held back
         self.assertEqual(
-            line(counts(9, 0, {"no number in the words to compare": 2})),
-            "CHECKS: 9 ran: 9 passed, 0 failed; 2 did not run (2: no number in the words to compare)",
+            line(counts(9, 0, {"an image of the agent's own: the tool does not know which moment it shows": 2})),
+            "CHECKS: 9 ran: 9 passed, 0 failed; 2 did not run (2: an image of the agent's own: the tool does not "
+            "know which moment it shows)",
         )
 
     def test_a_check_that_did_not_run_keeps_all_passed_away(self):

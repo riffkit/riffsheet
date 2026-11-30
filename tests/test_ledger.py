@@ -447,8 +447,10 @@ class Marks(unittest.TestCase):
     def test_measured_inferred_own_heard_and_uncertain(self):
         _, m, _ = self.take("{the cut at 00:02.0|measured:cut:1}")
         self.assertEqual(m["agrees"], ["00:02.0 = cut:1 start"])
-        _, m, _ = self.take("{the cut|measured:cut:1}")
-        self.assertEqual(m["checks"]["numbers agree"], {"state": "not_run", "why": "no number in the words to compare"})
+        # words with no number have nothing to compare: no number check, so none is left not run
+        _, m, _ = self.take("{a hard cut|measured:cut:1}")
+        self.assertEqual(self.states(m), {"cited ids exist": "passed", "inside the statement": "passed"})
+        self.assertNotIn("agrees", m)
         _, m, _ = self.take("{the cut at 00:02.5|measured:cut:1}")
         self.assertEqual(m["checks"]["numbers agree"]["state"], "failed")
         _, m, _ = self.take("{the cut at 00:02.0|measured:cut:1}", window=(5.0, 6.0))

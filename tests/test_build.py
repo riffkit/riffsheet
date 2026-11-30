@@ -628,11 +628,29 @@ class MeasuredMarks(MainClipCase):
                 ("a #FE0101 block shows from 4.5 s to 5.5 s", "passed"),
                 ("it leaves at 5.6 s", "failed"),
                 ("a #0000FF one", "failed"),
-                ("it is plain", "not_run"),
+                ("it is plain", None),  # no number: nothing to compare, no such check
             ],
         )
         self.assertIn("5.6 s agrees with no measured time of graphic:red: 5.6 s vs graphic:red end 5.5", r.stdout)
-        self.assertIn("(1: no number in the words to compare)", r.stdout)
+        self.assertNotIn("did not run", r.stdout)
+
+    def test_a_measured_mark_with_no_number_lets_all_pass(self):
+        """{a hard cut|measured:cut:2}, as METHOD.md has the agent write it: its id exists and lies in the segment,
+        and with no number in its words there is nothing to compare, so no check is held back and the build can
+        reach all passed (the verifier checks its words against what was measured)."""
+
+        def edit(j):
+            j["segments"][1]["text"] += " At 00:04.0 {a hard cut|measured:cut:2}."
+
+        r, out = self.build("measured_no_number", edit=edit)
+        ok(self, r)
+        self.assertIn("CHECKS: all passed", r.stdout)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        (m,) = A["_local"]["sources"]
+        self.assertEqual(
+            m["checks"], {"cited ids exist": {"state": "passed"}, "inside the statement": {"state": "passed"}}
+        )
+        self.assertEqual(A["_local"]["check_counts"]["not_run"], 0)
 
     def test_an_id_must_exist_and_lie_inside_the_statement(self):
         def edit(j):

@@ -12,8 +12,9 @@ A statement is wrapped where it is written, `{words|SOURCE}`, SOURCE being one o
   ?                uncertain
 `build` checks only what can be measured: that each id, view or clip a mark cites exists; that a view's moment,
 an item's time or a clip's span lies inside the statement's stretch; and that each number in a measured
-statement agrees with a measured value of what it cites. It never reads what the words say. Each check is
-recorded as passed, failed or not run (with why): a check that did not run is never counted as passed.
+statement agrees with a measured value of what it cites (a measured statement with no number has nothing to
+compare, and gets no such check). It never reads what the words say. Each check is recorded as passed, failed or
+not run (with why): a check that did not run is never counted as passed.
 
 Taking the marks out also records the statements an independent verifier is given (`verify`): each marked statement
 (a measured one too: whether its words say what the numbers say, the direction and the quantity, is the verifier's
@@ -500,8 +501,7 @@ class Sources:
             return
         nums = numbers(rec["words"])
         if not nums:
-            rec["checks"]["numbers agree"] = check("not_run", "no number in the words to compare")
-            return
+            return  # nothing to compare, so no such check: the verifier checks the words against what was measured
         bad, told = [], []
         for n in nums:
             label = agrees(n, values, self.frame)
