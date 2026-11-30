@@ -474,7 +474,7 @@ class FlashesAndFades(unittest.TestCase):
             r = cs("build", d, "--judgment", p, "--out", out)
             ok(self, r)
             if k == 0:  # the format asks for no flash, but the ledger lists it until it is accounted for
-                self.assertIn("CHECKS: 1 problem(s), all under LEDGER below", r.stdout)
+                self.assertRegex(r.stdout, r"CHECKS: \d+ ran: \d+ passed, 1 failed \(all under LEDGER below\)")
                 self.assertIn("Not accounted for: flash:1 at 1.000 s (flash over one framing", r.stdout)
                 j["skip"].append({"id": "flash:1", "why": "a white frame over the same cells, nothing new shown"})
                 with open(p, "w", encoding="utf-8") as f:

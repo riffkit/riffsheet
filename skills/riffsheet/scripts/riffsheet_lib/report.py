@@ -172,6 +172,22 @@ def verification_line(v):
     )
 
 
+def checks_md(c):
+    """The line under the verification line: how many of the tool's checks ran and passed, failed (listed under
+    Open checks) and did not run, with why; nothing for a file written before build counted them."""
+    if not c:
+        return None
+    ran = c["passed"] + c["failed"]
+    if not c["failed"] and not c["not_run"]:
+        return f"**Checks.** All {ran} of the tool's checks ran and passed."
+    out = f"**Checks.** Of the tool's checks, {ran} ran: {c['passed']} passed, {c['failed']} failed"
+    out += " (under Open checks)" if c["failed"] else ""
+    if c["not_run"]:
+        why = "; ".join(f"{n}: {w.rstrip('.')}" for w, n in sorted((c.get("not_run_why") or {}).items()))
+        out += f"; {c['not_run']} did not run ({why})"
+    return out + "."
+
+
 def clock(t):
     """t as mm:ss.ss: the times of spoken lines, words and caption cues, to the hundredth."""
     t = round(max(0.0, t), 2)
@@ -267,8 +283,10 @@ def report_md(idx, A, J):
         "",
         verification_line(A["_local"].get("verification")),
         "",
-        headline(m, len(idx["shots"]), n_lines),
     ]
+    told = checks_md(A["_local"].get("check_counts"))
+    L += [told, ""] if told else []
+    L += [headline(m, len(idx["shots"]), n_lines)]
     music = A["_local"].get("dropped_as_music") or []
     if music:  # words the agent judged not speech (music_words): the line above rests on that judgment
         ws = idx.get("_words") or []

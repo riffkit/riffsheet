@@ -482,8 +482,23 @@ ANALYSIS_SCHEMA = {
                 "images_viewed": {},
                 "checks": {
                     "description": "every open check: the format's problems, failed source-mark checks, ledger "
-                    "items not accounted for; all passed only when every check ran and none failed",
+                    "items not accounted for, statements the verifier refuted, then each check that did not run "
+                    "(beginning `Did not run: `, with why); all passed only when every check ran and none failed",
                     "anyOf": [{"const": "all passed"}, _STRS],
+                },
+                "check_counts": {
+                    "type": "object",
+                    "description": "tool-written: how many of build's checks ran and passed, failed, and did not "
+                    "run, with why (not_run_why: each reason and how many checks it held back); the verifier's "
+                    "verdicts are counted under verification (absent in files written before riffsheet 0.4.0)",
+                    "required": ["passed", "failed", "not_run"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "passed": {"type": "integer"},
+                        "failed": {"type": "integer"},
+                        "not_run": {"type": "integer"},
+                        "not_run_why": {"type": "object", "additionalProperties": {"type": "integer"}},
+                    },
                 },
                 "ledger": {
                     "type": "object",

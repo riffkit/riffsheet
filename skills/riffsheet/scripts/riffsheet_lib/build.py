@@ -1288,12 +1288,42 @@ def unaccounted_line(it):
 
 
 def open_checks(s):
-    """Everything the checks found, in the order printed: the format's problems, the failed source-mark checks,
-    the ledger items not accounted for (and that the ledger check did not run, when it did not)."""
-    out = list(s.problems) + s.src.failures() + [unaccounted_line(it) for it in s.unaccounted]
+    """Every check that failed or did not run, in the order printed: the format's problems, the failed
+    source-mark checks, the ledger items not accounted for, each statement the verifier refuted, then each
+    check that did not run, with why (a mark's, or the ledger check)."""
+    out = list(s.problems) + s.src.failures() + [unaccounted_line(it) for it in s.unaccounted] + s.src.refuted
+    out += [f"{NOT_RUN}{x}" for x in s.src.not_run()]
     led = ledger_state(s)
     if led["state"] != "ran":
-        out.append("The ledger check did not run: " + led["why"])
+        out.append(f"{NOT_RUN}the ledger check: " + led["why"])
+    return out
+
+
+NOT_RUN = "Did not run: "  # how an open check that did not run begins
+
+
+def check_counts(s):
+    """How many of build's checks ran and passed, failed, and did not run, with why: the format's checks (one
+    check, passed when they find nothing, else each problem they find a failed check), each check of each source
+    mark, the ledger (each item a check, passed when it is accounted for and failed when not; or one check that
+    did not run, with why) and each statement the verifier refuted (a failed check). What the verifier said of
+    the rest is counted under `_local.verification`."""
+    out = {"passed": 0 if s.problems else 1, "failed": len(s.problems) + len(s.src.refuted), "not_run": 0}
+    why = {}
+    for m in s.src.marks:
+        for c in m["checks"].values():
+            out[c["state"]] += 1
+            if c["state"] == "not_run":
+                why[c["why"]] = why.get(c["why"], 0) + 1
+    led = ledger_state(s)
+    if led["state"] == "ran":
+        out["passed"] += len(s.ledger) - len(s.unaccounted)
+        out["failed"] += len(s.unaccounted)
+    else:
+        out["not_run"] += 1
+        why["the ledger check: " + led["why"]] = 1
+    if why:
+        out["not_run_why"] = why
     return out
 
 
@@ -1433,6 +1463,7 @@ def analysis_of(s, d, out_dir):
             ],
             "images_viewed": J.get("images_viewed"),
             "checks": open_checks(s) or "all passed",
+            "check_counts": check_counts(s),
             "confirmations": s.confirmed,
             "ledger": dict(
                 ledger_state(s),
@@ -1456,9 +1487,6 @@ def apply_verification(s, analysis, verified_dir):
     if not verified_dir:
         return analysis
     analysis["_local"]["verification"] = verification_record(s.src.claims, True)
-    if s.src.refuted:
-        checks = analysis["_local"]["checks"]
-        analysis["_local"]["checks"] = (checks if isinstance(checks, list) else []) + s.src.refuted
     return analysis
 
 
@@ -1500,20 +1528,28 @@ def write_outputs(s, analysis, out_dir):
     print(f"build: {out_dir}/riffsheet.json and riffsheet.md ({len(s.src.marks)} source mark(s))")
 
 
-def checks_line(n_problems, n_sources=0, n_ledger=0):
-    """The CHECKS line: how many problems there are, and how many are listed under each heading."""
-    total = n_problems + n_sources + n_ledger
-    if not total:
-        return "CHECKS: all passed"
+def checks_line(counts, n_problems=0, n_sources=0, n_ledger=0):
+    """The CHECKS line: how many checks ran and passed, failed (and under which heading each failed one is listed:
+    `n_problems` here, `n_sources` under SOURCES, `n_ledger` under LEDGER) and did not run, with why. All passed
+    only when every check ran and none failed."""
+    ran = counts["passed"] + counts["failed"]
+    if not counts["failed"] and not counts["not_run"]:
+        return f"CHECKS: all passed: {ran} check(s) ran, none failed"
+    out = f"CHECKS: {ran} ran: {counts['passed']} passed, {counts['failed']} failed"
     heads = [
         (n, where)
         for n, where in ((n_problems, "listed here"), (n_sources, "under SOURCES"), (n_ledger, "under LEDGER"))
         if n
     ]
     if len(heads) == 1:
-        return f"CHECKS: {total} problem(s)" + ("" if n_problems else f", all {heads[0][1]} below")
-    parts = [f"{n} {where}" for n, where in heads]
-    return f"CHECKS: {total} problem(s): " + ", ".join(parts[:-1]) + " and " + parts[-1] + " below"
+        out += f" ({'' if heads[0][1] == 'listed here' else 'all '}{heads[0][1]}{'' if n_problems else ' below'})"
+    elif heads:
+        parts = [f"{n} {where}" for n, where in heads]
+        out += " (" + ", ".join(parts[:-1]) + " and " + parts[-1] + " below)"
+    if counts["not_run"]:
+        why = counts.get("not_run_why") or {}
+        out += f"; {counts['not_run']} did not run (" + "; ".join(f"{n}: {w}" for w, n in sorted(why.items())) + ")"
+    return out
 
 
 def sources_lines(s):
@@ -1580,7 +1616,7 @@ def print_report(s):
         print("SOUND AT CAPTION APPEARANCES (measured times, not what the sound is): " + sp["captions"]["summary"])
     for line in verification_lines(verification_record(s.src.claims, bool(s.verified)), s.verified, s.answers):
         print(line)
-    print(checks_line(len(s.problems) + len(s.src.refuted), len(s.src.failures()), len(s.unaccounted)))
+    print(checks_line(check_counts(s), len(s.problems) + len(s.src.refuted), len(s.src.failures()), len(s.unaccounted)))
     for p in s.problems + s.src.refuted:
         print("  - " + p)
     print("\n".join(sources_lines(s)))

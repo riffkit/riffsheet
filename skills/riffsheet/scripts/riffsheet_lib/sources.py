@@ -251,6 +251,15 @@ class Sources:
                     out.append(f"{m['where']}: {{{m['words']}|{m['mark']}}}: {c['why']}")
         return out
 
+    def not_run(self):
+        """Each check of a mark that did not run, with its name and why, as one sentence for Open checks."""
+        out = []
+        for m in self.marks:
+            for name, c in m["checks"].items():
+                if c["state"] == "not_run":
+                    out.append(f"{m['where']}: {{{m['words']}|{m['mark']}}}: {name}: {c['why']}")
+        return out
+
     # ------------------------------------------------------------------ taking marks out of a text
     def take(self, text, window, where, uncertain, prose=False):
         """The text with its marks taken out (their words kept); each mark recorded and checked; each statement

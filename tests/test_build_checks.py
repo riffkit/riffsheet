@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skills", "riffsheet", "scripts")
 )
-from riffsheet_lib import build, report  # noqa: E402
+from riffsheet_lib import build, report, sources  # noqa: E402
 
 
 def state(J=None, cuts=(3.0,), dur=6.0, events=(), panes=None, words=(), in_by=None):
@@ -287,14 +287,46 @@ class VideoFormat(unittest.TestCase):
 
 class Report(unittest.TestCase):
     def test_checks_line(self):
-        self.assertEqual(build.checks_line(0, 0, 0), "CHECKS: all passed")
-        self.assertEqual(build.checks_line(2, 0, 0), "CHECKS: 2 problem(s)")
-        self.assertEqual(build.checks_line(0, 3, 0), "CHECKS: 3 problem(s), all under SOURCES below")
-        self.assertEqual(build.checks_line(0, 0, 4), "CHECKS: 4 problem(s), all under LEDGER below")
-        self.assertEqual(build.checks_line(2, 3, 0), "CHECKS: 5 problem(s): 2 listed here and 3 under SOURCES below")
+        def counts(passed, failed, why=None):
+            c = {"passed": passed, "failed": failed, "not_run": sum((why or {}).values())}
+            return dict(c, not_run_why=why) if why else c
+
+        line = build.checks_line
+        self.assertEqual(line(counts(9, 0)), "CHECKS: all passed: 9 check(s) ran, none failed")
+        self.assertEqual(line(counts(9, 2), 2), "CHECKS: 11 ran: 9 passed, 2 failed (listed here)")
+        self.assertEqual(line(counts(9, 3), 0, 3), "CHECKS: 12 ran: 9 passed, 3 failed (all under SOURCES below)")
+        self.assertEqual(line(counts(9, 4), 0, 0, 4), "CHECKS: 13 ran: 9 passed, 4 failed (all under LEDGER below)")
         self.assertEqual(
-            build.checks_line(1, 2, 3), "CHECKS: 6 problem(s): 1 listed here, 2 under SOURCES and 3 under LEDGER below"
+            line(counts(9, 5), 2, 3), "CHECKS: 14 ran: 9 passed, 5 failed (2 listed here and 3 under SOURCES below)"
         )
+        self.assertEqual(
+            line(counts(9, 6), 1, 2, 3),
+            "CHECKS: 15 ran: 9 passed, 6 failed (1 listed here, 2 under SOURCES and 3 under LEDGER below)",
+        )
+        # a check that did not run is never among the passed: no "all passed" while one is held back
+        self.assertEqual(
+            line(counts(9, 0, {"no number in the words to compare": 2})),
+            "CHECKS: 9 ran: 9 passed, 0 failed; 2 did not run (2: no number in the words to compare)",
+        )
+
+    def test_a_check_that_did_not_run_keeps_all_passed_away(self):
+        """A mark whose number check could not run: the counts, the open checks and riffsheet.md's Checks line say
+        it did not run, and none says all passed."""
+        s = state(J={})
+        s.src.take("{the cut|own:a frame of my own}", [0.0, 1.0], "segment 1", [])
+        s.src.marks[-1]["checks"]["moment"] = sources.check("not_run", "an image of the agent's own")
+        c = build.check_counts(s)
+        self.assertEqual((c["not_run"], c["not_run_why"]["an image of the agent's own"]), (2, 1))
+        self.assertNotIn("all passed", build.checks_line(c))
+        self.assertIn(
+            "Did not run: segment 1: {the cut|own:a frame of my own}: moment: an image of the agent's own",
+            build.open_checks(s),
+        )
+        told = report.checks_md(c)
+        self.assertIn("2 did not run", told)
+        self.assertNotIn("All", told)
+        self.assertEqual(report.checks_md({"passed": 4, "failed": 0, "not_run": 0}), "**Checks.** All 4 of the "
+                         "tool's checks ran and passed.")  # fmt: skip
 
     def test_mmss_rounds_before_splitting_minutes(self):
         from riffsheet_lib.util import mmss

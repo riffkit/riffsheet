@@ -52,14 +52,37 @@ class Build(unittest.TestCase):
         j = self.write("j1.json", "Bars stand on a table; {a mug sits there|zoom_9.99}.")
         r = cs("build", self.d, "--judgment", j, "--out", out)
         ok(self, r)
-        self.assertIn("CHECKS: 1 problem(s), all under SOURCES below", r.stdout)
+        self.assertRegex(r.stdout, r"CHECKS: \d+ ran: \d+ passed, 1 failed \(all under SOURCES below\)")
         self.assertIn("{a mug sits there|zoom_9.99}: no view 'zoom_9.99' in this scan folder", r.stdout)
         md = read(os.path.join(out, "riffsheet.md"))
         self.assertIn("## Open checks", md)
         self.assertIn("no view 'zoom_9.99'", md)
         A = json.loads(read(os.path.join(out, "riffsheet.json")))
         self.assertEqual(len(A["_local"]["checks"]), 1)
+        self.assertEqual((A["_local"]["check_counts"]["failed"], A["_local"]["check_counts"]["not_run"]), (1, 0))
         self.assertIn("Bars stand on a table; a mug sits there.", A["prose"])
+
+    def test_a_check_that_did_not_run_is_never_counted_as_passed(self):
+        """A seen mark on an image of the agent's own with no moment: the tool cannot check which moment it shows.
+        Nothing failed, yet the CHECKS line, `_local.checks`, `_local.check_counts` and riffsheet.md's Checks line
+        say a check did not run, and why; none says all passed."""
+        own = os.path.join(clips.WORK, "my own frame.png")
+        shutil.copyfile(os.path.join(self.d, "shots", "shot_02.jpg"), own)
+        out = os.path.join(clips.WORK, "build not run")
+        j = self.write("j_not_run.json", "Bars stand on a {table|seen:%s}." % own)
+        r = cs("build", self.d, "--judgment", j, "--out", out)
+        ok(self, r)
+        why = "an image of the agent's own: the tool does not know which moment it shows"
+        self.assertRegex(r.stdout, r"CHECKS: (\d+) ran: \1 passed, 0 failed; 1 did not run \(1: " + why + r"\)")
+        self.assertNotIn("all passed", r.stdout)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        c = A["_local"]["check_counts"]
+        self.assertEqual((c["failed"], c["not_run"], c["not_run_why"]), (0, 1, {why: 1}))
+        self.assertEqual(len(A["_local"]["checks"]), 1)
+        self.assertTrue(A["_local"]["checks"][0].startswith("Did not run: segment 2"), A["_local"]["checks"])
+        md = read(os.path.join(out, "riffsheet.md"))
+        self.assertIn(f"0 failed; 1 did not run (1: {why}).", md)
+        self.assertIn("## Open checks", md)
 
     def test_passes_confirmed_detail_and_is_repeatable(self):
         j = self.write("j2.json", "Bars stand on a {table|shot_02}.")
@@ -394,7 +417,7 @@ class BuildChecks(unittest.TestCase):
     def test_id_as_a_plain_word_and_counts(self):
         r, _ = self.build("ids", "The protagonist waits by {a table|zoom_9.99}.")
         self.assertIn("the id 'protagonist' is written as a plain word", r.stdout)
-        self.assertIn("CHECKS: 2 problem(s): 1 listed here and 1 under SOURCES below", r.stdout)
+        self.assertRegex(r.stdout, r"CHECKS: \d+ ran: \d+ passed, 2 failed \(1 listed here and 1 under SOURCES below\)")
 
     def test_report_words(self):
         def edit(j):
