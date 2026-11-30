@@ -185,6 +185,12 @@ class MeasuredValues(unittest.TestCase):
         self.assertEqual(numbers_check("{a sharp hit at 2.8 s|measured:sound:2}"), "passed")
         self.assertEqual(numbers_check("{it pops in from 0.5x over 6 frames|measured:move:pop:1}"), "passed")
         self.assertEqual(numbers_check("{it pops in from 0.7x|measured:move:pop:1}"), "failed")
+        # METHOD.md's example, on an entrance measured at 0.7x over 1 frame
+        rec["enter"]["enter_scale"], rec["segments"][1]["frames"] = 0.7, 1
+        items[enter["id"]] = ledger.item(
+            "move:pop:1", "move", (0.333, 0.533), "", track.move_values(rec, rec["segments"][1])
+        )
+        self.assertEqual(numbers_check("{pops in over 1 frame from 0.7x|measured:move:pop:1}"), "passed")
         self.assertEqual(numbers_check("{it grows over 8 frames|measured:move:pop:1}"), "failed")
 
 
