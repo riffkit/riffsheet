@@ -14,10 +14,12 @@ from tests.clips import CLIPS, FPS, H, W, cs, ff, index, jpeg_size, ok, refused,
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib.constants  # noqa: E402
+import riffsheet_lib.coverage  # noqa: E402
 import riffsheet_lib.details  # noqa: E402
 import riffsheet_lib.ledger  # noqa: E402
 import riffsheet_lib.media  # noqa: E402
 import riffsheet_lib.sheets  # noqa: E402
+import riffsheet_lib.sources  # noqa: E402
 import riffsheet_lib.track  # noqa: E402
 
 EW, EH = 160, 80  # the element: a yellow rounded box with dark text
@@ -440,23 +442,63 @@ class TrackRecords(unittest.TestCase):
         self.assertEqual(item["kind"], "move")
         self.assertEqual(item["time"], [round(POP6 / FPS, 3), round((POP6 + 6) / FPS, 3)])
         self.assertIn("enter", item["summary"])
-        # its numbers, for a statement citing it as measured: the steps, the length and the entrance's keys, the
-        # offsets also as amounts named by their direction
+        # its numbers, for a statement citing it as measured: the steps, the length, its start and end, its overshoot,
+        # its fitted ease and the entrance's keys, the offsets also as amounts named by their direction
         keys = {k: v for k, v in rec["enter"].items() if k not in ("enter_style", "enter_ease")}
         dx, dy = keys["enter_dx"], keys["enter_dy"]
         keys[f"enter: starts {'right of' if dx >= 0 else 'left of'} where it holds"] = abs(dx)
         keys[f"enter: starts {'below' if dy >= 0 else 'above'} where it holds"] = abs(dy)
         seg = next(s for s in rec["segments"] if s.get("id"))
+        values = {v["name"]: v["value"] for v in item["values"]}
         self.assertEqual(
-            {v["name"]: v["value"] for v in item["values"]},
+            {k: values.get(k) for k in ("frames", "duration", *keys)},
             {"frames": seg["frames"], "duration": round(seg["to"] - seg["from"], 3), **keys},
         )
+        self.assertEqual(
+            (values["scale at start"], values["scale at end"]), (seg["start"]["scale"], seg["end"]["scale"])
+        )
+        self.assertEqual(values["overshoot scale"], seg["overshoot"]["scale"])  # it reaches 1.1 on its way to 1
+        self.assertEqual([values[f"ease {k}"] for k in ("x1", "y1", "x2", "y2")], seg["ease"])
         self.assertEqual(seg["id"], "move:ledgered:1")
         self.assertIn("move:ledgered:1", out)
         # the same name again: its items are replaced, not added
         track(self, "track", "ledgered", f"{POP6 / FPS - 0.15}", f"{60 / FPS - 0.05}", "--box", BOX)
         ids = [it["id"] for it in riffsheet_lib.ledger.load(d) if it["id"].startswith("move:ledgered:")]
         self.assertEqual(ids, ["move:ledgered:1"])
+
+    def test_every_number_an_item_prints_is_one_of_its_values(self):
+        """Each item's summary (the line `track` prints for it), written into a measured statement as printed, agrees
+        number by number with the item's values: every entrance and exit by its start and end, also those after the
+        first, which carry no enter_* or exit_* keys; an overshoot and a fitted ease by their own values; a run of
+        small movements by its count and its largest movement; the whole frame's movement by its opacity too."""
+        runs = (("track", "every", "0.2", "7.3", "--box", BOX), ("track_wobble", "every_wobble", "0", "3.95"),
+                ("track_pan", "every_pan", "0.2", "1.4"))  # fmt: skip
+        seen = []
+        for clip, name, start, end, *extra in runs:
+            rec, out, d = track(self, clip, name, start, end, *extra)
+            items = {it["id"]: it for it in riffsheet_lib.ledger.load(d) if it["id"].startswith(f"move:{name}:")}
+            src = riffsheet_lib.sources.Sources(
+                d,
+                {},
+                items,
+                lambda it, d=d: riffsheet_lib.coverage.item_values(d, it, None, []),
+                {},
+                {},
+                False,
+                1 / FPS,
+            )
+            for iid, it in items.items():
+                words = it["summary"].split(": ", 1)[1]
+                self.assertIn(words.split("; partly unresolved")[0], out)  # as printed
+                src.take("{" + words + "|measured:" + iid + "}", it["time"], "here", [])
+                m = src.marks[-1]
+                self.assertEqual(m["checks"]["numbers agree"]["state"], "passed", (it["summary"], m["checks"]))
+                seen.append(words)
+        kinds = [
+            k for k in ("enter", "exit", "move", "small movements", "overshoot", "ease [") if any(k in w for w in seen)
+        ]
+        self.assertEqual(len(kinds), 6, seen)
+        self.assertGreater(sum("enter," in w for w in seen), 1, seen)  # entrances after the first
 
     def test_record_and_evidence(self):
         rec, out, d = track(self, "track", "evidence", f"{POP1 / FPS - 0.15}", f"{30 / FPS - 0.05}", "--box", BOX)

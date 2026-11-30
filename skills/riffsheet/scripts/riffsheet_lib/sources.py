@@ -198,8 +198,10 @@ def split_at(ref):
 
 
 def numbers(words):
-    """The numbers in a statement: (text, kind, value, precision), kind the kind of value it is compared with (one
-    of ledger.VALUE_KINDS, by its unit, NUMBER_RE); precision is half a unit of the last digit written. A range's
+    """The numbers in a statement: (text, kind, value, precision, unit), kind the kind of value it is compared with
+    (one of ledger.VALUE_KINDS, by its unit, NUMBER_RE); precision is half a unit of the last digit written; unit
+    what its kind was read from: its unit or its range's, `#` for a color, `mm:ss` for such a time, or "" for none
+    (a share by its decimal point, else a count). A range's
     unit is both its ends': a number with no unit written straight before a dash (RANGE_JOIN_RE) or `to` and a
     number with a unit takes that unit (`1.0–2.0 s`, `1.0−2.0 s`, `1.0 to 2.0 s`: both times). A minus written on a
     number of a kind that is never below zero (NEVER_NEGATIVE), straight after another number with only white space
@@ -223,12 +225,12 @@ def numbers(words):
     out = []
     for i, (m, unit) in enumerate(zip(found, units)):
         if m.group("hex"):
-            out.append((m.group("hex"), "color", m.group("hex").upper(), 0))
+            out.append((m.group("hex"), "color", m.group("hex").upper(), 0, "#"))
             continue
         if m.group("mm"):
             ss = m.group("ss")
             dec = len(ss.partition(".")[2])
-            out.append((m.group(0), "time", int(m.group("mm")) * 60 + float(ss), 0.5 * 10**-dec))
+            out.append((m.group(0), "time", int(m.group("mm")) * 60 + float(ss), 0.5 * 10**-dec, "mm:ss"))
             continue
         num = m.group("num")
         dec = len(num.partition(".")[2])
@@ -246,7 +248,7 @@ def numbers(words):
             val, prec = val / 1000, prec / 1000
         elif unit == "%":
             val, prec = val / 100, prec / 100
-        out.append((text, kind, val, prec))
+        out.append((text, kind, val, prec, unit))
     return out
 
 
@@ -274,7 +276,7 @@ def agrees(number, values, frame):
     digit when it is written coarser than that (2.3 agrees with 2.333 at 30 fps, 2.4 does not); a level, a share, a
     scale or a rate within half a unit of its last digit, but at least FLOOR and at most COARSEST; a count exactly; a
     color within COLOR_TOL levels in each channel."""
-    _, kind, val, prec = number
+    _, kind, val, prec = number[:4]
     best = None  # (how far, label)
     for value in values:
         if not comparable(number, value):
@@ -633,10 +635,16 @@ KIND_WORDS = {  # each kind of value, and how a number of it is written
 KIND_NAME = {k: v.split(" (")[0] for k, v in KIND_WORDS.items()}
 
 
+def _a(words):
+    """The words with their article: `an angle`, `a time`."""
+    return ("an " if words[:1] in "aeiou" else "a ") + words
+
+
 def _nearest(n, values):
     """The measured values it is compared with nearest a number that agreed with none, for the message; when it is
-    compared with none (its sign matches no amount of its kind, or none of its kind is measured), why."""
-    _, kind, val, _ = n
+    compared with none (its sign matches no amount of its kind, or none of its kind is measured), why: and, when it
+    was written with no unit (so it was read as a share or a count), to write it with its unit."""
+    _, kind, val, _, unit = n
     if kind == "color":
         cols = [f"{v[1]} {v[2]}" for v in values if v[0] == "color"]
         return f"{n[0]} vs " + (", ".join(cols[:3]) if cols else "no color measured")
@@ -653,9 +661,13 @@ def _nearest(n, values):
         )
     if not same:
         kinds = sorted({v[0] for v in values}, key=list(KIND_WORDS).index)
-        return f"{n[0]} is read as a {KIND_WORDS[kind]}, and no {kind} is measured there" + (
-            f" (measured: {', '.join(KIND_WORDS[k] for k in kinds)}; write the number with its unit)" if kinds else ""
+        what = f"is {_a(KIND_WORDS[kind])} by its unit" if unit else f"is read as {_a(KIND_WORDS[kind])}"
+        told = (
+            "measured: "
+            + ", ".join(KIND_WORDS[k] for k in kinds)
+            + ("" if unit else "; write the number with its unit")
         )
+        return f"{n[0]} {what}, and no {kind} is measured there" + (f" ({told})" if kinds else "")
     same.sort(key=lambda z: z[0])
     return f"{n[0]} vs " + ", ".join(f"{label} {x:g}" for _, label, x in same[:2])
 

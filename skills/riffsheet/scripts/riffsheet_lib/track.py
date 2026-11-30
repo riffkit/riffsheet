@@ -1642,18 +1642,26 @@ def seg_line(s, whole=False):
         ", ".join(parts) or "no change"
     )
     if s["overshoot"]:
-        line += "; overshoot " + ", ".join(f"{k} {v}" for k, v in s["overshoot"].items())
-    if s["ease"]:
-        line += f"; ease {s['ease']}"
+        line += "; overshoot " + ", ".join(f"{k} {v}{'°' if k == 'rot' else ''}" for k, v in s["overshoot"].items())
+    ease = ease_told(s)
+    if ease:
+        line += "; ease linear" if ease == LINEAR else f"; ease {ease}"
     return line
+
+
+def ease_told(s):
+    """A movement's ease as its frames tell it: its fitted curve ([0, 0, 1, 1], the straight line, when the frames
+    cannot tell it from one), or None under EASE_MIN frames, too few to tell a curve (the record keeps
+    [0, 0, 1, 1] for it, as a caption's params take it)."""
+    return s["ease"] if s.get("ease") and s["frames"] >= EASE_MIN else None
 
 
 def run_line(g, whole):
     """A run of small movements that is one ledger item, in a line of the printout and its item's summary."""
     sizes = [movement_size(s, whole) for s in g]
     return (
-        f"{fmt_t(g[0]['from'])}-{fmt_t(g[-1]['to'])} s: {len(g)} small movements in a row, with holds between, each "
-        f"under {SMALL_MOVE} of the frame or of its size (the largest {max(sizes):.4f}); each is in the record"
+        f"{fmt_t(g[0]['from'])}-{fmt_t(g[-1]['to'])} s: {len(g)} small movements in a row, with holds between, the "
+        f"largest {max(sizes):.4f} of the frame or of its size; each is in the record"
     )
 
 
@@ -1686,7 +1694,8 @@ def change_values(a, b, whole):
     the summary prints it) and its shift, for the whole frame the camera's way (camera.shift_values: the picture
     moving left is a pan right); its size at its start and end and the change, a scale (over 1: larger) with how
     many times larger or smaller named by its direction; its turn in degrees at its start and end and the change
-    (clockwise positive); for a box, its opacity at its start and end."""
+    (clockwise positive); its opacity at its start and end (for the whole frame, how strongly it follows the
+    reference's contrast: a fade, or a dip to black)."""
     from .camera import shift_values  # camera imports this module
 
     out = []
@@ -1720,22 +1729,29 @@ def change_values(a, b, whole):
         ("angle", "turn change (clockwise +)", turn, "signed"),
         ("angle", "turns clockwise" if turn >= 0 else "turns counterclockwise", abs(turn), "named"),
     ]
-    if not whole:
-        out += [("share", "opacity at start", a["opacity"]), ("share", "opacity at end", b["opacity"])]
+    out += [("share", "opacity at start", a["opacity"]), ("share", "opacity at end", b["opacity"])]
     return out
 
 
 def move_values(rec, s):
-    """The numbers of one movement as (kind, name, value[, way]), for a statement that cites it as measured: its
-    frames (steps from its start to its end) and duration in seconds; for a movement inside the window, its start,
-    end and change (change_values); for an entrance or exit the keys a caption or graphic takes (enter_*, exit_*;
-    the style is a word and the ease a curve, not numbers). enter_scale is a scale, the size at the first frame
-    against the held one (`pops in from 0.7x`). The offsets are signed (right and down positive) and, as the words
-    give them, each amount is also named by its direction (`enter: starts left of where it holds`), so a number
-    given with the wrong direction is told by its name."""
+    """The numbers of one movement as (kind, name, value[, way]), for a statement that cites it as measured: every
+    number its line (seg_line, the item's summary) prints is one of them. Its frames (steps from its start to its
+    end) and duration in seconds; its start, end and change (change_values); how far each quantity goes past its
+    end (`overshoot scale`, a share of its size like the place and the opacity; `overshoot rot` in degrees); its
+    ease's four numbers when its frames tell a curve that is not the straight line (ease_told; `ease linear` and an
+    ease too short to tell print none); for the first entrance or exit, the keys a caption or graphic takes
+    (enter_*, exit_*; the style is a word). enter_scale is a scale, the size at the first frame against the held one
+    (`pops in from 0.7x`). The offsets are signed (right and down positive) and, as the words give them, each amount
+    is also named by its direction (`enter: starts left of where it holds`), so a number given with the wrong
+    direction is told by its name."""
     out = [("count", "frames", s.get("frames")), ("time", "duration", round(s["to"] - s["from"], 3))]
-    if s["kind"] == "move" and s.get("start") and s.get("end"):
+    if s["kind"] in ("enter", "move", "exit") and s.get("start") and s.get("end"):
         out += change_values(s["start"], s["end"], rec.get("whole_frame", False))
+    for k, v in (s.get("overshoot") or {}).items():
+        out.append(("angle" if k == "rot" else "share", f"overshoot {k}", v))
+    ease = ease_told(s)
+    if ease and ease != LINEAR:
+        out += [("share", f"ease {name}", v) for name, v in zip(("x1", "y1", "x2", "y2"), ease)]
     first = next((x for x in rec["segments"] if x["kind"] == s["kind"]), None)
     if s["kind"] in ("enter", "exit") and first is s:  # the keys are the first entrance's (exit's): Cut.keys
         side = s["kind"]

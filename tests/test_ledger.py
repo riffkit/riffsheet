@@ -201,11 +201,15 @@ class MoveValues(unittest.TestCase):
     START = {"dx": 0.0, "dy": 0.02, "scale": 1.0, "rot": 0.0, "opacity": 1.0}
     END = {"dx": 0.12, "dy": 0.02, "scale": 1.25, "rot": -12.0, "opacity": 0.4}
 
-    def check(self, text, whole=False):
+    def check(self, text, whole=False, seg=None):
+        """The number check of `text` citing a movement (`seg`, by default a move with START and END) that follows a
+        first exit, which holds the exit_* keys."""
+        seg = seg or {"kind": "move", "from": 1.0, "to": 1.5, "frames": 15, "start": self.START, "end": self.END}
         rec = {"whole_frame": whole, "segments": [
-            {"kind": "move", "from": 1.0, "to": 1.5, "frames": 15, "start": self.START, "end": self.END,
-             "id": "move:card:2"}]}  # fmt: skip
-        it = ledger.item("move:card:2", "move", (1.0, 1.5), "card", track.move_values(rec, rec["segments"][0]))
+            {"kind": "exit", "from": 0.2, "to": 0.3, "frames": 3, "start": self.START, "end": self.START,
+             "id": "move:card:1"}, dict(seg, id="move:card:2")],
+            "exit": {"exit_style": "pop", "exit_dx": 0.0, "exit_dy": 0.0, "exit_scale": 1.0}}  # fmt: skip
+        it = ledger.item("move:card:2", "move", (1.0, 1.5), "card", track.move_values(rec, rec["segments"][1]))
         src = sources.Sources(
             "", {}, {it["id"]: it}, lambda x: coverage.item_values("", x, None, []), {}, {}, False, FRAME
         )
@@ -247,6 +251,35 @@ class MoveValues(unittest.TestCase):
         )  # fmt: skip
         state, agrees = self.check("{" + line.split(": ", 1)[1] + "|measured:move:card:2}")
         self.assertEqual(state, "passed", agrees)
+
+    def test_an_entrance_or_exit_after_the_first_agrees_by_its_line(self):
+        """An entrance or exit after the first carries no enter_* or exit_* keys: its line's start and end, its
+        overshoot and its fitted ease are its values, so the line written into a statement as printed agrees."""
+        seg = {"kind": "exit", "from": 1.0, "to": 1.5, "frames": 15, "start": self.START, "end": self.END,
+               "overshoot": {"scale": 0.05, "rot": 1.5}, "ease": [0.3, 0.0, 0.2, 1.0]}  # fmt: skip
+        line = track.seg_line(seg)
+        self.assertTrue(line.endswith("; overshoot scale 0.05, rot 1.5°; ease [0.3, 0.0, 0.2, 1.0]"), line)
+        state, agrees = self.check("{" + line.split(" s ", 1)[1] + "|measured:move:card:2}", seg=seg)
+        self.assertEqual(state, "passed", agrees)
+        self.assertIn("0.05 = overshoot scale", agrees)
+        self.assertIn("1.5° = overshoot rot", agrees)
+        self.assertEqual(self.check("{shrinks to 0.608x|measured:move:card:2}", seg=seg)[0], "failed")
+        # a straight line, and an ease too short to tell, print no numbers
+        self.assertTrue(track.seg_line(dict(seg, overshoot=None, ease=list(track.LINEAR))).endswith("; ease linear"))
+        self.assertNotIn("ease", track.seg_line(dict(seg, frames=2, overshoot=None, ease=list(track.LINEAR))))
+
+    def test_a_number_s_unit_is_not_asked_for_when_it_was_written(self):
+        """When what a mark cites measured no value of a number's kind, the message names the kinds it measured; it
+        asks for the unit only when none was written (the number was read as a share or a count)."""
+        values = [("count", "frames", 1), ("time", "duration", 0.033)]
+        for text in ("0.608x", "turns 12°", "from 0.5 to 0.7x"):
+            msg = sources._nearest(sources.numbers(text)[0], values)
+            self.assertIn("by its unit, and no", msg)
+            self.assertNotIn("write the number with its unit", msg)
+        self.assertIn("12° is an angle (° or degrees) by its unit", sources._nearest(sources.numbers("12°")[0], values))
+        msg = sources._nearest(sources.numbers("0.6")[0], values)
+        self.assertIn("0.6 is read as a share", msg)
+        self.assertIn("write the number with its unit", msg)
 
 
 class Directions(unittest.TestCase):
@@ -417,7 +450,7 @@ class Numbers(unittest.TestCase):
     def test_what_counts_as_a_number(self):
         found = sources.numbers("in S2 vs1 at 00:02.3, then 2.33 s and 300 ms, -12 dB, 45%, 21 fr, #fe0000, 2nd")
         self.assertEqual(
-            [(t, k, v if k == "color" else round(v, 4), p) for t, k, v, p in found],
+            [(t, k, v if k == "color" else round(v, 4), p) for t, k, v, p, _ in found],
             [
                 ("00:02.3", "time", 2.3, 0.05),
                 ("2.33 s", "time", 2.33, 0.005),
@@ -433,12 +466,12 @@ class Numbers(unittest.TestCase):
         )
         # a zoom as the scan prints it (pushed in 1.56x) is a scale; a size such as 4x4 is a name
         self.assertEqual(
-            [(t, k, v) for t, k, v, _ in sources.numbers("pushed in 1.56x, a 4x4 grid, 1080x1920")],
+            [(t, k, v) for t, k, v, *_ in sources.numbers("pushed in 1.56x, a 4x4 grid, 1080x1920")],
             [("1.56x", "scale", 1.56)],
         )
         # with no unit, a decimal is a share and a whole number a count; a rate has its own unit
         self.assertEqual(
-            [(t, k) for t, k, _, _ in sources.numbers("pan right 0.13, 6 frames, 7 hits, 1.82 words/s, 2 per second")],
+            [(t, k) for t, k, *_ in sources.numbers("pan right 0.13, 6 frames, 7 hits, 1.82 words/s, 2 per second")],
             [("0.13", "share"), ("6 frames", "count"), ("7", "count"), ("1.82 words/s", "rate"),
              ("2 per second", "rate")],
         )  # fmt: skip
@@ -448,7 +481,7 @@ class Numbers(unittest.TestCase):
         a correct time range written with one unit is two times. A list or other words between are no range."""
 
         def kinds(text):
-            return [(t, k, round(v, 4)) for t, k, v, _ in sources.numbers(text)]
+            return [(t, k, round(v, 4)) for t, k, v, *_ in sources.numbers(text)]
 
         self.assertEqual(kinds("1.0–2.0 s"), [("1.0", "time", 1.0), ("2.0 s", "time", 2.0)])
         self.assertEqual(kinds("from 1.0 to 2.0 s"), [("1.0", "time", 1.0), ("2.0 s", "time", 2.0)])
@@ -471,7 +504,7 @@ class Numbers(unittest.TestCase):
         dash, not a sign; on a level, a share or an angle it stays a sign."""
 
         def kinds(text):
-            return [(t, k, round(v, 4)) for t, k, v, _ in sources.numbers(text)]
+            return [(t, k, round(v, 4)) for t, k, v, *_ in sources.numbers(text)]
 
         both = [("4.0", "time", 4.0), ("4.4 s", "time", 4.4)]
         for text in ("4.0 -4.4 s", "4.0−4.4 s", "4.0 −4.4 s", "4.0 − 4.4 s", "4.0- 4.4 s", "4.0 — 4.4 s"):
