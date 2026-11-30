@@ -38,11 +38,14 @@ PLACE_BLOCKS = (16, 28)  # the parts in place (in_place) are tested on blocks th
 # and a strip or a pane left between parts left out still holds blocks of its own (a split screen's lower pane at a
 # jump cut: 13 blocks with sharp detail on 8 x 14, 74 on 16 x 28)
 PLACE_ROWS = 10  # ... and line up in at least this many rows of blocks (of the 28), or that share of the rows the
-# picture left in fills (its pixels as whole rows: with 3/4 of the picture left out, 3 rows): at the 84 shot changes of
-# 21 real clips, the same framing at its own size lined up in 13 to 25 rows (10 where only the lower pane of a split
-# screen kept its framing), other pictures in 8 at most, those with caption lines or a mark held over both included
-# (five caption bands over a fade: 8). A caption line, a bar or a logo drawn over two other pictures lies in place
-# too, each in a few rows; what is drawn over the picture is the agent's to recognize and leave out
+# picture left in fills (its pixels as whole rows: with 3/4 of the picture left out, 3 rows), and never in fewer rows
+# than LINE_MIN: blocks in a line or two (a caption line, a watermark) make no framing however little is left in. At the
+# 84 shot changes of 21 real clips, the same framing at its own size lined up in 13 to 25 rows (10 where only the lower
+# pane of a split screen kept its framing), other pictures in 8 at most, those with caption lines or a mark held over
+# both included (five caption bands over a fade: 8); a follow-up that leaves out the person but not a caption line and a
+# watermark held over two other pictures lines them up in 4 rows. A caption line, a bar or a logo drawn over two other
+# pictures lies in place too, each in a few rows; what is drawn over the picture is the agent's to recognize and leave
+# out
 
 
 # ----------------------------------------------------------------------------- crops
@@ -177,8 +180,8 @@ def in_place(before, after, sizes, rec, skip=None):
     frame after's blocks with sharp detail are looked for where they were in the frame before (lined_up with no
     motion), and the test is made against the frame turned upside down. The same framing when LINE_MIN or more line
     up, LINE_MARGIN more than by chance, in PLACE_ROWS rows of blocks or more (that share of the rows the picture left
-    in fills); `rec` (the fitted test's record) then gives way to it, else it gains the reason. Where the blocks in
-    place lie is kept either way (bands())."""
+    in fills, and at least LINE_MIN rows); `rec` (the fitted test's record) then gives way to it, else it gains the
+    reason. Where the blocks in place lie is kept either way (bands())."""
     W0, H0 = sizes[0]
     anchor = center(sizes[0])
     skip0 = skip[0] if skip else None
@@ -189,9 +192,10 @@ def in_place(before, after, sizes, rec, skip=None):
     test = {"lined_up": n, "sharp_blocks": sharp, "rows": len({b // across for b in inl})}
     test["bands"] = bands(inl, W0, H0, PLACE_BLOCKS)
     test["at"] = [[round((b % across + 0.5) / across, 3), round((b // across + 0.5) / down, 3)] for b in sorted(inl)]
-    # the rows needed: PLACE_ROWS, or that share of the rows the picture left in fills (its pixels as whole rows)
+    # the rows needed: PLACE_ROWS, or that share of the rows the picture left in fills (its pixels as whole rows), and
+    # at least LINE_MIN
     left = len(PH) / len(spread_points(after[:1], sizes[:1], anchor, CUT_SPREAD_STEP, None, PLACE_BLOCKS))
-    need = math.ceil(PLACE_ROWS * left - 1e-9)
+    need = max(LINE_MIN, math.ceil(PLACE_ROWS * left - 1e-9))
     if n >= LINE_MIN:
         test["chance"] = len(lined_up(upside_down(before[0], W0, H0), W0, H0, PH, still, skip0)[0])
     if n < LINE_MIN or n < test["chance"] + LINE_MARGIN or test["rows"] < need:

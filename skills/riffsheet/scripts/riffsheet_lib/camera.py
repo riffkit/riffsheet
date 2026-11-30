@@ -37,11 +37,14 @@ from .campath import (
     SMOOTH_S,
     channels,
     compose,
+    moved,
     picture,
     picture_checks,
     picture_values,
     picture_words,
+    point,
     runs_of,
+    steps,
 )
 from .camshake import shake_of
 from .framing import framing, shift_values, zoom_values
@@ -92,7 +95,7 @@ def step(F, i, prev, mask=None):
         st, steered = pyramid(imgs_b, sizes, P, start, 1, skb, iters=6)
         if start is prev and not steered:
             continue
-        a, nb = agreement(imgs_b[0], W0, H0, PH, st, skb and skb[0], True)
+        a, nb = agreement(imgs_b[0], W0, H0, PH, st, skb and skb[0])
         if best is None or a > best[1]:
             best = (st, a, nb)
         if a >= FOLLOWS and nb >= BLOCKS_MIN:
@@ -112,7 +115,7 @@ def bridge(F, i, j, mask=None):
     W0, H0 = sizes[0]
     pa = Picture(a_imgs, sizes, sk, halves=True)
     st = pyramid(b_imgs, sizes, pa.P, (1.0, 0.0) + pa.anchor, 1, sk)[0]
-    tries = [(agreement(b_imgs[0], W0, H0, pa.PH, st, sk and sk[0], True), st)]
+    tries = [(agreement(b_imgs[0], W0, H0, pa.PH, st, sk and sk[0]), st)]
     a, nb, st = best_crop(pa, b_imgs, sk, 0.5)
     tries.append(((a, nb), st))
     pb = Picture(b_imgs, sizes, sk, halves=True)
@@ -312,71 +315,96 @@ def one_way(raw, k, hold):
     return out
 
 
-def moves(path, known, pts, a, dt, aspect):
-    """The path cut into moves, in each stretch of measured steps: each channel (channels(): the frame's content
-    across and down, its size) cut into one-way pieces on its own (one_way(): ended by a turn back or a hold of
-    HOLD_S), then one rule for pieces of different channels: two that each make more than half of their change while
-    the other goes on are one move (a piece no other one meets that way is a move of its own; a move holds at most one
-    piece of each channel, since one channel's pieces do not overlap). Each piece keeps its own amount, the channel's
-    change over its own time, and its own time: a move with a size piece is a zoom (scale), with the shift of the
-    place pieces joined to it along their axes ("x", "y" or "xy"); one without is a place move. A zoom's toward point
-    (`about`) is where the picture does not move during it: the point a zoom of its scale grows about to move the
-    frame's center as far as the place channels go over the zoom's time, less what other moves' pieces make there
-    (each change counted once). No move is left out. Each move: kind, axes, from and to (its pieces' first start and
-    last end), scale, shift, about and toward (whether the words say the zoom toward that point), `times` (each
-    piece's own, by channel), `at`, its first and last path index, and `pieces` (each piece's path indices, by
-    channel)."""
+def at_points(path, known, dt, aspect):
+    """What the path's moves are measured on: the size channel cut into zoom pieces (one_way()), each with the point it
+    grows about over its own fitted steps (campath.point(): placed as finely as MOVE_MIN measures, None when it lies
+    outside the frame), each step's point
+    (its zoom piece's, else the frame's center) and the channels at those points (campath.channels()). Returns
+    (channels, steps, zoom pieces as (first, last) path indices, their points, the step indices' points)."""
     k = max(3, int(round(SMOOTH_S / dt)) | 1)
     hold = max(1, int(round(HOLD_S / dt)))
-    chans = channels(path, aspect)
-    found = []  # (channel, first, last path index)
+    z = [math.log(p[0]) for p in path]
+    st = steps(path, aspect)
+    zooms = [(r0 + i, r0 + j) for r0, r1 in runs_of(known) for i, j in one_way(z[r0 : r1 + 1], k, hold)]
+    points = {}
+    at = [0j] * len(st)
+    for i, j in zooms:
+        points[(i, j)] = c = point([st[m] for m in range(i, j) if known[m] == "step"], aspect, MOVE_MIN)
+        for m in range(i, j):
+            at[m] = c or 0j
+    return channels(path, aspect, at), st, zooms, points, at
+
+
+def moves(path, known, pts, a, dt, aspect):
+    """The path cut into moves, in each stretch of measured steps: each channel (at_points(): the frame's content
+    across and down at each step's point, its size) cut into one-way pieces on its own (one_way(): ended by a turn back
+    or a hold of HOLD_S). A zoom piece grows about its own point (campath.point(): where its steps hold the picture
+    still), a pan or tilt piece is how far the content at its point moves: from where it is in the piece's first frame
+    to where it sits in its last (campath.moved()), at the point of the zoom piece it shares most steps with, else at
+    the frame's center, and is a move only when that goes at least MOVE_MIN. One rule then joins pieces of different
+    channels: two that each make more than half of their change while the other goes on are one move, never two of one
+    channel in a move (a piece no other one meets that way is a move of its own). Each piece keeps its own amount and
+    time: a move with a size piece is a zoom (its scale, and `about` with `toward` when its point lies in the frame),
+    with the shift of the place pieces joined to it along their axes ("x", "y" or "xy"); one without is a place move.
+    No move is left out. Each move: kind, axes, from and to (its pieces' first start and last end), scale, shift,
+    about and toward, `times` (each piece's own, by channel), `at`, its first and last path index, and `pieces` (each
+    piece's path indices, by channel)."""
+    k = max(3, int(round(SMOOTH_S / dt)) | 1)
+    hold = max(1, int(round(HOLD_S / dt)))
+    chans, st, zooms, points, _ = at_points(path, known, dt, aspect)
+    found = [("z", i, j) for i, j in zooms]  # (channel, first, last path index)
+    amount = {}
     for r0, r1 in runs_of(known):
-        for c in CHANNELS:
-            found += [(c, r0 + i, r0 + j) for i, j in one_way(chans[c][r0 : r1 + 1], k, hold)]
+        for c in "xy":
+            for i, j in one_way(chans[c][r0 : r1 + 1], k, hold):
+                i, j = r0 + i, r0 + j
+                over = max(zooms, key=lambda q: min(j, q[1]) - max(i, q[0]), default=None)
+                at = points[over] if over and min(j, over[1]) > max(i, over[0]) else None
+                d = moved(st, i, j, at or 0j)
+                v = d.real / aspect if c == "x" else d.imag
+                if abs(v) >= MOVE_MIN:
+                    found.append((c, i, j))
+                    amount[(c, i, j)] = v
 
     def made(c, i, j, o0, o1):  # how much the piece (c, i, j) changes from o0 to o1
         v = chans[c]
         lo, hi = max(i, o0), min(j, o1)
         return v[hi] - v[lo] if hi > lo else 0.0
 
+    def most(c, i, j, o0, o1):  # the piece makes more than half of its change from o0 to o1
+        return 2 * abs(made(c, i, j, o0, o1)) > abs(made(c, i, j, i, j))
+
     group = list(range(len(found)))
+    has = [{f[0]} for f in found]  # the channels each group holds
 
     def top(i):
         while group[i] != i:
             i = group[i]
         return i
 
-    def most(c, i, j, o0, o1):  # the piece makes more than half of its change from o0 to o1
-        return 2 * abs(made(c, i, j, o0, o1)) > abs(made(c, i, j, i, j))
-
     for i, (c, a0, a1) in enumerate(found):
         for j, (d, b0, b1) in enumerate(found[:i]):
             o0, o1 = max(a0, b0), min(a1, b1)
-            if c != d and o1 > o0 and most(c, a0, a1, o0, o1) and most(d, b0, b1, o0, o1):
-                group[top(i)] = top(j)
+            ti, tj = top(i), top(j)
+            if ti != tj and not has[ti] & has[tj] and o1 > o0 and most(c, a0, a1, o0, o1) and most(d, b0, b1, o0, o1):
+                group[ti] = tj
+                has[tj] |= has[ti]
     joined = {}
     for i, f in enumerate(found):
         joined.setdefault(top(i), []).append(f)
     out = []
     for parts in joined.values():
-        by = {c: (i, j) for c, i, j in parts}
+        by = {c: (i, j) for c, i, j in parts}  # one piece of each channel: joins never put two in a move
         m0, m1 = min(i for i, _ in by.values()), max(j for _, j in by.values())
         axes = "".join(c for c in "xy" if c in by)
         mv = {"kind": "zoom" if "z" in by else "place", **({"axes": axes} if axes else {})}
         mv.update({"from": round(pts[a + m0], 3), "to": round(pts[a + m1], 3)})
-        dz = made("z", *by["z"], *by["z"]) if "z" in by else 0.0
-        mv["scale"] = round(math.exp(dz), 3)
-        mv["shift"] = [round(made(c, *by[c], *by[c]), 4) if c in by else 0.0 for c in "xy"]
-        if "z" in by:
-            z0, z1 = by["z"]
-            # the place change over the zoom's time that no other move makes: the zoom's own
-            others = [(d, i, j) for d, i, j in found if d != "z" and by.get(d) != (i, j)]
-            own = [made(c, z0, z1, z0, z1) - sum(made(d, i, j, z0, z1) for d, i, j in others if d == c) for c in "xy"]
-            mv["about"] = [round(0.5 - v / dz, 3) for v in own]
-            # said as one push or pull toward that point when it lies in the frame and the place pieces joined to the
-            # zoom lie within its time (they change less than MOVE_MIN outside it): the point then says them
-            inside = all(abs(made(c, *by[c], *by[c]) - made(c, *by[c], z0, z1)) < MOVE_MIN for c in axes)
-            mv["toward"] = inside and all(0.0 <= v <= 1.0 for v in mv["about"])
+        mv["scale"] = round(math.exp(chans["z"][by["z"][1]] - chans["z"][by["z"][0]]), 3) if "z" in by else 1.0
+        mv["shift"] = [round(amount[(c,) + by[c]], 4) if c in by else 0.0 for c in "xy"]
+        c = points.get(by.get("z"))
+        if c is not None:  # the zoom's own point, where it holds the picture still
+            mv["about"] = [round(0.5 + c.real / aspect, 3), round(0.5 + c.imag, 3)]
+            mv["toward"] = True
         mv["times"] = {c: [round(pts[a + by[c][0]], 3), round(pts[a + by[c][1]], 3)] for c in "zxy" if c in by}
         mv["at"] = [m0, m1]
         mv["pieces"] = by
@@ -407,15 +435,6 @@ def outside(ch, known, mvs):
     return out
 
 
-def toward(mv):
-    """Whether a move's words say it as one push or pull toward its point (moves(): `toward`)."""
-    return bool(mv.get("toward"))
-
-
-# ----------------------------------------------------------------------------- shake
-# ----------------------------------------------------------------------------- the picture's evidence
-
-
 # ----------------------------------------------------------------------------- a shot's camera
 def shot_camera(rows, a, b, pts, info, F, mask=None):
     """One shot's camera (frames a to b) from the frame-to-frame rows: its path, moves, how far the path goes outside
@@ -434,9 +453,10 @@ def shot_camera(rows, a, b, pts, info, F, mask=None):
     rec = {"measured": True, "unresolved": unresolved}
     if measured < 2:
         return dict(rec, measured=False, why="the fit follows the picture nowhere in the shot"), None
-    ch = channels(path, aspect)
+    ch = at_points(path, known, dt, aspect)[0]
     rec["scale"] = round(path[-1][0], 3)
-    rec["shift"] = [round(path[-1][2], 4), round(path[-1][3], 4)]
+    # the place channels' totals: the frame's content at each step's point, added up from frame to frame
+    rec["shift"] = [round(ch["x"][-1], 4), round(ch["y"][-1], 4)]
     rec["turn"] = round(math.degrees(path[-1][1]), 2)
     rec["range"] = {
         "scale": [round(math.exp(min(ch["z"])), 3), round(math.exp(max(ch["z"])), 3)],
@@ -469,11 +489,13 @@ def shot_camera(rows, a, b, pts, info, F, mask=None):
 
 # ----------------------------------------------------------------------------- in words
 def piece_words(mv, c):
-    """A move's piece of one channel in words: a push in or pull out (how many times larger or smaller), or the
-    camera's pan or tilt (the picture moves the other way; how much of the frame)."""
+    """A move's piece of one channel in words: a push in or pull out (how many times larger or smaller, toward the
+    point it grows about where it has one), or the camera's pan or tilt (the picture moves the other way; how much of
+    the frame)."""
     if c == "z":
         s = mv["scale"]
-        return f"{'push in' if s > 1 else 'pull out'} {max(s, 1 / s):.2f}x"
+        out = f"{'push in' if s > 1 else 'pull out'} {max(s, 1 / s):.2f}x"
+        return out + (f" toward {mv['about'][0]:.2f},{mv['about'][1]:.2f}" if mv.get("toward") else "")
     v = mv["shift"]["xy".index(c)]
     return (
         f"pan {'right' if v < 0 else 'left'} {abs(v):.2f}"
@@ -483,14 +505,10 @@ def piece_words(mv, c):
 
 
 def move_words(mv):
-    """One move in words: a push in or pull out toward the point it grows about (toward()), with its time; else each
-    of its pieces (push in or pull out, pan, tilt) with its own amount, and its own time where the pieces' times
-    differ."""
+    """One move in words: each of its pieces (a push in or pull out toward its point, a pan, a tilt) with its own
+    amount, and its own time where the pieces' times differ."""
     times = mv.get("times") or {c: [mv["from"], mv["to"]] for c in "z" * (mv["kind"] == "zoom") + mv.get("axes", "")}
-    if toward(mv):
-        ab = mv["about"]
-        out = f"{piece_words(mv, 'z')} toward {ab[0]:.2f},{ab[1]:.2f} {fmt_t(mv['from'])}-{fmt_t(mv['to'])} s"
-    elif len({tuple(t) for t in times.values()}) == 1:
+    if len({tuple(t) for t in times.values()}) == 1:
         out = " and ".join(piece_words(mv, c) for c in times) + f" {fmt_t(mv['from'])}-{fmt_t(mv['to'])} s"
     else:
         out = " and ".join(f"{piece_words(mv, c)} {fmt_t(t0)}-{fmt_t(t1)} s" for c, (t0, t1) in times.items())
@@ -601,8 +619,9 @@ def measure_camera(video, info, pts, events, shots, tmp):
 
 def camera_values(cam):
     """A shot's camera as (kind, name, value), for its ledger item, each amount with its direction: over the
-    shot, the scale (over 1: larger) and the push in or pull out it makes, and the picture's shift (signed, right
-    and down positive) with the pan and tilt it makes, named the camera's way (zoom_values, shift_values); how far
+    shot, the scale (over 1: larger) and the push in or pull out it makes, and the place channels added up from frame
+    to frame (signed, right and down positive) with the pan and tilt they make, named the camera's way (zoom_values,
+    shift_values); how far
     the path goes outside the moves on each channel, both shakes, the share unresolved when the steadiness is not
     measured for it, a frame-rate cadence's period, ratio, counts and chance, the picture's shares and boxes; each
     move's times, its scale, the point it grows about, its shift along its axes, and the shares that move with the
@@ -636,16 +655,17 @@ def camera_values(cam):
         out += [("time", f"move {k} from", mv["from"]), ("time", f"move {k} to", mv["to"])]
         if mv["kind"] == "zoom":
             out += zoom_values(f"move {k} ", mv["scale"])
-            if toward(mv):
+            if mv.get("toward"):
                 out += [
                     ("share", f"move {k} toward x", mv["about"][0]),
                     ("share", f"move {k} toward y", mv["about"][1]),
                 ]
         if mv.get("axes"):
             out += shift_values(f"move {k} ", *mv["shift"], axes=mv["axes"])
-        if not toward(mv) and len(mv.get("times") or ()) > 1:  # each piece's own time, as the words give it
-            for c, (t0, t1) in mv["times"].items():
-                name = piece_words(mv, c).rsplit(" ", 1)[0]
+        times = mv.get("times") or {}
+        if len({tuple(t) for t in times.values()}) > 1:  # each piece's own time, as the words give it
+            for c, (t0, t1) in times.items():
+                name = " ".join(piece_words(mv, c).split()[:2])  # push in, pull out, pan right, tilt up ...
                 out += [("time", f"move {k} {name} from", t0), ("time", f"move {k} {name} to", t1)]
         if mv.get("picture"):
             out += [

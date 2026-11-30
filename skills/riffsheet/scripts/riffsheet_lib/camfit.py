@@ -5,10 +5,10 @@ How well a fit explains the picture is measured block by block: the frame is cut
 side, BLOCKS_LONG along the long one, or as many as the caller asks for), the similarity of each block with detail is
 taken where the fit places it, and the median over the blocks is the fit's agreement. Something that moves on its own
 or covers part of the picture (a person, a caption that changes at the cut) lowers a few blocks, not the median. The
-frame-to-frame fits take it on two scales (`halves`): those blocks, which take in small differences within them (near
-things moving more than far ones), and blocks half as large each way, so a strip of the picture between parts left out
-still holds blocks of its own. The blocks are the same whatever is left out: a part left out only takes its pixels out
-of the blocks it covers.
+frame-to-frame fits take it on blocks half as large each way (HALVES), one grid whatever is left out: a strip of the
+picture between parts left out holds blocks of its own, and a block mixing a moving subject with the background is
+small enough that the median follows the larger part. A part left out only takes its pixels out of the blocks it
+covers.
 
 Everything runs on small gray pictures from one ffmpeg run: every frame at CAM_PX (and half that) for the motion; the
 frames either side of each shot change at CUT_PX and three halvings for the shot changes.
@@ -32,11 +32,12 @@ CUT_SPREAD_STEP = 4  # ... and the spread pixels' grid
 EDGE_STEP = 6  # edge points are looked for on a grid this many pixels apart (at the larger size)
 SPREAD_STEP = 4  # the agreement is measured on pixels this far apart
 BLOCKS, BLOCKS_LONG = 4, 6  # blocks across the frame's short side and along its long side
-HALVES = (2 * BLOCKS, 2 * BLOCKS_LONG)  # blocks half as large each way (8 by 12), the frame-to-frame fits' second scale
+HALVES = (2 * BLOCKS, 2 * BLOCKS_LONG)  # blocks half as large each way (8 by 12): the frame-to-frame fits' grid
 BLOCK_MIN_PX = 6  # a block counts with at least this many of its pixels compared ...
 BLOCK_FLAT = 3.0  # ... spreading over more than this many gray levels (standard deviation): a flat block (sky,
 # a wall, black) matches anything
-BLOCKS_MIN = 6  # a fit is measured over at least this many blocks with detail (on either scale)
+BLOCKS_MIN = 6  # a fit is measured over at least this many blocks with detail (of the one grid it uses): the median
+# is taken over at least this many similarities
 
 # ----------------------------------------------------------------------------- crops
 CROP_MIN = 0.4  # crops are looked for from 1x to 2.5x: the tighter picture shown down to 0.4 of its size
@@ -282,26 +283,11 @@ def block_sims(img, w, h, PH, state, skip=None):
     return _sims(_block_sums(img, w, h, PH, state, skip))
 
 
-def agreement(img, w, h, PH, state, skip=None, halves=False):
-    """How well a fit explains the frame: the median of the blocks' similarities, and how many blocks that is. With
-    `halves` (PH in blocks of HALVES), on those blocks and on blocks of four of them (BLOCKS by BLOCKS_LONG: the sums
-    of four), the better of the two taken over BLOCKS_MIN blocks or more (else the small blocks')."""
-    acc = _block_sums(img, w, h, PH, state, skip)
-    scales = [acc]
-    if halves:
-        bx = blocks_across(w, h, HALVES)[0]
-        large = {}
-        for b, q in acc.items():
-            t = large.setdefault((b % bx) // 2 + bx // 2 * (b // bx // 2), [0, 0.0, 0.0, 0.0, 0.0, 0.0])
-            for k in range(6):
-                t[k] += q[k]
-        scales.append(large)
-    best = None
-    for sims in map(_sims, scales):
-        got = ((statistics.median(sims.values()) if sims else 0.0), len(sims))
-        if best is None or got[1] >= BLOCKS_MIN and (best[1] < BLOCKS_MIN or got[0] > best[0]):
-            best = got
-    return best
+def agreement(img, w, h, PH, state, skip=None):
+    """How well a fit explains the frame: the median of the similarities of PH's blocks (the grid PH was made on), and
+    how many blocks that is."""
+    sims = block_sims(img, w, h, PH, state, skip)
+    return (statistics.median(sims.values()) if sims else 0.0), len(sims)
 
 
 def pyramid(imgs, sizes, P, state, top, skips=None, iters=8):
@@ -387,11 +373,11 @@ def search_crops(P, oth, w, h, lv, skip, smin=CROP_MIN, smax=1.0):
 
 class Picture:
     """A frame as the picture fitted: its edge points at every level and its spread pixels (with their values at
-    the first `soft` levels, in blocks of BLOCKS by BLOCKS_LONG, or of HALVES with `halves`: its fits' agreement then
-    taken on both), the pixels of `skip` (by level) left out."""
+    the first `soft` levels, in blocks of BLOCKS by BLOCKS_LONG, or of HALVES with `halves`, the grid its fits'
+    agreement is taken on), the pixels of `skip` (by level) left out."""
 
     def __init__(self, imgs, sizes, skip=None, step=EDGE_STEP, spread=SPREAD_STEP, soft=None, halves=False):
-        self.imgs, self.sizes, self.halves = imgs, sizes, halves
+        self.imgs, self.sizes = imgs, sizes
         blocks = HALVES if halves else (BLOCKS, BLOCKS_LONG)
         self.anchor = center(sizes[0])
         sk = skip or [None] * len(sizes)
@@ -415,12 +401,12 @@ def best_crop(ref, oth, skips, smin=CROP_MIN, smax=1.0):
     for st in search_crops(ref.P[top], oth[top], w, h, top, skips[top] if skips else None, smin, smax):
         if top >= 2:  # fitted on the levels above level 0 (shifted down one, with the state)
             st = _up(pyramid(oth[1:], ref.sizes[1:], ref.P[1:], _down(st), top - 2, skips[1:] if skips else None)[0])
-        ranked.append((agreement(oth[0], W0, H0, ref.PH[::3], st, sk0, ref.halves)[0], st))
+        ranked.append((agreement(oth[0], W0, H0, ref.PH[::3], st, sk0)[0], st))
     ranked.sort(key=lambda x: -x[0])
     best = (0.0, 0, (1.0, 0.0) + ref.anchor)
     for _, st in ranked[:2]:
         st = pyramid(oth, ref.sizes, ref.P, st, 0, skips)[0]
-        a, nb = agreement(oth[0], W0, H0, ref.PH, st, sk0, ref.halves)
+        a, nb = agreement(oth[0], W0, H0, ref.PH, st, sk0)
         if a > best[0]:
             best = (a, nb, st)
     return best

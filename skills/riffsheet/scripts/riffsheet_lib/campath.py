@@ -1,14 +1,17 @@
 """A shot's path: where each frame shows the shot's first picture (a path state: scale, turn, and where the first
 frame's center lies), how the picture moves from one state to another, the path as the frame's own content moves
-(channels(): what moves and shakes are measured on), and the picture's evidence along it: which part of the picture's
-detail holds still, which moves with the path, which does neither, and where each lies.
+(channels(): what moves and shakes are measured on, each step at its point: a zoom's own point, where the zoom holds the
+picture still, or the frame's center), and the picture's evidence along it: which part of the picture's detail holds
+still, which moves with the path, which does neither, and where each lies.
 """
 
+import cmath
 import math
 
 from .camfit import block_sims, center
 
 CHANNELS = ("x", "y", "z")  # the frame's content across (a share of the width) and down (of the height), its size
+POINT_ITERS = 200  # a zoom's point is found to a millionth of the frame (point()) in at most this many rounds
 SMOOTH_S = 0.25  # the path is smoothed over this long to find where it turns back and to tell shake from moves
 EDGE = 0.5  # a change of the scale's log by z moves the frame's edges by z / 2 of the frame: the size's step is
 # weighed against the place's by it where the two are taken together
@@ -71,18 +74,69 @@ def placed(p, x, y, aspect):
     return 0.5 + (c * u - sn * v + X * aspect) / aspect, 0.5 + sn * u + c * v + Y
 
 
-def channels(path, aspect):
-    """The path as the frame's own content moves, the channels moves, shake and cadence are measured on: across and
-    down, the frame-to-frame shifts of what is at the frame's center added up (relative(): a zoom or a turn about the
-    center moves nothing there, however far the shot zoomed or turned before; the path state's own place is where the
-    shot's first frame's center went, which a later zoom or turn swings like a lever once it lies far from the
-    center), as shares of the frame's width and height; the size, the scale's log. {x, y, z}, a value per path
-    index."""
-    x, y = [0.0], [0.0]
+def steps(path, aspect):
+    """Each step of the path as the frame sees it: (a, t), complex numbers in units of the frame's height from its
+    center (x times the aspect, y down), the frame before's point z shown at a z + t in the frame after: a the scale
+    turned by the turn, t where the content at the center goes."""
+    out = []
     for p, q in zip(path, path[1:]):
-        _, _, dx, dy = relative(p, q, aspect)
-        x.append(x[-1] + dx)
-        y.append(y[-1] + dy)
+        s, r, dx, dy = relative(p, q, aspect)
+        out.append((cmath.rect(s, r), complex(dx * aspect, dy)))
+    return out
+
+
+def point(st, aspect, least):
+    """The point a zoom grows about: the one whose motion its steps leave smallest, the sum over them of how far the
+    content there moves (|(a - 1) c + t|; Weiszfeld's iteration: the median, in the plane, of each step's own fixed
+    point, weighed by how much the step zooms or turns, so a step that does neither weighs nothing and steps that also
+    pan, fewer than half the zoom's weight, do not move it). It is placed only as finely as a move is measured: when
+    the zoom over all its steps moves the content at the frame's center less than `least` (along each axis, a share of
+    the frame) from where it moves the content at that point, the center (0); and None when it lies outside the
+    frame, where no content holds still while the picture grows and a pan made during the zoom is not told apart from
+    a point far away. In units of the frame's height from its center, as steps() gives them."""
+    b = [(a - 1, t) for a, t in st if a != 1]
+    W = sum(abs(x) ** 2 for x, _ in b)
+    if W <= 0:
+        return None
+    c = -sum(x.conjugate() * t for x, t in b) / W  # least squares, to start from
+    for _ in range(POINT_ITERS):
+        num = den = 0.0
+        for x, t in b:
+            e = max(abs(x * c + t), 1e-9)
+            num -= x.conjugate() * t / e
+            den += abs(x) ** 2 / e
+        c, before = num / den, c
+        if abs(c - before) < 1e-6:
+            break
+    A = 1
+    for a, _ in st:
+        A *= a
+    d = (A - 1) * c  # how much farther the zoom moves the content at the point than at the center
+    if abs(d.real) / aspect < least and abs(d.imag) < least:
+        return 0j
+    return c if abs(c.real) <= aspect / 2 and abs(c.imag) <= 0.5 else None
+
+
+def moved(st, i, j, c):
+    """Where the content at the point c (steps()' units) in frame i sits in frame j, from c (st: steps())."""
+    A, T = 1, 0
+    for a, t in st[i:j]:
+        A, T = a * A, a * T + t
+    return (A - 1) * c + T
+
+
+def channels(path, aspect, at=None):
+    """The path as the frame's own content moves, the channels moves, shake and cadence are measured on: across and
+    down, each step's motion of the content at its point (`at`, by step, in steps()' units: a zoom's own point within
+    it, else the frame's center), added up, as shares of the frame's width and height (a zoom or a turn about that
+    point moves nothing there, however far the shot zoomed or turned before; the path state's own place is where the
+    shot's first frame's center went, which a later zoom or turn swings like a lever once it lies far from the
+    center); the size, the scale's log. {x, y, z}, a value per path index."""
+    x, y = [0.0], [0.0]
+    for k, (a, t) in enumerate(steps(path, aspect)):
+        d = (a - 1) * at[k] + t if at else t
+        x.append(x[-1] + d.real / aspect)
+        y.append(y[-1] + d.imag)
     return {"x": x, "y": y, "z": [math.log(p[0]) for p in path]}
 
 

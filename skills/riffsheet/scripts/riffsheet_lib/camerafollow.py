@@ -55,8 +55,9 @@ def leave_out(s):
 
 def covers(b, t):
     """Whether a box left out covers the frame at time t: all the run, or the frames whose times, as the scan prints
-    them (to the thousandth), lie from S up to E, not at E: a shot's span `A–B s` and a split layout's hold the frames
-    from A up to the next shot's first frame at B, so the span given as @A-B covers that shot's frames exactly."""
+    them (to the thousandth), lie from S up to E, not at E: a shot's span `A–B s` (in SHOTS, and on a `camera` line,
+    from its first frame measured), and a split layout's, hold the frames from A up to the next shot's first frame at
+    B, so the span given as @A-B covers those frames exactly."""
     return b["from"] is None or b["from"] <= round(t, 3) < b["to"]
 
 
@@ -193,10 +194,13 @@ def cmd_camera(a):
             }
             for i, role in shown
         ]
+        # the frames from its first up to the next one (the next shot's first, or the video's end), as SHOTS prints a
+        # shot's span and a box's @S-E covers frames: a span copied from this line covers exactly these frames
+        nxt = f0 + e + 1
         shots.append(
             {
                 "id": sid,
-                "window": [round(wpts[s], 3), round(wpts[e], 3)],
+                "window": [round(wpts[s], 3), round(pts[nxt] if nxt < len(pts) else idx["shots"][-1]["end"], 3)],
                 "left_out": m is not None,
                 "camera": cam,
                 "words": C.camera_words(cam, what=what if m else "camera (whole picture)"),
@@ -288,7 +292,8 @@ def sheet(d, idx, info, boxes, shots, changes, name, tmp):
 
 
 def print_camera(rec, n, imgs, d):
-    w0, w1 = rec["window"]
+    # the frames from the first up to the one after the last, as SHOTS prints a span and @S-E covers frames
+    w0, w1 = rec["window"][0], max(sh["window"][1] for sh in rec["shots"])
     left = "; ".join(
         ",".join(f"{v:.2f}" for v in b["box"])
         + (" (all the run)" if b["from"] is None else f" ({fmt_t(b['from'])}-{fmt_t(b['to'])} s)")

@@ -2,6 +2,7 @@
 out first: a picture made at one frame rate and shown at another moves on unevenly but regularly.
 """
 
+import cmath
 import math
 import statistics
 
@@ -23,12 +24,13 @@ CADENCE_PERIOD_CHANCE = 0.05  # once a cadence is found, its period is the short
 # period apart that differ at most this likely by chance do not repeat (a choice among a few periods, not a finding: on
 # a real walking shot the steps of a period of 2 differ every other period at z 3.1 to 3.8 by every entrance, the
 # pattern every 4 frames that the frame differences show)
-CADENCE_SPAN = 360  # the periods are looked for over the first this many measured steps, and the best ones found again
-# over all of them: a long take's search costs about what a 15-second shot's does
-CADENCE_TOP = 6  # ... this many of them
-CADENCE_LAGS = 2  # the chance allows for the steps' own correlation up to this many frames apart: a picture that
-# jitters about its course makes each step pull against the next (on 840 drawn paths with jitter, taking the steps as
-# independent found a cadence on 18, each at a chance under 0.001; allowing for it, on 1 of 4,200)
+CADENCE_TOP = 6  # the periods tried are those of this many highest peaks of the steps' spectrum over the whole shot
+# (and the periods each is a harmonic of), each found again as closely as all the steps need
+CADENCE_LAGS = int(2 * CADENCE_PERIODS[1])  # the chance allows for the steps' own correlation up to this many frames
+# apart (twice the longest period looked for, weighed down linearly with the lag): a picture that jitters about its
+# course makes each step pull against the next, and jitter smoothed over a few frames moves steps a few frames apart
+# together. On 8,000 drawn smooth-jitter pans with no cadence, allowing for 2 frames only found one at a chance of 0.01
+# or under on 78; allowing for 12, on 34
 
 
 def _quad_dev(t, v, m, h):
@@ -126,10 +128,60 @@ def _classes(keys, rank, P0, P1, span, top):
     return best
 
 
+def _fft(a):
+    """The discrete Fourier transform of the list a of complex numbers (its length a power of 2), in place."""
+    n = len(a)
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j |= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    m = 2
+    while m <= n:
+        h = m // 2
+        ws = [cmath.exp(-2j * math.pi * t / m) for t in range(h)]
+        for k in range(0, n, m):
+            for t in range(h):
+                u, v = a[k + t], a[k + t + h] * ws[t]
+                a[k + t], a[k + t + h] = u + v, u - v
+        m <<= 1
+    return a
+
+
+def _proposals(keys, rank, top):
+    """The periods worth trying, from all the steps: the `top` highest peaks of the spectrum of their ranks (path
+    indices `keys`; sampled twice as finely as the steps' span) between one cycle in CADENCE_PERIODS' longest period
+    and one in 2 frames, each with the periods it is the second or third harmonic of, up to the longest."""
+    P0, P1 = CADENCE_PERIODS
+    k0, span = keys[0], keys[-1] - keys[0] + 1
+    mu = sum(rank) / len(rank)
+    N = 1
+    while N < 2 * span:
+        N *= 2
+    a = [0j] * N
+    for i, r in zip(keys, rank):
+        a[i - k0] = complex(r - mu)
+    power = [abs(v) ** 2 for v in _fft(a)[: N // 2 + 1]]
+    lo = int(math.ceil(N / P1))
+    peaks = [q for q in range(lo, N // 2 + 1) if power[q] >= power[q - 1] and (q == N // 2 or power[q] >= power[q + 1])]
+    out = []
+    for q in sorted(peaks, key=lambda q: -power[q])[:top]:
+        for m in (1, 2, 3):
+            P = m * N / q
+            if P0 - 1e-9 <= P <= P1 + 1e-9 and all(abs(P - x) > 1e-6 for x in out):
+                out.append(P)
+    return out
+
+
 def _z(keys, rank, member, groups=None):
     """The rank-sum z of the steps `member` picks (path indices `keys`, their ranks `rank`) against the others,
     allowing for the steps' own correlation: its variance is that of independent steps or, when larger, that of steps
-    correlated as the ranks are with each other up to CADENCE_LAGS frames apart, once the pattern being tested is
+    correlated as the ranks are with each other up to CADENCE_LAGS frames apart (each lag weighed down linearly, so the
+    variance stays positive), once the pattern being tested is
     taken out: what is left of each rank after the mean of its group (`groups`, each step's: by default the two the
     test sets against each other; for a cadence, each frame of its period, so the rest of its pattern is not taken
     for correlation)."""
@@ -153,7 +205,8 @@ def _z(keys, rank, member, groups=None):
         cw0 = sum(v * v for v in w)
         for h in range(1, CADENCE_LAGS + 1):
             pairs = [(q, at[k + h]) for q, k in enumerate(keys) if k + h in at]
-            var += 2 * sum(e[p] * e[q] for p, q in pairs) / g0 * sum(w[p] * w[q] for p, q in pairs) / cw0
+            ce = sum(e[p] * e[q] for p, q in pairs) / g0
+            var += 2 * (1 - h / (CADENCE_LAGS + 1)) * ce * sum(w[p] * w[q] for p, q in pairs) / cw0
     d = sum(r for r, x in zip(rank, member) if x) - n1 * (n + 1) / 2
     return d / math.sqrt(n1 * n2 * (n + 1) / 12 * max(1.0, var))
 
@@ -194,15 +247,16 @@ def _period(keys, vals, P, phase):
 def cadence(ch, runs):
     """A frame-rate cadence in the runs of fitted steps: a picture made at one frame rate and shown at another moves
     on unevenly but regularly, one step in each period (a whole or a broken number of frames) longer or shorter than
-    the others. Of the measurable steps (step_ratios), the classes of steps at one phase of one period that stand
-    apart most (_classes: every period from CADENCE_PERIODS, over the first CADENCE_SPAN measured steps; then each
-    such period tried again as closely over all of them) are taken again allowing for the steps' own correlation
-    (_z), and the one that stands apart most is the cadence when the chance of a class standing apart as far is at
-    most CADENCE_CHANCE: twice the normal tail at that z for each class the search over all the steps could try (a
-    bound: the classes overlap). Its period is the one its steps repeat over (_period: the same frames give the same
-    period whichever of their steps stand apart most). Returns {period (frames), ratio (the median of its steps
-    against the others'), steps (how many of them are measured), measured (steps measured), chance} with `phase` and
-    `pick` (whether a path index is one of its steps), or None."""
+    the others. Of the measurable steps (step_ratios), the periods the spectrum of their ranks over the whole shot
+    proposes (_proposals) are each tried as closely as all the steps need, every phase (_classes); each period's class
+    that stands apart most is taken again allowing for the steps' own correlation (_z), and the one that stands apart
+    most is the cadence when the chance of a class standing apart as far is at most CADENCE_CHANCE: twice the normal
+    tail at that z for each class a search of every period and phase over all the steps could try (a bound: the
+    classes overlap). Its period is the one its steps repeat over (_period: the same frames give the same period
+    whichever of their steps stand apart most), kept when its own class's chance is at most CADENCE_CHANCE too; the
+    chance given is that class's. Returns {period (frames), ratio (the median of its steps against the others'), steps
+    (how many of them are measured), measured (steps measured), chance} with `phase` and `pick` (whether a path index
+    is one of its steps), or None."""
     ratios = {}
     for r0, r1 in runs:
         ratios.update(step_ratios(ch, r0, r1))
@@ -214,26 +268,28 @@ def cadence(ch, runs):
     rank = _ranks(vals)
     P0, P1 = CADENCE_PERIODS
     span = keys[-1] - keys[0] + 1
-    head = keys[:CADENCE_SPAN]
-    found = _classes(head, _ranks(vals[:CADENCE_SPAN]), P0, P1, head[-1] - head[0] + 1, CADENCE_TOP)
-    if n > len(head):  # each period found again, as closely as all the steps need
-        near = [P * CADENCE_DRIFT / (head[-1] - head[0] + 1) for _, P, _ in found]
-        found = [_classes(keys, rank, P - d, P + d, span, 1)[0] for (_, P, _), d in zip(found, near)]
-    if not found:
-        return None
-    tried = [
-        (_z(keys, rank, [(i - ph) % P < 1 - 1e-9 for i in keys], [int((i - ph) % P) for i in keys]), P, ph)
-        for _, P, ph in found
-    ]
-    z, P, phase = max(tried, key=lambda c: abs(c[0]))
     classes = n * (math.log(P1 / P0) / math.log(1 + CADENCE_DRIFT / span) + 1)
+
+    def best(P, d):  # near the period P (within d), the period and phase whose class stands apart most, with its z
+        found = _classes(keys, rank, max(P0, P - d), min(P1, P + d), span, 1)
+        if not found:
+            return None
+        _, P, ph = found[0]
+        return _z(keys, rank, [(i - ph) % P < 1 - 1e-9 for i in keys], [int((i - ph) % P) for i in keys]), P, ph
+
+    tried = [c for c in (best(P, P * P / span) for P in _proposals(keys, rank, CADENCE_TOP)) if c]
+    if not tried:
+        return None
+    z, P, phase = max(tried, key=lambda c: abs(c[0]))
     chance = min(1.0, 2 * classes * _tail(z))
     if chance > CADENCE_CHANCE:
         return None
     other = _period(keys, vals, P, phase)
-    if other != P:  # the steps repeat over another period: near it, the period and phase whose steps stand apart most
-        d = other * CADENCE_DRIFT / span * max(other / P, P / other)
-        _, P, phase = _classes(keys, rank, other - d, other + d, span, 1)[0]
+    if other != P:  # the steps repeat over another period: near it, the class that stands apart most, when found
+        got = best(other, other * CADENCE_DRIFT / span * max(other / P, P / other))
+        if got and min(1.0, 2 * classes * _tail(got[0])) <= CADENCE_CHANCE:
+            z, P, phase = got
+            chance = min(1.0, 2 * classes * _tail(z))
 
     def pick(i):
         return (i - phase) % P < 1 - 1e-9

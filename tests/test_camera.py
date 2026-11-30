@@ -35,6 +35,7 @@ import os
 import random
 import sys
 import unittest
+import unittest.mock
 
 from tests import clips
 from tests.clips import CLIPS, FPS, H, W, cs, ff, index, ok, refused, scan
@@ -864,22 +865,43 @@ def eased(t, t0, t1, amount):
 
 
 def framed_path(seconds, z=None, x=None, y=None, turn=None, about=(0.5, 0.5), fps=24, aspect=9 / 16):
-    """A path drawn as the frame sees it, frame by frame (compose): its size (`z`, the scale's log), the pan of its
-    content at the frame's center (`x`, `y`, shares of the frame) and its turn (degrees), each a function of time; a
-    size change grows about `about` (a point, or a function of time giving one), which moves the frame's center by
-    (s - 1) times its distance from that point."""
-    z, x, y, turn = (f or (lambda t: 0.0) for f in (z, x, y, turn))
-    where = about if callable(about) else (lambda t: about)
+    """A path drawn as the frame sees it, frame by frame (compose): its size (`z`, the scale's log) and turn
+    (degrees) about `about` (a point, or a function of time giving one), and the pan of its content (`x`, `y`, shares
+    of the frame), each a function of time: each frame's points are scaled and turned about that point, then shifted
+    by the pan."""
     path = [(1.0, 0.0, 0.0, 0.0)]
-    for k in range(1, int(round(seconds * fps)) + 1):
-        t0, t1 = (k - 1) / fps, k / fps
-        s = math.exp(z(t1) - z(t0))
-        px, py = where(t1)
-        row = {"s": s, "turn": math.radians(turn(t1) - turn(t0))}
-        row["dx"] = x(t1) - x(t0) + (s - 1) * (0.5 - px)
-        row["dy"] = y(t1) - y(t0) + (s - 1) * (0.5 - py)
+    for row in drawn_rows(seconds, z, x, y, turn, about, fps, aspect):
         path.append(riffsheet_lib.campath.compose(path[-1], row, aspect))
     return path
+
+
+def drawn_rows(seconds, z=None, x=None, y=None, turn=None, about=(0.5, 0.5), fps=24, aspect=9 / 16):
+    """framed_path's steps, each as compose takes it: where the frame's center goes under the scale and turn about
+    the point, plus the pan."""
+    z, x, y, turn = (f or (lambda t: 0.0) for f in (z, x, y, turn))
+    where = about if callable(about) else (lambda t: about)
+    rows = []
+    for k in range(1, int(round(seconds * fps)) + 1):
+        t0, t1 = (k - 1) / fps, k / fps
+        s, r = math.exp(z(t1) - z(t0)), math.radians(turn(t1) - turn(t0))
+        px, py = where(t1)
+        u, v = (0.5 - px) * aspect, 0.5 - py
+        cx, cy = px * aspect + s * (math.cos(r) * u - math.sin(r) * v), py + s * (math.sin(r) * u + math.cos(r) * v)
+        rows.append({"s": s, "turn": r, "dx": cx / aspect - 0.5 + x(t1) - x(t0), "dy": cy - 0.5 + y(t1) - y(t0)})
+    return rows
+
+
+def drawn_motion(t0, t1, point, fps=24, aspect=9 / 16, **kw):
+    """The known answer for a drawn path: where the content at `point` (shares of the frame) at t0 sits at t1, from
+    the point, each frame's points scaled and turned about the drawn point and shifted by the pan, as drawn."""
+    px, py = point
+    for k, row in enumerate(drawn_rows(t1 + 1 / fps, fps=fps, aspect=aspect, **kw), 1):
+        if t0 + 0.5 / fps < k / fps < t1 + 0.5 / fps:  # the step into frame k, from frame k - 1 (times to the ms)
+            s, r = row["s"], row["turn"]
+            u, v = (px - 0.5) * aspect, py - 0.5
+            px = 0.5 + (s * (math.cos(r) * u - math.sin(r) * v)) / aspect + row["dx"]
+            py = 0.5 + s * (math.sin(r) * u + math.cos(r) * v) + row["dy"]
+    return px - point[0], py - point[1]
 
 
 def framed_moves(seconds, fps=24, **kw):
@@ -1047,6 +1069,43 @@ class PathMath(unittest.TestCase):
                     found.append((speed, jit, seed, cad))
         self.assertEqual(found, [])
 
+    def test_no_cadence_from_smooth_jitter(self):
+        # a pan whose picture jitters smoothly (each frame's jitter the mean of the last 4, 5 or 8 frames', as a hand
+        # moves): steps a few frames apart move together, which a cadence's test that allows for only the next two
+        # steps takes for a cadence. On these 1,200 drawn pans of 300 steps the chance printed is 0.001 or under on
+        # none and 0.01 or under on 9 (7df6d2c: 3 and 18)
+        found = []
+        for lp in (4, 5, 8):
+            for seed in range(400):
+                rnd = random.Random(seed)
+                buf, x, y, z = [], [], [], []
+                for k in range(301):
+                    buf = (buf + [rnd.gauss(0, 0.002)])[-lp:]
+                    x.append(-0.003 * k + sum(buf) / len(buf) * math.sqrt(lp))
+                    y.append(rnd.gauss(0, 0.002))
+                    z.append(rnd.gauss(0, 0.002 / 3))
+                with unittest.mock.patch.object(riffsheet_lib.camshake, "CADENCE_CHANCE", 1.0):
+                    cad = riffsheet_lib.camshake.shake_of({"x": x, "y": y, "z": z}, ["step"] * 300, 1 / 30)[1]
+                if cad and cad["chance"] <= 0.01:
+                    found.append((lp, seed, cad["chance"]))
+        self.assertLessEqual(len([f for f in found if f[2] <= 0.001]), 1, found)
+        self.assertLessEqual(len(found), 12, found)
+
+    def test_a_cadence_late_in_a_long_take(self):
+        # a 3,600-step pan with a frame left out every 4 frames all through it, its first 500 steps hidden in strong
+        # jitter: the periods are looked for over all the steps, so the cadence is found (7df6d2c looked over the
+        # first 360 measured steps only and found none on these seeds)
+        for seed in (0, 1):
+            rnd = random.Random(seed)
+            x, path = 0.0, []
+            for k in range(3601):
+                path.append((1.0, 0.0, x + rnd.gauss(0, 0.004 if k < 500 else 0.0002), 0.0))
+                x -= 0.002 * (1.8 if k % 4 == 0 else 1.0)
+            cad = shake_of(path, ["step"] * 3600, 1 / 30)[1]
+            self.assertIsNotNone(cad, seed)
+            self.assertLessEqual(abs(cad["period"] - 4), 0.01, cad)
+            self.assertLessEqual(cad["chance"], riffsheet_lib.camshake.CADENCE_CHANCE, cad)
+
     def test_a_cadence_s_period_is_the_one_its_steps_repeat_over(self):
         # steps every 4 frames 0.88, 1.14, 0.90, 1.57 the typical step (as on a real walking shot): a period of 4,
         # whichever steps stand apart most as the fit measures them (29ea55f read a period of 2 on the whole picture,
@@ -1081,21 +1140,76 @@ class PathMath(unittest.TestCase):
         self.assertEqual(cam["unresolved"], [], cam)
 
     def test_a_pan_during_part_of_a_push_in(self):
-        # a 1.5x push-in about the frame's center over 4 s with a pan right of 0.2 at 1-2 s: two moves, the pan with
-        # its time. The pan makes all its change while the push goes on, the push a quarter of its own while the pan
-        # does: not one move; the push is toward the center, the pan not counted in it again (29ea55f printed
-        # `push in 1.50x toward 0.90,0.50` beside the pan: the pan twice)
-        mvs = framed_moves(4.0, z=lambda t: math.log(1.5) * t / 4, x=lambda t: -eased(t, 1.0, 2.0, 0.2))
-        self.assertEqual(sorted(m["kind"] for m in mvs), ["place", "zoom"], mvs)
-        pan = next(m for m in mvs if m["kind"] == "place")
-        self.assertEqual(pan["axes"], "x")
-        self.assertLessEqual(abs(pan["shift"][0] + 0.2), PLACE, pan)
-        self.assertLessEqual(abs(pan["from"] - 1.0), SECONDS, pan)
-        self.assertLessEqual(abs(pan["to"] - 2.0), SECONDS, pan)
-        self.assertRegex(riffsheet_lib.camera.move_words(pan), r"^pan right 0\.20 (0\.9|1\.)\d+-(1\.9|2\.0)\d+ s$")
-        zoom = next(m for m in mvs if m["kind"] == "zoom")
-        self.assertLessEqual(abs(zoom["scale"] - 1.5), SCALE, zoom)
-        self.assertRegex(riffsheet_lib.camera.move_words(zoom), r"^push in 1\.50x toward 0\.(49|50|51),0\.50 ")
+        # a 1.5x push-in about a point over 4 s with a pan right of 0.2 at 1-2 s: two moves, the pan with its time. The
+        # pan makes all its change while the push goes on, the push a quarter of its own while the pan does: not one
+        # move. The push grows about its point, wherever it lies (7df6d2c, for a point off the center, cut the zoom's
+        # own drift into pans the other way and printed the center: `toward 0.49,0.50; pan left 0.03; pan right 0.17;
+        # pan left 0.06`), and the pan is how far the content at that point moves from the pan's first frame to its
+        # last, as drawn (0.21: the push going on while it pans enlarges what it moved first)
+        for px in (0.5, 0.2, 0.7, 0.9):
+            drawn = {"z": lambda t: math.log(1.5) * t / 4, "x": lambda t: -eased(t, 1.0, 2.0, 0.2), "about": (px, 0.5)}
+            mvs = framed_moves(4.0, **drawn)
+            self.assertEqual(sorted(m["kind"] for m in mvs), ["place", "zoom"], (px, mvs))
+            pan = next(m for m in mvs if m["kind"] == "place")
+            self.assertEqual(pan["axes"], "x")
+            want = drawn_motion(pan["from"], pan["to"], (px, 0.5), **drawn)
+            self.assertLessEqual(abs(pan["shift"][0] - want[0]), PLACE / 2, (px, pan, want))
+            self.assertLessEqual(abs(pan["from"] - 1.0), SECONDS, pan)
+            self.assertLessEqual(abs(pan["to"] - 2.0), SECONDS, pan)
+            self.assertRegex(
+                riffsheet_lib.camera.move_words(pan), r"^pan right 0\.2[01] (0\.9|1\.)\d+-(1\.9|2\.0)\d+ s$"
+            )
+            zoom = next(m for m in mvs if m["kind"] == "zoom")
+            self.assertLessEqual(abs(zoom["scale"] - 1.5), SCALE, zoom)
+            self.assertRegex(riffsheet_lib.camera.move_words(zoom), rf"^push in 1\.50x toward {px:.2f},0\.50 ")
+
+    def test_an_off_center_push_with_a_turn_about_its_point(self):
+        # a push-in toward a point off the center while the picture also turns about that point (as the teapot's fit
+        # does): the point holds, and no pan or tilt is printed (7df6d2c ignored the turn: `toward 0.41,0.26` at 12
+        # degrees, and `pan right 0.07` beside a 3.8x push turning 9 degrees about (0.5, 0.25))
+        for z, about, deg, sec in (
+            (2.0, (0.3, 0.3), 12, 2.5),
+            (3.2, (0.42, 0.39), 12, 1.2),
+            (3.8, (0.5, 0.25), 9, 5.0),
+        ):
+            mvs = framed_moves(
+                sec,
+                z=lambda t, z=z, sec=sec: eased(t, 0, sec - 0.3, math.log(z)),
+                turn=lambda t, deg=deg, sec=sec: eased(t, 0, sec - 0.3, deg),
+                about=about,
+            )
+            self.assertEqual([m["kind"] for m in mvs], ["zoom"], mvs)
+            self.assertNotIn("axes", mvs[0])
+            self.assertRegex(riffsheet_lib.camera.move_words(mvs[0]), rf"toward {about[0]:.2f},{about[1]:.2f} ")
+
+    def test_a_pan_during_a_large_zoom_is_the_content_s_motion(self):
+        # after a 3x push-in, a 1.5x push with a tilt up of 0.2 drawn inside it: the tilt's amount is where the content
+        # at the push's point in the tilt's first frame sits in its last (0.23: the push enlarges it as it goes),
+        # which an agent comparing those two frames finds; the frame-to-frame shifts added up would give 0.20
+        drawn = {"z": lambda t: eased(t, 0, 1.5, math.log(3)) + eased(t, 2, 3.5, math.log(1.5)),
+                 "y": lambda t: eased(t, 2.2, 3.2, 0.2)}  # fmt: skip
+        mvs = framed_moves(4.0, **drawn)
+        tilt = next(m for m in mvs if "y" in m.get("axes", ""))
+        t0, t1 = tilt["times"]["y"]
+        want = drawn_motion(t0, t1, (0.5, 0.5), **drawn)
+        self.assertLessEqual(abs(tilt["shift"][1] - want[1]), PLACE / 2, (tilt, want))
+        self.assertGreater(want[1], 0.21, want)
+        self.assertIn(f"tilt up {tilt['shift'][1]:.2f} ", riffsheet_lib.camera.move_words(tilt))
+
+    def test_an_arc_is_a_pan_not_a_turn_about_a_far_point(self):
+        # an arc: the background slides 1.5 of the frame while the picture turns 6 degrees (and with a push of 1.1x):
+        # a turn about a point many widths away would explain it, but the frames show no such point; it reads as the
+        # pan, measured at the frame's center
+        for push in (1.0, 1.1):
+            drawn = {"x": lambda t: -eased(t, 0.2, 4.2, 1.5), "turn": lambda t: eased(t, 0.2, 4.2, 6),
+                     "z": lambda t, push=push: eased(t, 0.2, 4.2, math.log(push))}  # fmt: skip
+            mvs = framed_moves(4.5, **drawn)
+            pan = next(m for m in mvs if "x" in m.get("axes", ""))
+            t0, t1 = pan["times"]["x"]
+            want = drawn_motion(t0, t1, (0.5, 0.5), **drawn)
+            self.assertLessEqual(abs(pan["shift"][0] - want[0]), PLACE, (pan, want))
+            self.assertLess(want[0], -1.45, want)
+            self.assertFalse([m for m in mvs if m.get("toward")], mvs)
 
     def test_an_off_center_push_in_is_one_push_toward_its_point(self):
         # a push-in toward a point right of the middle moves the frame's center along: that shift goes on all
@@ -1142,21 +1256,24 @@ class PathMath(unittest.TestCase):
         # a push-in 1.5x at 0-1.2 s joined to a pan of 0.3 at 0.2-2.6 s (0.22 of it in the first second), and a
         # push-in 1.3x at 1.9-2.6 s on its own: each axis's amount from its own piece over its own time, so the
         # second push-in is not counted again in the first (29ea55f: `push in 1.91x toward 0.83,0.50` and `push in
-        # 1.29x`, the pan in neither)
-        mvs = framed_moves(
-            3.3,
-            z=lambda t: eased(t, 0, 1.2, math.log(1.5)) + eased(t, 1.9, 2.6, math.log(1.3)),
-            x=lambda t: -eased(t, 0.2, 1.2, 0.22) - eased(t, 1.2, 2.6, 0.08),
-        )
+        # 1.29x`, the pan in neither). The first push has no point in the frame (the pan going on through most of it
+        # would put it outside), so its pan is the content at the center, from the pan's first frame to its last; the
+        # second push grows about the point the pan's tail through it leaves still (a steady pan during a push is a
+        # push about another point: the same frames)
+        drawn = {"z": lambda t: eased(t, 0, 1.2, math.log(1.5)) + eased(t, 1.9, 2.6, math.log(1.3)),
+                 "x": lambda t: -eased(t, 0.2, 1.2, 0.22) - eased(t, 1.2, 2.6, 0.08)}  # fmt: skip
+        mvs = framed_moves(3.3, **drawn)
         zooms = [m for m in mvs if m["kind"] == "zoom"]
         self.assertEqual(len(zooms), 2, mvs)
-        for mv, drawn in zip(zooms, (1.5, 1.3)):
-            self.assertLessEqual(abs(mv["scale"] - drawn), SCALE, mv)
+        for mv, drawn_scale in zip(zooms, (1.5, 1.3)):
+            self.assertLessEqual(abs(mv["scale"] - drawn_scale), SCALE, mv)
         first = zooms[0]
         self.assertEqual(first["axes"], "x", first)
-        self.assertLessEqual(abs(first["shift"][0] + 0.3), PLACE, first)
+        self.assertNotIn("about", first)
+        want = drawn_motion(*first["times"]["x"], (0.5, 0.5), **drawn)
+        self.assertLessEqual(abs(first["shift"][0] - want[0]), PLACE / 2, (first, want))
         words = riffsheet_lib.camera.move_words(first)
-        self.assertRegex(words, r"^push in 1\.(49|50|51)x 0\.\d+-1\.\d+ s and pan right 0\.(29|30) 0\.\d+-2\.\d+ s$")
+        self.assertRegex(words, r"^push in 1\.(49|50|51)x 0\.\d+-1\.\d+ s and pan right 0\.3\d 0\.\d+-2\.\d+ s$")
         names = [name for _, name, *_ in riffsheet_lib.camera.camera_values(only_moves([first]))]
         for name in ("move 1 push in from", "move 1 push in to", "move 1 pan right from", "move 1 pan right to"):
             self.assertIn(name, names)
@@ -1191,7 +1308,9 @@ class PathMath(unittest.TestCase):
         mvs = riffsheet_lib.camera.moves(path, ["step"] * 77, pts, 0, 1 / 30, 9 / 16)
         tilt = next(m for m in mvs if m.get("axes") == "y")
         self.assertEqual(tilt["kind"], "place")
-        self.assertGreaterEqual(tilt["shift"][1], 0.15, tilt)
+        # the push here grows about a point that moves with the tilt, and the tilt goes on through more than half of
+        # it: the push's point takes in part of the tilt (the same frames), so the tilt listed is the rest of it
+        self.assertGreaterEqual(tilt["shift"][1], 0.1, tilt)
         self.assertTrue(0.3 <= tilt["from"] and tilt["to"] <= 1.5, tilt)
         self.assertIn("tilt up", riffsheet_lib.camera.move_words(tilt))
         zoom = next(m for m in mvs if m["kind"] == "zoom")
@@ -1373,7 +1492,11 @@ class LeftOut(unittest.TestCase):
     def test_the_record_the_sheet_and_the_ledger(self):
         rec, out = self.runs["caption"]
         self.assertEqual(rec["kind"], "camera")
+        # the run's window is the frames it shows; its shot's span runs up to the next shot's first frame, as SHOTS
+        # prints it and as a box's @S-E covers frames
         self.assertEqual(([sh["id"] for sh in rec["shots"]], rec["window"]), (["S1"], [0.0, round(44 / FPS, 3)]))
+        self.assertEqual(rec["shots"][0]["window"], [0.0, round(45 / FPS, 3)])
+        self.assertIn(f"0.000-{45 / FPS:.3f} s (45 frames", out)
         self.assertEqual(rec["changes"], [])
         self.assertEqual(rec["images"][0]["path"], "look/caption.jpg")
         self.assertTrue(os.path.exists(os.path.join(self.d, "look", "caption.jpg")))
@@ -1450,6 +1573,29 @@ class Layers(unittest.TestCase):
         for c in ("cut:5", "cut:6"):
             self.assertTrue(self.changes[c]["left_out"], c)
 
+    def test_two_held_bands_are_no_framing(self):
+        # a run that leaves out the middle of C6 and C7 (as an agent leaves out a person) but not the first caption
+        # line above it and the corner mark below it, held over both: they line up in place, in a few rows, and read
+        # another picture however little is left in (7df6d2c asked for rows in proportion to what was left in, here
+        # 3, and read the same framing)
+        rec, out = self.band_run()
+        (ch,) = rec["changes"]
+        ip = ch["framing"].get("in_place") or {}
+        self.assertIs(ch["framing"]["same_framing"], False, ch)
+        self.assertGreaterEqual(ip.get("lined_up", 0), riffsheet_lib.framing.LINE_MIN, ch)
+        self.assertLess(ip["rows"], riffsheet_lib.framing.LINE_MIN, ch)
+        self.assertIn("another picture", out)
+
+    @classmethod
+    def band_run(cls):
+        if "bands" not in FOLLOWUPS:
+            r = cs("camera", cls.d, "--from", "7.0", "--to", "8.0", "--leave-out", "0,0.2,1,0.92", "--name", "bands")
+            if r.returncode:
+                raise RuntimeError(r.stdout[-1500:] + r.stderr[-1500:])
+            with open(os.path.join(cls.d, "look", "bands.json"), encoding="utf-8") as f:
+                FOLLOWUPS["bands"] = (json.load(f), r.stdout)
+        return FOLLOWUPS["bands"]
+
     def test_a_jump_cut_in_one_pane(self):
         # the lower pane holds its framing while the upper one turns its page: too few rows in place over the whole
         # picture; with the upper pane left out, the same framing at the same size
@@ -1502,6 +1648,8 @@ class Layers(unittest.TestCase):
         spans = [views[riffsheet_lib.details.view_name(im["path"])]["span"] for im in self.all["images"]]
         self.assertEqual(spans, [im["span"] for im in self.all["images"]])
         self.assertEqual((spans[0][0], spans[-1][1]), (self.all["window"][0], self.all["window"][1]))
+        # each shot's span runs up to the next shot's first frame (the last one's, to the video's end), as SHOTS prints
+        self.assertEqual([sh["window"][1] for sh in self.all["shots"]], [sh["end"] for sh in self.ix["shots"]])
         self.assertIn("camera:all:cut:6 at 7.500 s: another picture", self.out)
 
 
@@ -1519,9 +1667,17 @@ class SmallBoxLeftOut(unittest.TestCase):
             self.assertTrue(sh["left_out"], sh["id"])
             got, want = sh["camera"], next(x for x in ix["shots"] if x["id"] == sh["id"])["camera"]
             self.assertEqual(got.get("steady"), want.get("steady"), sh["id"])
-            self.assertEqual([C.move_words(m) for m in got.get("moves") or []],
-                             [C.move_words(m) for m in want.get("moves") or []], sh["id"])  # fmt: skip
             self.assertEqual(bool(got.get("cadence")), bool(want.get("cadence")), sh["id"])
+            # the same moves, each to the last digit: the few pixels the box takes out of a corner block move a point
+            # or an amount by a hundredth at most
+            gm, wm = got.get("moves") or [], want.get("moves") or []
+            self.assertEqual([(m["kind"], m.get("axes"), "about" in m) for m in gm],
+                             [(m["kind"], m.get("axes"), "about" in m) for m in wm], sh["id"])  # fmt: skip
+            for g, w in zip(gm, wm):
+                close = [abs(g["scale"] / w["scale"] - 1) <= SCALE, abs(g["from"] - w["from"]) <= 1.5 / FPS,
+                         abs(g["to"] - w["to"]) <= 1.5 / FPS] + [abs(a - b) <= 0.011 for a, b in zip(
+                             g["shift"] + g.get("about", []), w["shift"] + w.get("about", []))]  # fmt: skip
+                self.assertTrue(all(close), (sh["id"], C.move_words(g), C.move_words(w)))
         cuts = {iid: e for e, iid in riffsheet_lib.coverage.change_ids(ix["events"])}
         for ch in rec["changes"]:
             want = cuts[ch["id"]]["framing"]
