@@ -1,6 +1,6 @@
 """The camera `scan` measures: at each shot change, whether the picture after is the picture before pushed in or
-pulled out (a crop of it) or another picture; within each shot, the whole picture's path, its moves and its shake,
-and whether the background holds still while the whole picture's fit moves.
+pulled out (a crop of it), the same framing at its own size, or another picture; within each shot, the whole picture's
+path, its moves and its shake, and whether the background holds still while the whole picture's fit moves.
 
 Two drawn clips of still textures (each in its own colors) seen through a drawn camera (each frame a crop of a
 texture scaled to the frame), so every value is known from how it was drawn. The first:
@@ -16,12 +16,14 @@ The second (states2, subject_box, make_camera2_clip): an eased push-in shown wit
 slow push-in, a slow pan, a locked camera with something large stepping toward it, the same framing with another
 subject and brighter light, two other pictures under one caption, and a split screen with a still pane.
 
-The thresholds these clips check (camera.LINE_MIN, SHAKE, MOVE_MIN, HOLDS_OVER) also hold on real clips: on a
-talking-head video cut from one wide take, every punch-in and punch-out lines up 6 to 15 blocks against 0 for the
-picture turned upside down, while the cuts between handheld takes of one object line up 3 at most; a locked camera
-with someone moving in front holds still in 4 times as many cells as move with the whole-picture fit or more, a split
-screen with a still pane 1.1 to 1.5 times; locked shots shake under 0.0003 (0.0007 at most where the background holds
-still while something in front moves) and hand-held shots 0.0016 to 0.006."""
+The thresholds these clips check (camera.LINE_MIN, SHAKE, MOVE_MIN, PLACE_ROWS, HOLDS_OVER) also hold on real clips:
+on a talking-head video cut from one wide take, every punch-in and punch-out lines up 6 to 15 blocks against 0 for the
+picture turned upside down, while the cuts between handheld takes of one object line up 3 at most; at a cut to a new
+outfit in one framing, or a jump cut, the parts in place line up in 7 to 14 rows of blocks, at cuts to other pictures
+(a caption kept over a punch-in among them) in 4 at most; a locked camera with someone moving in front holds still
+in 4 times as many cells as move with the whole-picture fit or more, a split screen with a still pane 1.1 to 1.5 times;
+locked shots shake under 0.0003 (0.0007 at most where the background holds still while something in front moves) and
+hand-held shots 0.0016 to 0.006."""
 
 import json
 import math
@@ -452,7 +454,8 @@ class AnySpeed(unittest.TestCase):
 
 
 class Background(unittest.TestCase):
-    """A locked camera is its background holding still, whatever moves in front of it."""
+    """A locked camera is its background holding still, whatever moves in front of it; the same framing is the parts
+    of the picture that stay in place lining up, however much of the rest changes."""
 
     @classmethod
     def setUpClass(cls):
@@ -492,6 +495,32 @@ class Background(unittest.TestCase):
         self.assertEqual([mv["kind"] for mv in cam["moves"]], ["place"])
         names = [name for _, name, *_ in riffsheet_lib.camera.camera_values(cam)]
         self.assertIn("held still at check 2", names)
+
+    def test_same_framing_where_much_changes(self):
+        # another subject in the box and the light 16 levels brighter: the whole-picture fit does not agree, the
+        # background in place does
+        rec = cut_at(self.ix, 360)["framing"]
+        self.assertTrue(rec["same_framing"], rec)
+        self.assertEqual(rec["change"], "same size")
+        self.assertLess(rec["agreement"], riffsheet_lib.camera.FIT_FLOOR, rec)
+        self.assertGreaterEqual(rec["in_place"]["lined_up"], riffsheet_lib.camera.LINE_MIN, rec)
+        for v in rec["offset"]:
+            self.assertLessEqual(abs(v), BOX, rec)
+        with open(os.path.join(self.d, "summary.txt"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertRegex(text, r"same framing, same size, \d+ blocks in place while much of the picture changed")
+
+    def test_a_caption_over_two_other_pictures(self):
+        # the caption's band lines up in place, in a few rows of blocks: not the same framing
+        rec = cut_at(self.ix, 480)["framing"]
+        self.assertIs(rec["same_framing"], False, rec)
+        self.assertGreaterEqual(rec["in_place"]["lined_up"], riffsheet_lib.camera.LINE_MIN, rec)
+        self.assertLess(rec["in_place"]["rows"], riffsheet_lib.camera.PLACE_ROWS, rec)
+
+    def test_other_pictures_stay_other(self):
+        for f in (90, 180, 270, 450, 510):
+            rec = cut_at(self.ix, f)["framing"]
+            self.assertIs(rec["same_framing"], False, (f, rec))
 
 
 class Cited(unittest.TestCase):
