@@ -143,15 +143,44 @@ ENTER = {"enter_dx": 0.0, "enter_dy": 0.05, "enter_scale": 0.5, "enter_opacity":
          "enter_ease": [0, 0, 1, 1]}  # fmt: skip
 
 
-def track_record(d, name, segments, enter=None, unresolved=()):
-    """A `track` record in scan d's look/, in the shape `track` writes (only what compare reads is filled in)."""
-    rec = {"kind": "track", "box": [0.1, 0.15, 0.34, 0.26], "ref_frame": 150, "fps": FPS, "frames": [],
-           "segments": [dict(zip(("kind", "from", "to", "frames"), x)) for x in segments],
-           "unresolved": [dict(zip(("from", "to", "why"), x)) for x in unresolved]}  # fmt: skip
+def track_doc(name, segments, enter=None, exit_=None, unresolved=()):
+    """A `track` record in the shape `track` writes, its segments given as (kind, first frame, last frame): a
+    movement (enter, move, exit) runs from the frame it starts on to the frame it ends on (an entrance from the
+    first frame it is seen to the first it holds, an exit from the last it holds to the last it is seen), its
+    `frames` the steps between them; a hold or an absent stretch counts its frames. `unresolved` spans are given in
+    frames too. The values compare does not read are filled in as a run writes them."""
+
+    def t(i):
+        return round(i / FPS, 3)
+
+    still = {"dx": 0.0, "dy": 0.0, "scale": 1.0, "rot": 0.0, "opacity": 1.0}
+    segs, k = [], 0
+    for kind, a, b in segments:
+        moving = kind in ("enter", "move", "exit")
+        seg = {"kind": kind, "from": t(a), "to": t(b), "frames": b - a if moving else b - a + 1,
+               "start": None if kind == "absent" else dict(still), "end": None if kind == "absent" else dict(still),
+               "overshoot": None, "ease": [0.0, 0.0, 1.0, 1.0] if moving else None}  # fmt: skip
+        if moving:
+            k += 1
+            seg["id"] = f"move:{name}:{k}"
+        segs.append(seg)
+    rec = {"kind": "track", "name": name, "box": [0.1, 0.15, 0.34, 0.26], "whole_frame": False,
+           "window": [t(segments[0][1]), t(segments[-1][2])], "ref_frame": 150, "ref_t": t(150), "fps": float(FPS),
+           "anchor": [0.22, 0.2], "element_box": [0.11, 0.16, 0.33, 0.25],
+           "tolerance": {"dx": 0.001, "dy": 0.001, "scale": 0.005, "rot": 0.2, "opacity": 0.02}, "frames": [],
+           "segments": segs, "unresolved": [{"from": t(a), "to": t(b), "why": why} for a, b, why in unresolved],
+           "images": []}  # fmt: skip
     if enter:
-        rec["enter"] = enter
+        rec["enter"] = {"enter_style": "pop", **enter}
+    if exit_:
+        rec["exit"] = exit_
+    return rec
+
+
+def track_record(d, name, segments, enter=None, exit_=None, unresolved=()):
+    """track_doc written to scan d's look/NAME.json, as a `track` run there writes it."""
     with open(os.path.join(d, "look", name + ".json"), "w", encoding="utf-8") as f:
-        json.dump(rec, f)
+        json.dump(track_doc(name, segments, enter, exit_, unresolved), f)
 
 
 def run(test, result, remake, *extra, name):
@@ -173,33 +202,34 @@ def frames(g, key="shift"):
 
 
 class TrackTimes(unittest.TestCase):
-    """When a `track` record has its target on screen, from its segments and the frames of the scan."""
-
-    pts = [k / 30 for k in range(60)]
+    """When a `track` record has its target on screen: from the absent stretches around what it saw."""
 
     def span(self, segments, unresolved=()):
-        rec = {"segments": [dict(zip(("kind", "from", "to", "frames"), x)) for x in segments]}
-        rec["unresolved"] = [dict(zip(("from", "to", "why"), x)) for x in unresolved]
-        return compare.track_span(rec, "t", self.pts, 2.0, "test")
+        return compare.track_span(track_doc("t", segments, unresolved=unresolved), "t", "test")
 
-    def test_last_frame_or_frame_after(self):
-        # frames 10-19 on screen, `to` the last of them (10 frames from 10/30 to 19/30) or the first after (9 frames)
-        on_to_last = self.span(
-            [("absent", 0, 9 / 30, 10), ("enter", 10 / 30, 12 / 30, 3), ("hold", 13 / 30, 19 / 30, 7)]
-        )
-        self.assertEqual((on_to_last["on"], on_to_last["off"]), (10 / 30, 20 / 30))
-        on_to_after = self.span([("enter", 10 / 30, 13 / 30, 3), ("hold", 13 / 30, 20 / 30, 7)])
-        self.assertEqual((on_to_after["on"], on_to_after["off"]), (10 / 30, 20 / 30))
-        # to the end of the video
-        self.assertEqual(self.span([("hold", 50 / 30, 59 / 30, 10)])["off"], 2.0)
+    def test_on_and_off(self):
+        # seen on frames 10-19: absent before and after
+        sp = self.span([("absent", 0, 9), ("enter", 10, 13), ("hold", 13, 19), ("absent", 20, 59)])
+        self.assertEqual((sp["on"], sp["off"], sp["unresolved"]), (round(10 / 30, 3), round(20 / 30, 3), {}))
+        # an exit ends on the last frame it is seen: off at the frame after it
+        sp = self.span([("absent", 0, 9), ("hold", 10, 16), ("exit", 16, 19), ("absent", 20, 59)])
+        self.assertEqual((sp["on"], sp["off"]), (round(10 / 30, 3), round(20 / 30, 3)))
 
     def test_unmeasured_edges(self):
-        sp = self.span([("hold", 10 / 30, 19 / 30, 4)])
-        self.assertIsNone(sp["off"])
-        self.assertIn("disagree", sp["unresolved"]["off"])
-        sp = self.span([("enter", 10 / 30, 19 / 30, 10)], unresolved=[(9 / 30, 11 / 30, "motion blur")])
-        self.assertIsNone(sp["on"])
-        self.assertIn("motion blur", sp["unresolved"]["on"])
+        # on screen from the window's first frame, or to its last: it may come on earlier, or go off later
+        sp = self.span([("hold", 0, 19), ("absent", 20, 59)])
+        self.assertEqual((sp["on"], sp["off"]), (None, round(20 / 30, 3)))
+        self.assertIn("first frame of the `track` window", sp["unresolved"]["on"])
+        sp = self.span([("absent", 0, 49), ("hold", 50, 59)])
+        self.assertEqual((sp["on"], sp["off"]), (round(50 / 30, 3), None))
+        self.assertIn("last frame of the `track` window", sp["unresolved"]["off"])
+        # where it begins is unresolved (a fade in from nothing): the on time is not measured
+        sp = self.span(
+            [("absent", 0, 9), ("enter", 10, 19), ("hold", 19, 29), ("absent", 30, 59)],
+            unresolved=[(9, 10, "it may fade in from nothing: where it begins is not measured")],
+        )
+        self.assertEqual((sp["on"], sp["off"]), (None, 1.0))
+        self.assertIn("fade in from nothing", sp["unresolved"]["on"])
 
 
 class Pairing(unittest.TestCase):
@@ -323,11 +353,10 @@ class Compare(unittest.TestCase):
         track_record(
             self.moved,
             "block_track",
-            [("absent", 0, 132 / 30, 133), ("enter", 133 / 30, 137 / 30, 5), ("hold", 138 / 30, 164 / 30, 27),
-             ("absent", 165 / 30, 179 / 30, 15)],
+            [("absent", 120, 132), ("enter", 133, 138), ("hold", 138, 164), ("absent", 165, 179)],
             enter={**ENTER, "enter_scale": 0.6, "enter_dur": 5 / 30},
-        )  # fmt: skip
-        track_record(self.moved, "caption_track", [("hold", 72 / 30, 113 / 30, 42)])  # measured no entrance
+        )
+        track_record(self.moved, "caption_track", [("hold", 72, 113)])  # measured no entrance
         read = reading(self.moved, MOVED, "entering")
         with open(read, encoding="utf-8") as f:
             doc = json.load(f)
@@ -347,9 +376,23 @@ class Compare(unittest.TestCase):
             "entrance: original 6 fr (0.200 s) from dx +0.000, dy +0.050, scale 0.50, opacity 0.00;", r.stdout
         )
         self.assertIn(
-            "remake 5 fr (0.167 s) from dx +0.000, dy +0.050, scale 0.60, opacity 0.00: the remake's -1 fr", r.stdout
+            "remake 5 fr (0.167 s, pop) from dx +0.000, dy +0.050, scale 0.60, opacity 0.00: the remake's -1 fr",
+            r.stdout,
         )
         self.assertIn("the remake's not measured: the `track` run caption_track measured no entrance", r.stdout)
+
+    def test_a_track_run_times_a_graphic(self):
+        """A `track` run over the remake's red block, as `track` writes its record, gives the graphic the times the
+        `element` run measured: on at its first frame seen, off at the first frame of the absent stretch after."""
+        ok(self, cs("track", self.moved, "--box", "0.05,0.10,0.45,0.32", "--from", "4.2", "--to", "5.8",
+                    "--name", "block_real"))  # fmt: skip
+        read = os.path.join(clips.WORK, "compare read tracked.json")
+        with open(read, "w", encoding="utf-8") as f:
+            json.dump({"graphics": [{"region": "block_real"}]}, f)
+        r, c = run(self, self.result, self.moved, "--read", read, name="tracked")
+        self.assertEqual(frames(c["graphics"]), [(-2, 0)])
+        g = c["graphics"]["items"][0]["remake"]
+        self.assertEqual((g["on"], g["off"], g["unresolved"]), (round(133 / 30, 3), 5.5, {}))
 
     def test_refusals(self):
         out = os.path.join(clips.WORK, "compare refused")

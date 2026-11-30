@@ -40,6 +40,7 @@ from .schema import ANALYSIS_SCHEMA, validate
 from .sources import Sources, color_measurements
 from .transcript import counts_by_character, is_unspaced_script, join_words, speech_doubt
 from .util import die, fmt_t, mmss, private, private_doc, read_json, weighted_median, write_json, write_text
+from .verify import Answers, verification_lines, verification_record
 
 PAUSE_LISTED_S = 0.4  # pauses longer than this are listed with a line's pace (a breath, not a word gap)
 TREND_MIN_WORDS = 7  # a speed-up or slow-down is judged only on lines this long: halves of 3+ words each
@@ -255,7 +256,7 @@ MEANING_KEYS = {"attention_contract", "payoff_meaning", "proof_surface"}
 class BuildState:
     """What the build stages share: the scan, the judgment, and what the stages find."""
 
-    def __init__(self, idx, pts, words, J, jj=None, views=None, d=None):
+    def __init__(self, idx, pts, words, J, jj=None, views=None, d=None, verified=None):
         self.idx, self.pts, self.words, self.J = idx, pts, words, J
         self.jj, self.views = jj, views or {}
         self.d = d or (jj.d if jj else None)
@@ -271,6 +272,7 @@ class BuildState:
         self.cap_report = []
         self.psegs, self.prose = [], ""
         self.report = {}  # the judgment's report with its source marks taken out
+        self.report_notes = []  # the report's statements that go out uncertain, each with its field
         self.slots = []
         self.meta = None
         self.own_means, self.tool_gaps = [], []
@@ -287,6 +289,10 @@ class BuildState:
             return cache[it["id"]]
 
         clips = listen_clips(self.d) if self.d and self.hearing["state"] == "passed" else {}
+        # an independent verifier's answers (`build --verified V`): each statement's verdict is applied where the
+        # statement is taken out of the judgment (sources.Sources.take)
+        self.verified = verified
+        self.answers = Answers(verified) if verified else None
         tool_images = [im["path"] for im in idx.get("images", []) if im.get("kind") != "shot"]
         self.src = Sources(
             self.d or "",
@@ -298,6 +304,7 @@ class BuildState:
             self.hearing["state"] == "passed",
             frame_interval(pts),
             tool_images,
+            self.answers,
         )
         self.skips, self.accounted, self.unaccounted = [], {}, []
 
@@ -317,9 +324,10 @@ class BuildState:
         self.ids.add(e["id"])
         self.ents.append(e)
 
-    def take_marks(self, text, window, where, uncertain):
-        """Take the source marks out of a piece of judgment text, checking each (sources.Sources.take)."""
-        return self.src.take(text, window, where, uncertain)
+    def take_marks(self, text, window, where, uncertain, prose=False):
+        """Take the source marks out of a piece of judgment text, checking each, and record the statements a
+        verifier is given (sources.Sources.take)."""
+        return self.src.take(text, window, where, uncertain, prose)
 
     def segment_at(self, t, before=0.0):
         """The prose segment holding time t (counted from `before` seconds ahead of its start)."""
@@ -854,7 +862,9 @@ def build_prose(s):
             s.problems.append(f"segments[{k}]: ends at {t1} which is not after its start {t0}{TO_HINT}")
         head = f"[{mmss(t0)}-{mmss(t1)}]"
         unc = list(sg.get("uncertain") or [])
-        body = s.take_marks(sg.get("text", "").strip(), [t0, t1], f"segment {k + 1} [{mmss(t0)}-{mmss(t1)}]", unc)
+        body = s.take_marks(
+            sg.get("text", "").strip(), [t0, t1], f"segment {k + 1} [{mmss(t0)}-{mmss(t1)}]", unc, prose=True
+        )
         body = fix_articles(re.sub(r"  +", " ", body))
         ps = {"window": [round(t0, 3), round(t1, 3)], "text": f"{head} {body}"}
         tags = {}
@@ -1197,13 +1207,20 @@ def build_report_text(s):
     if not isinstance(R, dict):
         s.problems.append('report: give an object, {"what_happens": "...", "why_it_holds": "...", "swappable": []}')
         R = {}
-    out, unc, whole = dict(R), [], [0.0, s.dur]
+    out, whole = dict(R), [0.0, s.dur]
+
+    def take(text, field, said):
+        unc = []
+        plain = s.take_marks(text, whole, f"report {field}", unc)
+        s.report_notes += [f"{said}: {x}" for x in unc]
+        return plain
+
     for k in ("what_happens", "why_it_holds"):
         if isinstance(R.get(k), str):
-            out[k] = s.take_marks(R[k], whole, f"report {k}", unc)
+            out[k] = take(R[k], k, k.replace("_", " "))
     if isinstance(R.get("swappable"), list):
         out["swappable"] = [
-            s.take_marks(x, whole, f"report swappable[{k}]", unc) if isinstance(x, str) else x
+            take(x, f"swappable[{k}]", "what can change") if isinstance(x, str) else x
             for k, x in enumerate(R["swappable"])
         ]
     s.report = out
@@ -1422,17 +1439,25 @@ def analysis_of(s, d, out_dir):
             ),
             "sources": s.src.marks,
             "skips": s.skips,
-            "verification": {"state": "not_run", "why": "no independent check of the statements was made"},
+            "report_uncertain": s.report_notes,
+            "verification": verification_record(s.src.claims, False),
         },
     }
 
 
 def apply_verification(s, analysis, verified_dir):
-    """Merge an independent check of the statements (`build --verified V`) into the analysis: where its results
-    go, in `_local.verification` (riffsheet.md's first line under the title says what it holds) and the open
-    checks. Without one, nothing changes: `_local.verification` says it did not run."""
+    """Merge an independent verifier's answers (`build --verified V`) into the analysis: `_local.verification`
+    holds the counts (confirmed, uncertain, refuted, unchecked) and each statement's verdict, and riffsheet.md's
+    first line under the title says them; each refuted statement, with what the verifier saw, is an open check
+    (`_local.checks`). The statements it could not tell went out uncertain, and the {words|?} ones it confirmed
+    went out without that note, where build took them out of the judgment (sources.Sources.take). Without V,
+    `_local.verification` says verification did not run."""
     if not verified_dir:
         return analysis
+    analysis["_local"]["verification"] = verification_record(s.src.claims, True)
+    if s.src.refuted:
+        checks = analysis["_local"]["checks"]
+        analysis["_local"]["checks"] = (checks if isinstance(checks, list) else []) + s.src.refuted
     return analysis
 
 
@@ -1538,9 +1563,9 @@ def print_report(s):
         f"{len(s.ents)} entit(ies), {len(s.psegs)} prose segment(s), {len(s.slots)} slot(s)"
     )
     for line in stage_lines(stages_of(s.idx), s.idx["facts"]):
-        print("NOT IN THIS ANALYSIS: " + line + " riffsheet.md says so under the line under its title.")
+        print("NOT IN THIS ANALYSIS: " + line + " riffsheet.md says so under its headline.")
     for line in untested_lines(stages_of(s.idx)):
-        print("OUTSIDE THE TESTED PATH: " + line + " riffsheet.md says so under the line under its title.")
+        print("OUTSIDE THE TESTED PATH: " + line + " riffsheet.md says so under its headline.")
     if s.hearing and s.hearing["state"] != "no_audio_track":
         print(f"SOUND: {sound_line(s.hearing)} riffsheet.md says so near the top.")
     if s.line_facts:
@@ -1552,8 +1577,10 @@ def print_report(s):
     sp = sound_at_picture_doc(s)
     if sp and sp["captions"]["changes"]:
         print("SOUND AT CAPTION APPEARANCES (measured times, not what the sound is): " + sp["captions"]["summary"])
-    print(checks_line(len(s.problems), len(s.src.failures()), len(s.unaccounted)))
-    for p in s.problems:
+    for line in verification_lines(verification_record(s.src.claims, bool(s.verified)), s.verified, s.answers):
+        print(line)
+    print(checks_line(len(s.problems) + len(s.src.refuted), len(s.src.failures()), len(s.unaccounted)))
+    for p in s.problems + s.src.refuted:
         print("  - " + p)
     print("\n".join(sources_lines(s)))
     print("\n".join(ledger_lines(s)))
@@ -1574,6 +1601,16 @@ def print_report(s):
             print("  - " + p)
 
 
+def judged(d, idx, pts, words, J, verified=None):
+    """The build state after every stage has run on judgment J (`verify` takes its statements from here, so a
+    verifier is given exactly the statements build records)."""
+    jj, views = Judgment(d, idx, pts, words), confirm_views(idx, pts, d)
+    s = BuildState(idx, pts, words, J, jj=jj, views=views, d=d, verified=verified)
+    for stage in STAGES:
+        stage(s)
+    return s
+
+
 def cmd_build(a):
     d = os.path.abspath(a.dir)
     idx, pts, words = load_dir(d)
@@ -1582,11 +1619,9 @@ def cmd_build(a):
     J = read_json(a.judgment, "judgment file")
     if not isinstance(J, dict):
         die(f"judgment file {a.judgment}: expected a JSON object (format in references/METHOD.md, section 9)")
-    s = BuildState(idx, pts, words, J, jj=Judgment(d, idx, pts, words), views=confirm_views(idx, pts, d), d=d)
     out_dir = os.path.abspath(a.out or os.path.join(d, "out"))
     os.makedirs(out_dir, exist_ok=True)
-    for stage in STAGES:
-        stage(s)
+    s = judged(d, idx, pts, words, J, getattr(a, "verified", None))
     analysis = apply_verification(s, analysis_of(s, d, out_dir), getattr(a, "verified", None))
     write_outputs(s, analysis, out_dir)
     print_report(s)
@@ -1608,6 +1643,17 @@ def changes_line(idx):
         if at.get(k):
             out += f"; {PLURALS[k]} at " + ", ".join(fmt_t(c) for c in at[k])
     return out + (" (a flash or dip starts no shot)" if any(at.get(k) for k in FLASHES) else "")
+
+
+def tracked(d, f):
+    """Whether look/f is a `track` record: the measure of a movement, not a region a caption or graphic reads (a
+    file that holds no JSON is someone else's, and is listed as before)."""
+    try:
+        with open(os.path.join(d, "look", f), encoding="utf-8") as fh:
+            rec = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    return isinstance(rec, dict) and rec.get("kind") == "track"
 
 
 def build_sheet(d, idx, words, cuts):
@@ -1679,7 +1725,7 @@ def build_sheet(d, idx, words, cuts):
             print(
                 f"  {a_}-{b_}: {pc['band']}, {pc['per_s']} {pc['unit']}/s  | {txt[:70]}{'…' if len(txt) > 70 else ''}"
             )
-    regs = sorted(f[:-5] for f in os.listdir(os.path.join(d, "look")) if f.endswith(".json"))
+    regs = sorted(f[:-5] for f in os.listdir(os.path.join(d, "look")) if f.endswith(".json") and not tracked(d, f))
     print("TEXT REGIONS read so far (use the name in the judgment file): " + (", ".join(regs) or "none"))
     for sh in idx["shots"]:
         if sh.get("still_share") is not None:

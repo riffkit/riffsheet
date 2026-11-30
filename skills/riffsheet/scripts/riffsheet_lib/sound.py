@@ -405,6 +405,19 @@ def window_text(w):
     return f"{bed}; pitch stability {ps}; harmonic ratio {hr}; {hit}"
 
 
+def window_values(w):
+    """The numbers of one window by name, for a statement that cites it as measured: the bed level, pitch
+    stability, harmonic ratio, how many sharp hits and each one's time and rise (a value not measured is left
+    out)."""
+    out = {k: w.get(k) for k in ("bed_db", "pitch_stability", "harmonic_ratio")}
+    if w.get("transient") is not None:
+        out["sharp hits"] = len(w["transient"])
+        for k, h in enumerate(w["transient"], 1):
+            out[f"hit {k} at"] = h.get("t")
+            out[f"hit {k} rise_db"] = h.get("rise_db")
+    return out
+
+
 def load_sound(out):
     """The windows scan wrote to DIR/sound.json, or None when it wrote none."""
     path = os.path.join(out, SOUND)
@@ -424,7 +437,11 @@ def record_sound(out, wins):
     write_json(path, wins, indent=1, ensure_ascii=False)
     items = [
         ledger.item(
-            w["id"], "sound", (w["from"], w["to"]), f"{w['kind']} {w['from']:.2f}–{w['to']:.2f}: {window_text(w)}"
+            w["id"],
+            "sound",
+            (w["from"], w["to"]),
+            f"{w['kind']} {w['from']:.2f}–{w['to']:.2f}: {window_text(w)}",
+            window_values(w),
         )
         for w in wins
     ]

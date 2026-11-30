@@ -462,8 +462,11 @@ class FlashesAndFades(unittest.TestCase):
             out = os.path.join(clips.WORK, f"build flash {k}")
             r = cs("build", d, "--judgment", p, "--out", out)
             ok(self, r)
-            # the loudness events of the beats under the pictures: accounted for by a range
-            j["skip"] = [{"id": "loud:1-99", "why": "the beats of the sound track; not about the pictures here"}]
+            # the loudness events of the beats under the pictures, and the sound's windows: accounted for by ranges
+            j["skip"] = [
+                {"id": "loud:1-99", "why": "the beats of the sound track; not about the pictures here"},
+                {"id": "sound:1-99", "why": "the sound track's windows; not about the pictures here"},
+            ]
             with open(p, "w", encoding="utf-8") as f:
                 json.dump(j, f)
             r = cs("build", d, "--judgment", p, "--out", out)

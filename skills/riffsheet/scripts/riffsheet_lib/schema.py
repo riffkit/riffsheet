@@ -555,12 +555,11 @@ ANALYSIS_SCHEMA = {
                         "properties": {"id": {"type": "string"}, "why": {"type": "string"}},
                     },
                 },
-                "verification": {
-                    "type": "object",
-                    "description": "an independent check of the statements against their evidence: state "
-                    "not_run (with why) when none was made",
-                    "required": ["state"],
-                    "properties": {"state": {"enum": ["ran", "not_run"]}, "why": {"type": "string"}},
+                "report_uncertain": {
+                    **_STRS,
+                    "description": "the report's statements that go out uncertain, each with its field: marked "
+                    "uncertain by the agent ({words|?}), or the verifier could not tell (absent in files written "
+                    "before riffsheet 0.4.0)",
                 },
                 "confirmations": {
                     "type": "array",
@@ -580,27 +579,22 @@ ANALYSIS_SCHEMA = {
                 "verification": {
                     "type": "object",
                     "description": "tool-written: what an independent verifier said of each statement the tool cannot "
-                    "check against its measurements (each marked statement but a measured one, and each sentence of "
-                    "segment prose with no mark). ran: build was given the verifier's folder (--verified); not_run: it "
-                    "was not, and nothing was verified. A claim the verifier did not answer, or that changed after it "
-                    "was given to the verifier, is not_verified (why). Absent in files written before riffsheet 0.4.0",
-                    "required": [
-                        "state",
-                        "statements",
-                        "confirmed",
-                        "refuted",
-                        "cannot_tell",
-                        "not_verified",
-                        "claims",
-                    ],
+                    "check against its measurements (each marked statement but a measured one, wherever marks are "
+                    "allowed, and each sentence of segment prose with no mark). ran: build was given the verifier's "
+                    "folder (--verified); not_run: it was not (why), and nothing was verified. The counts say how the "
+                    "statements went out: confirmed, uncertain (the verifier could not tell), refuted (each an open "
+                    "check, with what the verifier saw) and unchecked (no answer, changed after it was given to the "
+                    "verifier, or no verifier: why). Absent in files written before riffsheet 0.4.0",
+                    "required": ["state", "statements", "confirmed", "uncertain", "refuted", "unchecked", "claims"],
                     "additionalProperties": False,
                     "properties": {
                         "state": {"enum": ["ran", "not_run"]},
+                        "why": {"type": "string"},
                         "statements": {"type": "integer"},
                         "confirmed": {"type": "integer"},
+                        "uncertain": {"type": "integer"},
                         "refuted": {"type": "integer"},
-                        "cannot_tell": {"type": "integer"},
-                        "not_verified": {"type": "integer"},
+                        "unchecked": {"type": "integer"},
                         "claims": {
                             "type": "array",
                             "items": {
@@ -611,8 +605,8 @@ ANALYSIS_SCHEMA = {
                                     "where": {"type": "string"},
                                     "text": {"type": "string"},
                                     "source": {"type": ["string", "null"]},
-                                    "time": {"type": "array", "items": _NUM},
-                                    "verdict": {"enum": ["confirmed", "refuted", "cannot_tell", "not_verified"]},
+                                    "time": _PAIR,
+                                    "verdict": {"enum": ["confirmed", "refuted", "cannot_tell", "unchecked"]},
                                     "saw": {"type": "string"},
                                     "why": {"type": "string"},
                                 },

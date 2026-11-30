@@ -6,6 +6,7 @@ import re
 
 from .capabilities import sound_line, stage_lines, untested_lines
 from .constants import CLOSING_QUOTES
+from .sources import STATEMENT_NOTES
 from .util import mmss
 
 FORMAT_WORDS = {
@@ -23,7 +24,6 @@ SPEAKING_WORDS = {
     "mixed": "spoken on camera and as voiceover",
 }
 STAGE_WORDS = {"cta": "call to action", "call to action": "call to action"}
-MARKED_UNCERTAIN = "marked uncertain: "  # a statement the agent wrapped as {words|?}
 MODE_WORDS = {"on_camera_dialogue": "on camera", "voiceover": "voiceover", "no_dialogue": "not dialogue"}
 ORDINALS = ("second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
 
@@ -101,10 +101,11 @@ def merge_items(items, keep_order=False):
 
 
 def headline(m, n_shots, n_lines):
-    """The line under the title: length, shots, layout, speech and its language. With no speech the
-    agent gives the on-screen text's language (METHOD: metadata), named as that; a language only the
-    transcript gave is then a guess on sound without speech, and is left out. With the speech not
-    transcribed, whether anyone speaks is not known, and the line says so instead of "no speech"."""
+    """The headline, after the verification line under the title: length, shots, layout, speech and its
+    language. With no speech the agent gives the on-screen text's language (METHOD: metadata), named as
+    that; a language only the transcript gave is then a guess on sound without speech, and is left out.
+    With the speech not transcribed, whether anyone speaks is not known, and the line says so instead of
+    "no speech"."""
     lang = m.get("language")
     speech = SPEAKING_WORDS.get(m["speaking_mode"], m["speaking_mode"])
     if m["speaking_mode"] == "none" and (m.get("_src") or {}).get("speaking_mode") == "cannot_judge_locally":
@@ -134,33 +135,39 @@ def beat_of(span, beats):
 
 
 def verification_line(v):
-    """The first line under the title: what an independent check of the statements found, or that none ran."""
-    v = v or {"state": "not_run", "why": "no independent check of the statements was made"}
+    """The first line under the title: what an independent verifier said of the statements it was given (how many
+    confirmed, refuted, uncertain because it could not tell, and not checked, and why), or that verification did
+    not run, and why."""
+    v = v or {"state": "not_run", "why": "this file was built before riffsheet checked statements with a verifier"}
+    n = v.get("statements")
+    if n == 0:
+        return "**Verification.** Nothing to verify: this account holds no statement for an independent verifier."
     if v.get("state") != "ran":
         why = str(v.get("why") or "").strip().rstrip(".")
         return (
             "**Verification.** Did not run"
             + (f": {why}" if why else "")
-            + (
-                ". The statements below are the agent's, checked only by the tool's own checks (Open checks lists "
-                "what those found)."
-            )
+            + ". The statements below are the agent's, checked only by the tool's own checks (Open checks lists "
+            "what those found)."
         )
+    why = {}
+    for c in v.get("claims") or []:
+        if c.get("why"):
+            why[c["why"]] = why.get(c["why"], 0) + 1
+    if len(why) == 1:
+        reasons = f" ({next(iter(why))})"
+    else:
+        reasons = " (" + ", ".join(f"{k} {w}" for w, k in why.items()) + ")" if why else ""
+    refuted = v.get("refuted", 0)
     parts = [
-        f"{v[k]} {word}"
-        for k, word in (
-            ("confirmed", "confirmed"),
-            ("uncertain", "uncertain"),
-            ("refuted", "refuted (under Open checks)"),
-            ("unchecked", "not checked"),
-        )
-        if isinstance(v.get(k), int)
+        f"{v.get('confirmed', 0)} confirmed",
+        f"{refuted} refuted" + (" (under Open checks)" if refuted else ""),
+        f"{v.get('uncertain', 0)} uncertain (the verifier could not tell)",
+        f"{v.get('unchecked', 0)} not checked{reasons}",
     ]
-    why = str(v.get("why") or "").strip().rstrip(".")
     return (
-        "**Verification.** Statements checked against their evidence by an independent check: "
-        + (", ".join(parts) if parts else "no counts recorded")
-        + (f" ({why})" if why else "")
+        f"**Verification.** {n} statement{'' if n == 1 else 's'} given to an independent verifier: "
+        + ", ".join(parts)
         + "."
     )
 
@@ -218,6 +225,16 @@ def on_screen_md(ents, vsegs):
     return L
 
 
+def entity_name(e, names):
+    """A filmed thing, caption or graphic as Marked uncertain names it."""
+    if e["kind"] == "subtitle":
+        return f"the caption “{e['params'].get('text', '')}”"
+    if e["kind"] == "graphic":
+        what = (e.get("semantic") or e["params"].get("description") or "").strip().rstrip(".")
+        return f"the graphic {what}" if what else f"the graphic {e['id']}"
+    return names.get(e["id"], (e["id"], e["id"]))[1]
+
+
 def report_md(idx, A, J):
     """riffsheet.md: an account of the video, beat by beat, for a person who has not seen it."""
     R = J.get("report", {})
@@ -233,8 +250,9 @@ def report_md(idx, A, J):
                 nm = (f"a {o} person", f"the {o} person")
                 k += 1
             # what the agent tagged uncertain about the person itself (whether every clip shows the same
-            # one) is said where the person is first named, so the account does not state it as settled
-            own = [x for x in e.get("_notes") or [] if not str(x).startswith(MARKED_UNCERTAIN)]
+            # one) is said where the person is first named, so the account does not state it as settled; a
+            # statement about the person that goes out uncertain is listed under Marked uncertain instead
+            own = [x for x in e.get("_notes") or [] if not str(x).startswith(STATEMENT_NOTES)]
             names[e["id"]] = ((nm[0] + " (uncertain: " + "; ".join(own) + ")") if own else nm[0], nm[1])
         elif e["kind"] == "source_image":
             sem = re.sub(r"^(a|an|the)\s+", "", e["semantic"].strip().rstrip("."), flags=re.I)
@@ -376,6 +394,8 @@ def report_md(idx, A, J):
     for e in ents:
         if e["kind"] == "person" and e.get("_notes"):
             unc += [f"{names[e['id']][1]}: {x}" for x in e["_notes"]]
+        elif e.get("_notes"):  # the statements about a filmed thing, a caption or a graphic that go out uncertain
+            unc += [f"{entity_name(e, names)}: {x}" for x in e["_notes"] if str(x).startswith(STATEMENT_NOTES)]
     for v in A["audio"]["voice_segments"]:
         unc += [
             f"“{v['text']}” ({mmss(v['time_range'][0])}): {x[len('uncertain: ') :]}"
@@ -384,9 +404,7 @@ def report_md(idx, A, J):
         ]
     for p in segs:
         unc += [f"{mmss(p['window'][0])}–{mmss(p['window'][1])}: {x}" for x in p.get("claims", {}).get("uncertain", [])]
-    for x in A["_local"].get("sources") or []:  # the report's own statements marked uncertain
-        if x["source"] == "uncertain" and x["where"].startswith("report"):
-            unc.append(f"{x['where'][len('report ') :].replace('_', ' ')}: {MARKED_UNCERTAIN}{x['words']}")
+    unc += A["_local"].get("report_uncertain") or []  # the report's own statements that go out uncertain
     if unc:
         L += ["", "## Marked uncertain", ""] + [f"- {x}" for x in merge_items(unc, keep_order=True)]
     own = A["_local"].get("own_means") or []

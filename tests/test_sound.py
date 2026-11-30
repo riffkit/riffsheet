@@ -248,6 +248,16 @@ class Scan(unittest.TestCase):
         self.assertEqual(list(items), [w["id"] for w in ws])
         self.assertEqual([items[w["id"]]["time"] for w in ws], [[w["from"], w["to"]] for w in ws])
         self.assertEqual({it["kind"] for it in items.values()}, {"sound"})
+        self.assertEqual(
+            [items[w["id"]]["values"] for w in ws],
+            [ledger.item("x", "sound", (0, 1), "", sound.window_values(w))["values"] for w in ws],
+        )
+        # scan starts the ledger over before it adds them: its own items stay, the sound windows after them
+        ids = [it["id"] for it in ledger.load(d)]
+        self.assertEqual(ids, ["cut:1", "cut:2", "line:L0"] + list(items))
+        self.assertIn(f"LEDGER (ledger.json): {len(ids)} measured item(s) the analysis accounts for (2 cut, 1 line, "
+                      f"{len(ws)} sound); `text`, `element` and `track` add theirs", r.stdout)  # fmt: skip
+        self.assertIn("track ", r.stdout.split("NEXT")[1])  # the follow-up commands it names include `track`
         block = r.stdout.split("SOUND WINDOWS")[1].split("\n\n")[0]
         for w in ws:
             self.assertIn(f"{w['id']:<9} {w['kind']:<7} {w['from']:.2f}–{w['to']:.2f}  {sound.window_text(w)}", block)

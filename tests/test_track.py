@@ -13,6 +13,7 @@ from tests.clips import CLIPS, FPS, H, W, cs, ff, index, jpeg_size, ok, refused,
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib.constants  # noqa: E402
+import riffsheet_lib.details  # noqa: E402
 import riffsheet_lib.ledger  # noqa: E402
 import riffsheet_lib.media  # noqa: E402
 import riffsheet_lib.sheets  # noqa: E402
@@ -413,7 +414,13 @@ class TrackRecords(unittest.TestCase):
         self.assertEqual(item["kind"], "move")
         self.assertEqual(item["time"], [round(POP6 / FPS, 3), round((POP6 + 6) / FPS, 3)])
         self.assertIn("enter", item["summary"])
-        self.assertEqual(next(s for s in rec["segments"] if s.get("id"))["id"], "move:ledgered:1")
+        # its numbers, for a statement citing it as measured: the steps, the length and the entrance's keys
+        keys = {k: v for k, v in rec["enter"].items() if k not in ("enter_style", "enter_ease")}
+        seg = next(s for s in rec["segments"] if s.get("id"))
+        self.assertEqual(
+            item["values"], {"frames": seg["frames"], "duration": round(seg["to"] - seg["from"], 3), **keys}
+        )
+        self.assertEqual(seg["id"], "move:ledgered:1")
         self.assertIn("move:ledgered:1", out)
         # the same name again: its items are replaced, not added
         track(self, "track", "ledgered", f"{POP6 / FPS - 0.15}", f"{60 / FPS - 0.05}", "--box", BOX)
@@ -443,6 +450,15 @@ class TrackRecords(unittest.TestCase):
         self.assertEqual(len(f), 1)
         self.assertEqual(f[0]["frames"], [rec["ref_frame"]])
         self.assertIn("look/evidence.jpg", out)
+        # the evidence sheet is a view a seen: mark can cite, showing the window; the record is no text region
+        self.assertIn("in a mark: {words|seen:evidence}", out)
+        idx = index(d)
+        with open(os.path.join(d, "frames.json"), encoding="utf-8") as fh:
+            pts = json.load(fh)["pts"]
+        view = riffsheet_lib.details.confirm_views(idx, pts, d)["evidence"]
+        self.assertEqual((view["span"], view["sheet"]), (rec["window"], "track"))
+        regions = cs("build", d).stdout.split("TEXT REGIONS read so far (use the name in the judgment file): ")[1]
+        self.assertNotIn("evidence", regions.splitlines()[0])
 
     def test_reference_given(self):
         rec, out, d = track(

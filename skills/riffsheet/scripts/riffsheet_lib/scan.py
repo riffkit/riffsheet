@@ -750,14 +750,14 @@ def summary_text(ix, out):
     if ix.get("sound_at_cuts"):
         L += sound_at_lines(ix["sound_at_cuts"])
         L.append("")
-    items = [it for it, _ in scan_items(ix)]
+    items = [it for it, _ in scan_items(ix)] + [{"kind": "sound"} for _ in load_sound(out) or []]
     kinds = {}
     for it in items:
         kinds[it["kind"]] = kinds.get(it["kind"], 0) + 1
     L.append(
         f"LEDGER ({ledger.LEDGER}): {len(items)} measured item(s) the analysis accounts for"
         + (" (" + ", ".join(f"{n} {k}" for k, n in kinds.items()) + ")" if items else "")
-        + "; `text` and `element` add theirs; `build DIR` lists each with its id and time"
+        + "; `text`, `element` and `track` add theirs; `build DIR` lists each with its id and time"
     )
     L.append("")
     L.append("IMAGES (pixel size, estimated tokens = ceil(w/28) x ceil(h/28))")
@@ -778,6 +778,10 @@ def summary_text(ix, out):
     q = shlex.quote(out)
     L.append(f"  {CMD} text {q} --box x0,y0,x1,y1          each caption/region state once, with on/off times")
     L.append(f"  {CMD} element {q} --box x0,y0,x1,y1 --at T  measured box and times of a card, icon, logo, pane")
+    L.append(
+        f"  {CMD} track {q} --from S --to E [--box ...]   how a caption, card or sticker comes in, moves and goes "
+        "(no box: the camera's push-in, pull-out or pan), frame by frame"
+    )
     L.append(f"  {CMD} zoom {q} --at T [--at T] [--box ...]  sharp large view (clothes, shoes, objects, colors)")
     L.append(f"  {CMD} mouth {q} --box ... --words A-B       the mouth at each word and pause of words A-B (one line)")
     L.append(f"  {CMD} frames {q} --from S --to E [--box ...] every real frame in a window, tiled")

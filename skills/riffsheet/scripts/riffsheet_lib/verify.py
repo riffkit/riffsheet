@@ -1,16 +1,19 @@
 """`verify`: the statements of a judgment that the tool cannot check against its own measurements, each with the
 evidence an independent verifier needs (V/claims.json and V/packs/), and, for `build --verified V`, the verifier's
-answers (V/answers.json) applied to the riffsheet.
+answers (V/answers.json).
 
-A statement is a claim when it carries a source mark other than `measured` (`{words|seen:VIEW}`, the older
-`{words|VIEW}`, `{words|inferred:ID,VIEW}`, `{words|heard:CLIP}`, `{words|own:WHAT}`, `{words|?}`), or when it is a
-sentence of segment prose with no mark in it. Prose is split after `.`, `?` or `!` followed by white space: the text
-is split, not read. A `measured` statement is checked against the measurements by `build`.
+The statements are the ones `build` records as it takes the source marks out of the judgment (sources.Sources.take):
+each marked statement whose source is not `measured` (`{words|seen:VIEW}`, the older `{words|VIEW}`,
+`{words|inferred:ID,VIEW}`, `{words|heard:CLIP}`, `{words|own:WHAT}`, `{words|?}`), wherever marks are allowed, and
+each sentence of segment prose with no mark in it. `verify` runs build's stages on the judgment to get them, so a
+verifier is given exactly the statements, words, sources and times `build` matches its answers to. A `measured`
+statement is checked against the measurements by `build`.
 
-The tool judges no claim: it gathers what shows one. A claim's evidence is the view it cites; for one citing none,
-frames over its stretch (a few cells each, on as few shared sheets as hold them); for a claim about the sound (it
-cites a heard: clip, a sound: or loud: item, or a sound window), the sound of its window as WAV with the numbers
-measured there. The verifier is given only V, and its job is to find errors.
+The tool judges no claim: it gathers what shows one. A claim's evidence is the view it cites (a movement a `track`
+run measured: its evidence sheet); for one citing none, frames over its stretch (a few cells each, on as few shared
+sheets as hold them); for a claim about the sound (it cites a heard: clip, a sound: or loud: item, or a sound
+window), the sound of its window as WAV with the numbers measured there. The verifier is given only V, and its job
+is to find errors.
 """
 
 import os
@@ -19,145 +22,29 @@ import shlex
 import shutil
 
 from . import util
-from .details import CONFIRM_MIN_SIDE, confirm_views, view_name
+from .coverage import expand
 from .hearing import LISTEN_RATE, clip_name, listen_clips
-from .ledger import by_id as ledger_by_id
 from .media import extract_cells, run
 from .scandir import frames_between, load_dir, nearest_frame, scratch_dir
 from .sheets import cell_dims, compose, report_images
-from .util import die, fmt_t, mmss, read_json, write_json, write_text
+from .sources import NOT_GIVEN
+from .util import die, fmt_t, read_json, write_json, write_text
 
-MARK_RE = re.compile(r"\{([^{}|]+)\|([^{}]*)\}")  # {words|source}, the marks `build` takes out of the text
-SOURCE_KINDS = ("seen", "measured", "inferred", "heard", "own")
-UNCERTAIN = "?"  # {words|?}: the agent could not settle it; it goes out tagged uncertain
-SENTENCE_END_RE = re.compile(r"(?<=[.?!])\s+")
-# where marks stand besides segment prose (`build` takes them out of these): only marked statements there are claims
-ENTITY_FIELDS = (("people", "semantic"), ("objects", "semantic"), ("objects", "description"))
 SOUND_ID_PREFIXES = ("sound:", "loud:")  # ledger items of the sound: a claim citing one is about the sound
 SOUND_WINDOW_RE = re.compile(r"sound_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)")  # a sound window by name, as `listen` cuts
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 # frames given for a stretch no cited view shows: one from each shot in it, then spread over it; enough to see
-# what holds through a stretch, few enough that a sheet of 480 px cells carries the frames of two claims
+# what holds through a stretch, few enough that a sheet of PACK_SIDE px cells carries the frames of two claims
 PACK_MOMENTS = 4
+PACK_SIDE = 480  # px on a frame's long side: large enough to see a detail, small enough to share a sheet
 SOUND_PAD_S = 0.5  # a cited sound item's window is heard with this much before and after it (an event is a moment)
 VERDICTS = ("confirmed", "refuted", "cannot_tell")
 WORST_FIRST = ("refuted", "cannot_tell", "confirmed")  # two answers to one claim: the less favorable one counts
 WRITTEN = ("claims.json", "answers.json", "README.md", "packs")  # what a verify folder holds; a new run removes it
 CLAIM_KEYS = ("claim", "text", "sentence", "where", "source", "time", "at", "cites", "pack", "moments", "note")
-NOT_VERIFIED_NOTE = "not confirmed by the verifier, which could not tell: "
-NO_ANSWER, CHANGED, NOT_GIVEN = "no answer", "changed after it was given to the verifier", "not given to a verifier"
-AGENT_UNCERTAIN_NOTE = "not confirmed on a large view: "  # the note `build` gives a {words|?} statement
-
-
-# ----------------------------------------------------------------------------- the claims of a judgment
-def _number(s):
-    try:
-        float(s)
-    except ValueError:
-        return False
-    return True
-
-
-def parse_source(src):
-    """A mark's source as (kind, refs, at): kind one of SOURCE_KINDS or `?`; refs the views, ids or clip it names
-    (one free text for `own`); at the moment `@T` picks on a view of several moments. `{words|VIEW}`, written before
-    sources had kinds, is `seen`."""
-    src = src.strip()
-    if src == UNCERTAIN:
-        return UNCERTAIN, [], None
-    kind, sep, rest = src.partition(":")
-    if not (sep and kind in SOURCE_KINDS):
-        kind, rest = "seen", src
-    rest = rest.strip()
-    if kind == "inferred":
-        return kind, [x.strip() for x in rest.split(",") if x.strip()], None
-    if kind == "seen":
-        view, sep, t = rest.rpartition("@")
-        if sep and _number(t):
-            return kind, [view.strip()], float(t)
-    return kind, [rest], None
-
-
-def source_text(kind, refs, at):
-    if kind == UNCERTAIN:
-        return UNCERTAIN
-    return f"{kind}:" + ",".join(refs) + (f"@{at:g}" if at is not None else "")
-
-
-def _plain(text):
-    """The text with each mark's words in place of the mark, and where each mark's words stand in it."""
-    out, spans, pos, n = [], [], 0, 0
-    for m in MARK_RE.finditer(text):
-        out.append(text[pos : m.start()])
-        n += m.start() - pos
-        spans.append((n, n + len(m.group(1)), m))
-        out.append(m.group(1))
-        n += len(m.group(1))
-        pos = m.end()
-    out.append(text[pos:])
-    return "".join(out), spans
-
-
-def _sentences(plain):
-    """[start, end) of each sentence: the text split after . ? or ! followed by white space."""
-    out, a = [], 0
-    for m in SENTENCE_END_RE.finditer(plain):
-        out.append((a, m.start()))
-        a = m.end()
-    out.append((a, len(plain)))
-    return [(a, b) for a, b in out if plain[a:b].strip()]
-
-
-def _squeeze(s):
-    return " ".join(s.split())
-
-
-def statements(text, prose):
-    """The claims one piece of judgment text makes, in the order written: each marked statement but a measured one,
-    and, in prose (`prose`), each sentence with no mark in it. A marked statement keeps the sentence it stands in."""
-    plain, spans = _plain(text)
-    sents = _sentences(plain)
-    items = []
-    for a, b, m in spans:
-        kind, refs, at = parse_source(m.group(2))
-        if kind == "measured" or not m.group(1).strip():
-            continue
-        c = {"text": _squeeze(m.group(1)), "source": source_text(kind, refs, at), "_how": (kind, refs, at)}
-        around = _squeeze(" ".join(plain[x:y] for x, y in sents if x < b and y > a))
-        if around.rstrip(".?!") != c["text"].rstrip(".?!"):
-            c["sentence"] = around
-        if at is not None:
-            c["at"] = at
-        items.append((a, c))
-    if prose:
-        for a, b in sents:
-            if not any(x < b and y > a for x, y, _ in spans) and re.search(r"\w", plain[a:b]):
-                items.append((a, {"text": _squeeze(plain[a:b]), "source": None, "_how": (None, [], None)}))
-    return [c for _, c in sorted(items, key=lambda x: x[0])]
-
-
-def claims_of(J, t):
-    """Every claim of judgment J, in the order written: segment prose first, then people and objects. `t` reads a
-    judgment time (Judgment.t), so a claim's time is the stretch `build` gives its statement (the segment's window,
-    the entity's time range). Keys starting with _ are not written to claims.json."""
-    out = []
-    t0 = 0.0
-    for k, sg in enumerate(J.get("segments") or []):
-        t1 = t(sg.get("to", "end"), f"segments[{k}].to")
-        span = [round(t0, 3), round(t1, 3)]
-        label = f"segment {k + 1} [{mmss(t0)}-{mmss(t1)}]"
-        for c in statements((sg.get("text") or "").strip(), True):
-            out.append({**c, "where": f"segments[{k}].text", "time": span, "_place": ("segments", k), "_label": label})
-        t0 = t1
-    for coll, field in ENTITY_FIELDS:
-        for k, e in enumerate(J.get(coll) or []):
-            span = [round(t(x, e.get("id")), 3) for x in e.get("time", [0, "end"])]
-            label = f"{'person' if coll == 'people' else 'object'} {e.get('id')}"
-            for c in statements(e.get(field) or "", False):
-                out.append({**c, "where": f"{coll}[{k}].{field}", "time": span, "_place": (coll, k), "_label": label})
-    for n, c in enumerate(out, 1):
-        c["claim"] = f"c{n}"
-    return out
+NO_ANSWER, CHANGED = "no answer", "changed after it was given to the verifier"
+COUNTS = ("confirmed", "uncertain", "refuted", "unchecked")  # how each statement goes out, counted
+COUNTED_AS = {"cannot_tell": "uncertain"}  # a statement the verifier could not tell goes out uncertain
 
 
 def _key(c):
@@ -166,28 +53,6 @@ def _key(c):
 
 
 # ----------------------------------------------------------------------------- the evidence packs
-def resolve_view(d, views, ref):
-    """The picture a cited view names: a view of this scan by the name the tool printed (a `zoom` image, a shot frame,
-    a `frames` sheet), another picture the tool wrote in the scan folder, or one of the agent's own, by its path."""
-    view, sep, t = ref.rpartition("@")
-    name = view_name(view if sep and _number(t) else ref)
-    v = views.get(name)
-    if v:
-        return os.path.join(d, v["image"])
-    for p in (
-        os.path.join(d, "look", name + ".jpg"),
-        os.path.join(d, "shots", name + ".jpg"),
-        os.path.join(d, name + ".jpg"),
-    ):
-        if os.path.isfile(p):
-            return p
-    p = os.path.expanduser(ref.strip())
-    for q in (p, os.path.join(d, p)):
-        if os.path.isfile(q) and q.lower().endswith(IMAGE_EXTS):
-            return os.path.abspath(q)
-    return None
-
-
 def sound_items(d):
     """id -> each measured sound window of `sound.json` (a pause or a stretch of speech, with its numbers), when the
     scan folder has one; ids are written `sound:N` as the ledger names them."""
@@ -202,6 +67,15 @@ def sound_items(d):
             i = str(r["id"])
             out[i if i.startswith("sound:") else f"sound:{i}"] = r
     return out
+
+
+def track_sheets(d, iid):
+    """The evidence sheets of the `track` run a movement item (`move:NAME:k`) comes from."""
+    p = os.path.join(d, "look", iid.split(":")[1] + ".json")
+    rec = read_json(p, "track record") if os.path.exists(p) else {}
+    ims = rec.get("images") if isinstance(rec, dict) else None
+    out = [os.path.join(d, im["path"]) for im in ims or [] if isinstance(im, dict) and isinstance(im.get("path"), str)]
+    return [x for x in out if os.path.isfile(x)]
 
 
 def moments(idx, pts, a, b):
@@ -288,13 +162,13 @@ class Packs:
         return self.rel(self.placed[src])
 
     def sheets(self, claims):
-        """The chosen frames of every claim, in time order, on as few sheets as hold them (cells 480 px on the long
-        side, the size a view needs to confirm a detail); each claim gets the sheets holding its frames."""
+        """The chosen frames of every claim, in time order, on as few sheets as hold them (cells PACK_SIDE px on
+        the long side); each claim gets the sheets holding its frames."""
         frames = sorted({f for fs in self.frames.values() for f in fs})
         if not frames:
             return []
         info = self.idx["facts"]
-        cw, ch, _ = cell_dims(info, None, CONFIRM_MIN_SIDE)
+        cw, ch, _ = cell_dims(info, None, PACK_SIDE)
         tmp = scratch_dir(self.d, "verify")
         cellmap = extract_cells(self.idx["video"], frames, None, cw, ch, tmp, "vf", info)
         cells = [{"path": cellmap[i], "lines": [f"{fmt_t(self.pts[i])}  #{i}"]} for i in frames]
@@ -320,17 +194,17 @@ class Packs:
         return [self.rel(wav), self.rel(js)]
 
 
-def gather(d, idx, pts, words, claims, v):
-    """Fill in each claim's evidence: `cites` (the ledger items and sound windows it names, as measured), `pack`
-    (the files to check it on) and `note` (what could not be given, and why)."""
-    views = confirm_views(idx, pts)
-    ledger = ledger_by_id(d)
+def gather(s, claims, v):
+    """Fill in each claim's evidence: `cites` (the ledger items, sound windows and color measurements it names, as
+    measured), `pack` (the files to check it on) and `note` (what could not be given, and why). Views, ids and clips
+    are found as `build` finds them (s.src: sources.Sources)."""
+    d, idx, pts = s.d, s.idx, s.pts
     sounds = sound_items(d)
     clips = listen_clips(d)
-    P = Packs(d, idx, pts, words, v)
+    P = Packs(d, idx, pts, s.words, v)
     has_audio = idx["facts"].get("has_audio")
     for ci, c in enumerate(claims):
-        kind, refs, _ = c["_how"]
+        kind, refs = c["_kind"], c["_refs"]
         pics, cited, windows, notes = [], [], [], []
         sound = kind == "heard"
         for r in refs if kind in ("seen", "inferred", "heard") else []:
@@ -345,27 +219,38 @@ def gather(d, idx, pts, words, claims, v):
                     windows.append(span)
                 sound = True
                 continue
-            if kind == "inferred" and (r in ledger or r in sounds):
-                it = ledger.get(r) or {
-                    "id": r,
-                    "kind": "sound",
-                    "time": [sounds[r]["from"], sounds[r].get("to", sounds[r]["from"])],
-                }
+            ids = expand(r, s.src.items) if kind == "inferred" else []
+            for iid in ids:
+                it = s.src.items[iid]
                 cited.append({k: it[k] for k in ("id", "kind", "time", "summary") if k in it})
-                if r in sounds:
-                    cited[-1]["measured"] = sounds[r]
-                sound = sound or r.startswith(SOUND_ID_PREFIXES)
+                if iid in sounds:
+                    cited[-1]["measured"] = sounds[iid]
+                sound = sound or iid.startswith(SOUND_ID_PREFIXES)
+                if it.get("kind") == "move":
+                    pics += [P.view(x) for x in track_sheets(d, iid)]
+            if ids:
                 continue
-            p = resolve_view(d, views, r)
-            if p:
-                pics.append(P.view(p))
+            if kind == "inferred" and r in s.src.colors:
+                col = s.src.colors[r]
+                cited.append(
+                    {
+                        "id": r,
+                        "kind": "color",
+                        "time": [col["t"], col["t"]],
+                        "measured": {label: x for _, label, x in col["values"]},
+                    }
+                )
+                continue
+            view, _ = s.src.view(r)
+            if view:
+                pics.append(P.view(view["image"] if view.get("own") else os.path.join(d, view["image"])))
             elif kind == "seen":
                 notes.append(f"the cited view '{r}' is not in the scan folder; frames over the stretch instead")
             else:
                 notes.append(f"'{r}' is neither an item of the scan's ledger nor a view of this scan")
         if cited:
             c["cites"] = cited
-        c["pack"] = pics
+        c["pack"] = list(dict.fromkeys(pics))
         if sound:
             if not has_audio:
                 notes.append("the video has no audio track")
@@ -436,7 +321,9 @@ writer's work, other folders): each statement is checked against its own evidenc
   inferred from; `heard:` a sound file the writer listened to; `own:` other means the writer used; `?` the writer was
   not sure; `null` nothing named.
 - `cites`: the measurements it names, with their times in seconds and what was measured.
-- `pack`: the files to check it on, relative to this folder.
+- `pack`: the files to check it on, relative to this folder. A sheet of a movement (a caption, card or picture that
+  comes in, moves or goes) shows each frame of it with a box drawn where the tool measured the moving thing, and the
+  measured values under each frame.
 - `moments`: when the pack holds frames chosen over its stretch, the times of the frames that belong to it. Each
   frame on a sheet is labeled with its time in seconds and its frame number (`#n`); a sheet can hold the frames of
   several statements.
@@ -473,17 +360,18 @@ Write `answers.json` in this folder: a JSON list with one entry for each stateme
 
 
 def cmd_verify(a):
-    from .build import Judgment  # build imports this module (apply_verified), so not at the top
+    from .build import judged  # build imports this module (Answers), so not at the top
 
     d = os.path.abspath(a.dir)
     idx, pts, words = load_dir(d)
     J = read_json(a.judgment, "judgment file")
     if not isinstance(J, dict):
         die(f"judgment file {a.judgment}: expected a JSON object (format in references/METHOD.md, section 9)")
-    claims = claims_of(J, Judgment(d, idx, pts, words).t)
+    s = judged(d, idx, pts, words, J)
+    claims = s.src.claims
     v = os.path.abspath(a.out)
     others = fresh_folder(v)
-    imgs, P = gather(d, idx, pts, words, claims, v)
+    imgs, P = gather(s, claims, v)
     write_json(
         os.path.join(v, "claims.json"),
         [{k: c[k] for k in CLAIM_KEYS if k in c} for c in claims],
@@ -509,7 +397,7 @@ def cmd_verify(a):
         print(f"  {len(wavs)} sound file(s), each with the numbers measured over it (.json): " + ", ".join(wavs))
     for c in claims:
         if c.get("note"):
-            print(f"  NOTE {c['claim']} ({c['_label']}): {c['note']}")
+            print(f"  NOTE {c['claim']} ({c['where']}): {c['note']}")
     if others:
         print(f"  left in {v} (not the verifier's to read): " + ", ".join(others))
     print(
@@ -524,176 +412,107 @@ def cmd_verify(a):
 
 
 # ----------------------------------------------------------------------------- build --verified
-def answers_for(vdir, claims):
-    """Each claim's (verdict, what the verifier saw, why not verified), from V's claims and answers. An answer counts
-    for a claim of this judgment only while the claim reads as it did when V was written (where, words, source,
-    time); one that changed since is not verified. Also returns lines to print about answers that do not count."""
-    v = os.path.abspath(vdir)
-    cp, ap = os.path.join(v, "claims.json"), os.path.join(v, "answers.json")
-    if not os.path.isfile(cp):
-        die(f"--verified {vdir}: no claims.json there; run verify DIR --judgment J --out {vdir} first")
-    given = read_json(cp, "verify claims")
-    if not (isinstance(given, list) and all(isinstance(g, dict) and isinstance(g.get("claim"), str) for g in given)):
-        die(f"{cp} is not a claims file `verify` wrote; run verify again")
-    answers = read_json(ap, "verifier's answers") if os.path.exists(ap) else []
-    if not isinstance(answers, list):
-        die(f"{ap}: expected a JSON list of {{claim, verdict, saw}} (format in {v}/README.md)")
-    known = {g["claim"] for g in given}
-    said, msgs, stray = {}, [], 0
-    for x in answers:
-        cid = x.get("claim") if isinstance(x, dict) else None
-        if cid not in known:
-            stray += 1
-            continue
-        if x.get("verdict") not in VERDICTS:
-            msgs.append(f"the answer for {cid} gives verdict {x.get('verdict')!r}, not one of {', '.join(VERDICTS)}")
-            continue
-        saw = " ".join(str(x.get("saw") or "").split())
-        old = said.get(cid)
-        if old and old[0] != x["verdict"]:
-            msgs.append(f"{cid} has answers that disagree; the less favorable one counts")
-        if not old or WORST_FIRST.index(x["verdict"]) < WORST_FIRST.index(old[0]):
-            said[cid] = (x["verdict"], saw)
-        elif old[0] == x["verdict"] and saw and saw not in old[1]:
-            said[cid] = (old[0], (old[1] + "; " + saw).strip("; "))
-    if stray:
-        msgs.append(f"{stray} answer(s) name no claim of {cp}: not counted")
-    if not os.path.exists(ap):
-        msgs.append(f"no answers.json in {v}: the verifier has not answered")
-    pending = {}
-    for g in given:
-        pending.setdefault(_key(g), []).append(g["claim"])
-    out = []
-    for c in claims:
-        ids = pending.get(_key(c))
+class Answers:
+    """A verifier's answers (V/answers.json) to the claims `verify` gave it (V/claims.json). An answer counts for a
+    claim of this judgment only while the claim reads as it did when V was written (where, words, source, time);
+    one changed since is unchecked. `msgs` says which answers do not count, and why."""
+
+    def __init__(self, vdir):
+        v = os.path.abspath(vdir)
+        cp, ap = os.path.join(v, "claims.json"), os.path.join(v, "answers.json")
+        if not os.path.isfile(cp):
+            die(f"--verified {vdir}: no claims.json there; run verify DIR --judgment J --out {vdir} first")
+        given = read_json(cp, "verify claims")
+        if not (
+            isinstance(given, list) and all(isinstance(g, dict) and isinstance(g.get("claim"), str) for g in given)
+        ):
+            die(f"{cp} is not a claims file `verify` wrote; run verify again")
+        answers = read_json(ap, "verifier's answers") if os.path.exists(ap) else []
+        if not isinstance(answers, list):
+            die(f"{ap}: expected a JSON list of {{claim, verdict, saw}} (format in {v}/README.md)")
+        known = {g["claim"] for g in given}
+        said, msgs, stray = {}, [], 0
+        for x in answers:
+            cid = x.get("claim") if isinstance(x, dict) else None
+            if cid not in known:
+                stray += 1
+                continue
+            if x.get("verdict") not in VERDICTS:
+                msgs.append(
+                    f"the answer for {cid} gives verdict {x.get('verdict')!r}, not one of {', '.join(VERDICTS)}"
+                )
+                continue
+            saw = " ".join(str(x.get("saw") or "").split())
+            old = said.get(cid)
+            if old and old[0] != x["verdict"]:
+                msgs.append(f"{cid} has answers that disagree; the less favorable one counts")
+            if not old or WORST_FIRST.index(x["verdict"]) < WORST_FIRST.index(old[0]):
+                said[cid] = (x["verdict"], saw)
+            elif old[0] == x["verdict"] and saw and saw not in old[1]:
+                said[cid] = (old[0], (old[1] + "; " + saw).strip("; "))
+        if stray:
+            msgs.append(f"{stray} answer(s) name no claim of {cp}: not counted")
+        if not os.path.exists(ap):
+            msgs.append(f"no answers.json in {v}: the verifier has not answered")
+        self.dir, self.said, self.msgs = v, said, msgs
+        self.pending = {}
+        for g in given:
+            self.pending.setdefault(_key(g), []).append(g["claim"])
+
+    def verdict(self, c):
+        """(verdict, what the verifier saw, why unchecked) for one claim of this judgment, taking its answer."""
+        ids = self.pending.get(_key(c))
         if not ids:
-            out.append(("not_verified", "", CHANGED))
-        else:
-            cid = ids.pop(0)
-            out.append(said[cid] + ("",) if cid in said else ("not_verified", "", NO_ANSWER))
-    return out, msgs
+            return "unchecked", "", CHANGED
+        cid = ids.pop(0)
+        return self.said[cid] + ("",) if cid in self.said else ("unchecked", "", NO_ANSWER)
 
 
-def _notes_of(s, c, create):
-    """The list of uncertain notes a claim's statement goes out with: its segment's, or its entity's."""
-    coll, k = c["_place"]
-    if coll == "segments":
-        if k >= len(s.psegs):
-            return None
-        ps = s.psegs[k]
-        if create:
-            return ps.setdefault("claims", {}).setdefault("uncertain", [])
-        return (ps.get("claims") or {}).get("uncertain")
-    ident = (s.J.get(coll) or [])[k].get("id")
-    kind = "person" if coll == "people" else "source_image"
-    e = next((e for e in s.ents if e["id"] == ident and e["kind"] == kind), None)
-    if e is None:
-        return None
-    return e.setdefault("_notes", []) if create else e.get("_notes")
-
-
-def _lift(s, c):
-    """A {words|?} statement the verifier confirmed: the uncertain note `build` gave it is taken back."""
-    notes = _notes_of(s, c, False)
-    want = _squeeze(AGENT_UNCERTAIN_NOTE + c["text"])
-    k = next((i for i, x in enumerate(notes or []) if _squeeze(str(x)) == want), None)
-    if k is None:
-        return
-    del notes[k]
-    coll, i = c["_place"]
-    if notes:
-        return
-    if coll == "segments":
-        tags = s.psegs[i]["claims"]
-        del tags["uncertain"]
-        if not tags:
-            del s.psegs[i]["claims"]
-    else:
-        ident = (s.J.get(coll) or [])[i].get("id")
-        for e in s.ents:
-            if e["id"] == ident and e.get("_notes") is notes:
-                del e["_notes"]
-
-
-def apply_verified(s, analysis, vdir):
-    """`build --verified V`: a refuted claim becomes a problem (Open checks), with what the verifier saw; one it
-    could not tell goes out marked uncertain, as {words|?} does; a {words|?} statement it confirmed loses that mark;
-    one it did not answer, or that changed since, is not verified. Without V nothing is verified, and the analysis
-    says so. Writes `_local.verification`, which riffsheet.md's first line reads."""
-    claims = claims_of(s.J, s.jj.t)
-    if vdir:
-        results, msgs = answers_for(vdir, claims)
-    else:
-        results, msgs = [("not_verified", "", NOT_GIVEN)] * len(claims), []
-    counts = {k: 0 for k in VERDICTS + ("not_verified",)}
-    rows, why_not = [], {}
-    for c, (verdict, saw, why) in zip(claims, results):
-        counts[verdict] += 1
-        uncertain = c["_how"][0] == UNCERTAIN
-        if verdict == "refuted":
-            s.problems.append(
-                f"REFUTED by the verifier, {c['_label']}: '{c['text']}': it saw instead: {saw or '(it did not say)'}"
-            )
-        elif verdict == "cannot_tell" and not uncertain:
-            notes = _notes_of(s, c, True)
-            if notes is not None:
-                notes.append(NOT_VERIFIED_NOTE + c["text"])
-        elif verdict == "confirmed" and uncertain:
-            _lift(s, c)
-        row = {"where": c["where"], "text": c["text"], "source": c["source"], "time": c["time"], "verdict": verdict}
-        if saw:
-            row["saw"] = saw
-        if why:
-            row["why"] = why
-            why_not[why] = why_not.get(why, 0) + 1
+def verification_record(claims, ran):
+    """`_local.verification`: whether a verifier's answers were applied (state ran) or not (not_run, with why), how
+    many statements went out confirmed, uncertain (the verifier could not tell), refuted and unchecked, and each
+    statement with its verdict."""
+    counts = dict.fromkeys(COUNTS, 0)
+    rows = []
+    for c in claims:
+        counts[COUNTED_AS.get(c["_verdict"], c["_verdict"])] += 1
+        row = {k: c[k] for k in ("where", "text", "source", "time")}
+        row["verdict"] = c["_verdict"]
+        if c["_saw"]:
+            row["saw"] = c["_saw"]
+        if c["_why"] and c["_why"] != NOT_GIVEN:
+            row["why"] = c["_why"]
         rows.append(row)
-    ver = {"state": "ran" if vdir else "not_run", "statements": len(claims), **counts, "claims": rows}
-    if vdir:
-        print(
-            f"VERIFICATION ({os.path.abspath(vdir)}): {len(claims)} statement(s): {counts['confirmed']} confirmed, "
-            f"{counts['cannot_tell']} the verifier could not tell (marked uncertain), {counts['refuted']} refuted "
-            f"(problems under CHECKS), {counts['not_verified']} not verified"
-            + (" (" + ", ".join(f"{n} {w}" for w, n in why_not.items()) + ")" if why_not else "")
+    n = len(claims)
+    out = {"state": "ran" if ran else "not_run", "statements": n, **counts, "claims": rows}
+    if not ran:
+        out["why"] = (
+            "this account holds no statement for an independent verifier to check"
+            if not n
+            else "its 1 statement was not given to an independent verifier"
+            if n == 1
+            else f"none of its {n} statements was given to an independent verifier"
         )
-        for m in msgs:
-            print("  - " + m)
-    else:
-        print(
-            f"VERIFICATION: not run: none of the {len(claims)} statement(s) a verifier would check was checked "
-            f"(riffsheet.md says so on its first line). To check them: {util.CMD} verify DIR --judgment J --out V"
-        )
-    analysis["_local"]["verification"] = ver
-    analysis["_local"]["checks"] = s.problems or "all passed"
-    return analysis
+    return out
 
 
-def _count(n, word):
-    return f"{n} {word}{'' if n == 1 else 's'}"
-
-
-def verification_line(ver):
-    """riffsheet.md's first line under its title: how many statements an independent verifier confirmed, how many
-    are uncertain and how many were not verified; or that nothing was."""
-    ver = ver or {}
-    n = ver.get("statements", 0)
+def verification_lines(ver, vdir, answers):
+    """What `build` prints of the verification, before its checks."""
+    n = ver["statements"]
     if not n:
-        return "**Verification.** This account holds no statement for an independent verifier to check."
-    if ver.get("state") != "ran":
-        given = "its 1 statement was not given" if n == 1 else f"none of its {n} statements was given"
-        return f"**Verification.** Nothing in this account was verified: {given} to an independent verifier."
+        return ["VERIFICATION: nothing to verify: the judgment holds no statement a verifier would check"]
+    if ver["state"] != "ran":
+        return [
+            f"VERIFICATION: not run: none of the {n} statement(s) a verifier would check was checked (riffsheet.md "
+            f"says so on its first line). To check them: {util.CMD} verify DIR --judgment J --out V"
+        ]
     why = {}
-    for c in ver.get("claims") or []:
+    for c in ver["claims"]:
         if c.get("why"):
             why[c["why"]] = why.get(c["why"], 0) + 1
-    if len(why) == 1:
-        reasons = f" ({next(iter(why))})"
-    else:
-        reasons = " (" + ", ".join(f"{k} {w}" for w, k in why.items()) + ")" if why else ""
-    parts = [
-        f"{ver['confirmed']} verified",
-        f"{ver['cannot_tell']} uncertain (the verifier could not tell)",
-        f"{ver['not_verified']} not verified{reasons}",
-    ]
-    if ver.get("refuted"):
-        parts.insert(1, f"{ver['refuted']} refuted (under Open checks)")
-    return f"**Verification.** {_count(n, 'statement')} given to an independent verifier: " + ", ".join(parts) + "."
+    return [
+        f"VERIFICATION ({os.path.abspath(vdir)}): {n} statement(s): {ver['confirmed']} confirmed, "
+        f"{ver['uncertain']} the verifier could not tell (marked uncertain), {ver['refuted']} refuted (problems "
+        f"under CHECKS), {ver['unchecked']} not checked"
+        + (" (" + ", ".join(f"{k} {w}" for w, k in why.items()) + ")" if why else "")
+    ] + ["  - " + m for m in (answers.msgs if answers else [])]

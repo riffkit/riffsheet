@@ -1,6 +1,6 @@
 """The views a `seen` source mark cites: the tool's pictures of moments and windows, by the names the tool prints.
 
-A `zoom` page and a shot frame show moments; a `frames`, `mouth` or `text` sheet shows a window. The marks
+A `zoom` page and a shot frame show moments; a `frames`, `mouth`, `text` or `track` sheet shows a window. The marks
 themselves, and what `build` checks of them, are in sources.py."""
 
 import os
@@ -17,7 +17,7 @@ def view_name(path):
 
 def confirm_views(idx, pts, d=None):
     """The views this scan folder holds, by name: zoom pages (each with its own moments), shot frames (their
-    frame's moment), and `frames`, `mouth` and `text` sheets (the window they show)."""
+    frame's moment), and `frames`, `mouth`, `text` and `track` sheets (the window they show)."""
     views = {}
     for f in idx.get("followups", []):
         if f.get("cmd") != "zoom":
@@ -44,7 +44,7 @@ def confirm_views(idx, pts, d=None):
         if f.get("cmd") == "text" and d and f.get("json"):
             p = os.path.join(d, f["json"])
             span = read_json(p, "region file").get("window") if os.path.exists(p) else None
-        if f.get("cmd") in ("frames", "mouth", "text") and span:
+        if f.get("cmd") in ("frames", "mouth", "text", "track") and span:
             for im in f.get("images", []):
                 views[view_name(im["path"])] = {
                     "image": im["path"],

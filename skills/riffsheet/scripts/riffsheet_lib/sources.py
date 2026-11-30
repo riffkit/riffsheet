@@ -13,7 +13,12 @@ A statement is wrapped where it is written, `{words|SOURCE}`, SOURCE being one o
 `build` checks only what can be measured: that each id, view or clip a mark cites exists; that a view's moment,
 an item's time or a clip's span lies inside the statement's stretch; and that each number in a measured
 statement agrees with a measured value of what it cites. It never reads what the words say. Each check is
-recorded as passed, failed or not run (with why): a check that did not run is never counted as passed."""
+recorded as passed, failed or not run (with why): a check that did not run is never counted as passed.
+
+The same pass records the statements an independent verifier is given (`verify`): each marked statement but a
+measured one, and each sentence of prose with no mark (the prose split after `.`, `?` or `!` and white space).
+With a verifier's answers (`build --verified`), each statement's verdict decides how it goes out: a refuted one is
+an open check, one it could not tell goes out uncertain, a {words|?} one it confirmed goes out without its note."""
 
 import os
 import re
@@ -25,6 +30,11 @@ from .util import fmt_t
 
 MARK_RE = re.compile(r"\{([^{}|]+)\|([^{}]*)\}")
 SOURCE_KINDS = ("seen", "measured", "inferred", "heard", "own")
+SENTENCE_END_RE = re.compile(r"(?<=[.?!])\s+")  # prose is split into sentences here: the text is split, not read
+MARKED_UNCERTAIN = "marked uncertain: "  # the one note a {words|?} statement goes out with
+COULD_NOT_TELL = "the verifier could not tell: "  # the note a statement the verifier could not tell goes out with
+STATEMENT_NOTES = (MARKED_UNCERTAIN, COULD_NOT_TELL)  # notes about one statement, not about a whole entity
+NOT_GIVEN = "not given to a verifier"  # why a statement is unchecked when build has no verifier's answers
 MAX_MARK_WORDS = 40  # a mark wraps one statement, not a paragraph
 EDGE_TOL_S = 0.05  # a moment this close outside a statement's stretch still counts as inside it
 IMAGE_TYPES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
@@ -67,6 +77,71 @@ def parse_source(ref):
     # one view (a path of the agent's own can hold a comma); a list of ids or views after the other kinds
     parts = [rest.strip()] if kind == "seen" else [x.strip() for x in rest.split(",") if x.strip()]
     return {"source": kind, "refs": parts, "at": None, "what": None}
+
+
+def source_text(raw):
+    """A mark's source as a claim names it: `kind:what`, `?` for uncertain. The earlier form {words|VIEW} is
+    seen:VIEW, and a moment @T is written as a number (@10.50 is @10.5)."""
+    src = parse_source(raw)
+    kind = src["source"]
+    if kind == "uncertain":
+        return "?"
+    if kind == "own":
+        return "own:" + src["what"]
+    if kind == "seen":
+        name, at = split_at(src["refs"][0])
+        return "seen:" + name.strip() + (f"@{at:g}" if at is not None else "")
+    return f"{kind}:" + ",".join(src["refs"])
+
+
+def squeeze(s):
+    return " ".join(s.split())
+
+
+def split_marks(text):
+    """The text with each mark's words (white space squeezed) in place of the mark; each mark as (start, end,
+    words, source) in that plain text; and each sentence's [start, end): the plain text split after `.`, `?` or
+    `!` followed by white space."""
+    out, marks, pos, n = [], [], 0, 0
+    for m in MARK_RE.finditer(text):
+        out.append(text[pos : m.start()])
+        n += m.start() - pos
+        words = squeeze(m.group(1))
+        marks.append((n, n + len(words), words, m.group(2).strip()))
+        out.append(words)
+        n += len(words)
+        pos = m.end()
+    out.append(text[pos:])
+    plain = "".join(out)
+    sents, a = [], 0
+    for m in SENTENCE_END_RE.finditer(plain):
+        sents.append((a, m.start()))
+        a = m.end()
+    sents.append((a, len(plain)))
+    return plain, marks, [(a, b) for a, b in sents if plain[a:b].strip()]
+
+
+def statements(text, prose):
+    """The statements of one piece of judgment text an independent verifier is given, in the order written: each
+    marked statement but a measured one, and, in prose, each sentence that holds no mark. Each is {"text",
+    "source" (source_text; None for a sentence with no mark), "raw" (the text after the mark's bar), "sentence"
+    (for a marked statement, the sentence it stands in, when that holds more)}. A measured statement is checked
+    against the measurements instead."""
+    plain, marks, sents = split_marks(text)
+    items = []
+    for a, b, words, raw in marks:
+        if not words or parse_source(raw)["source"] == "measured":
+            continue
+        c = {"text": words, "source": source_text(raw), "raw": raw}
+        around = squeeze(" ".join(plain[x:y] for x, y in sents if x < b and y > a))
+        if around.rstrip(".?!") != words.rstrip(".?!"):
+            c["sentence"] = around
+        items.append((a, c))
+    if prose:
+        for a, b in sents:
+            if not any(x < b and y > a for x, y, _, _ in marks) and re.search(r"\w", plain[a:b]):
+                items.append((a, {"text": squeeze(plain[a:b]), "source": None, "raw": None}))
+    return [c for _, c in sorted(items, key=lambda x: x[0])]
 
 
 def split_at(ref):
@@ -138,18 +213,23 @@ def check(state, why=""):
 
 
 class Sources:
-    """The source marks of one judgment, taken out of its texts and checked. `views` are the tool's views
-    (details.confirm_views); `items` the ledger by id; `values` gives an item's measured values
-    (coverage.item_values); `colors` the `color` measurements by name; `clips` the `listen` clips by name;
-    `heard_ok` whether this agent passed the hearing check; `tool_images` the scan's own sheets (not views)."""
+    """The source marks of one judgment, taken out of its texts and checked, and the statements an independent
+    verifier is given (the claims). `views` are the tool's views (details.confirm_views); `items` the ledger by
+    id; `values` gives an item's measured values (coverage.item_values); `colors` the `color` measurements by
+    name; `clips` the `listen` clips by name; `heard_ok` whether this agent passed the hearing check;
+    `tool_images` the scan's own sheets (not views); `answers` a verifier's answers (verify.Answers), or None
+    when build was given none."""
 
-    def __init__(self, d, views, items, values, colors, clips, heard_ok, frame, tool_images=()):
+    def __init__(self, d, views, items, values, colors, clips, heard_ok, frame, tool_images=(), answers=None):
         self.d, self.views, self.items, self.values = d, views, items, values
         self.colors, self.clips, self.heard_ok, self.frame = colors, clips, heard_ok, frame
         self.tool_images = {os.path.normpath(os.path.join(d, p)) for p in tool_images}
+        self.answers = answers
         self.marks = []  # every mark, with its checks
         self.confirmed = []  # seen marks whose view exists and shows a moment inside the stretch
         self.unheard = []  # heard marks without a passed hearing check: they refuse the build
+        self.claims = []  # the statements a verifier is given, with its verdict on each
+        self.refuted = []  # each statement the verifier refuted, with what it saw: an open check
 
     def cited(self):
         """{ledger id: [where each mark citing it stands]}"""
@@ -171,16 +251,15 @@ class Sources:
         return out
 
     # ------------------------------------------------------------------ taking marks out of a text
-    def take(self, text, window, where, uncertain):
-        """The text with its marks taken out (their words kept); each mark recorded and checked."""
+    def take(self, text, window, where, uncertain, prose=False):
+        """The text with its marks taken out (their words kept); each mark recorded and checked; each statement
+        a verifier is given recorded as a claim (`prose`: the text is prose, so its sentences without a mark are
+        claims too). The notes of statements that go out uncertain are added to `uncertain`."""
         if not isinstance(text, str):
             return text
-        plain, pos = [], 0
-        for m in MARK_RE.finditer(text):
-            plain.append(text[pos : m.start()])
-            pos = m.end()
-            words, raw = m.group(1).strip(), m.group(2).strip()
-            plain.append(words)
+        plain, marks, _ = split_marks(text)
+        span = [round(window[0], 3), round(window[1], 3)]
+        for _, _, words, raw in marks:
             src = parse_source(raw)
             rec = {
                 "where": where,
@@ -188,14 +267,13 @@ class Sources:
                 "mark": raw,
                 "source": src["source"],
                 "refs": src["refs"],
-                "time": [round(window[0], 3), round(window[1], 3)],
+                "time": span,
                 "checks": {},
             }
             if src["what"] is not None:
                 rec["used"] = src["what"]
             self.marks.append(rec)
             if src["source"] == "uncertain":
-                uncertain.append(f"marked uncertain: {words}")
                 continue
             if len(words.split()) > MAX_MARK_WORDS:
                 rec["checks"]["one statement"] = check(
@@ -203,8 +281,35 @@ class Sources:
                     f"a mark of {len(words.split())} words: wrap each statement on its own, with what it rests on",
                 )
             getattr(self, "_" + src["source"])(rec, window)
-        plain.append(text[pos:])
-        return "".join(plain)
+        for c in statements(text, prose):
+            self._claim(c, where, span, uncertain)
+        return plain
+
+    def _claim(self, c, where, span, uncertain):
+        """One statement for the verifier, with the verifier's verdict when build has its answers: refuted is
+        an open check; could not tell sends it out uncertain; a {words|?} statement goes out uncertain (one note)
+        unless the verifier confirmed it."""
+        raw = c.pop("raw")
+        src = parse_source(raw) if raw is not None else None
+        claim = {"claim": f"c{len(self.claims) + 1}", **c, "where": where, "time": span}
+        if src and src["source"] == "seen":
+            _, at = split_at(src["refs"][0])
+            if at is not None:
+                claim["at"] = at
+        claim["_kind"] = src["source"] if src else None
+        claim["_refs"] = src["refs"] if src else []
+        verdict, saw, why = self.answers.verdict(claim) if self.answers else ("unchecked", "", NOT_GIVEN)
+        claim["_verdict"], claim["_saw"], claim["_why"] = verdict, saw, why
+        self.claims.append(claim)
+        if verdict == "refuted":
+            self.refuted.append(
+                f"REFUTED by the verifier, {where}: '{c['text']}': it saw instead: {saw or '(it did not say)'}"
+            )
+        if claim["_kind"] == "uncertain":
+            if verdict != "confirmed":
+                uncertain.append(MARKED_UNCERTAIN + c["text"])
+        elif verdict == "cannot_tell":
+            uncertain.append(COULD_NOT_TELL + c["text"])
 
     def _inside(self, a, b, window):
         return b >= window[0] - EDGE_TOL_S and a <= window[1] + EDGE_TOL_S

@@ -157,8 +157,6 @@ def original_items(R):
         it = {"id": e["id"], "on": float(tr[0]), "off": float(tr[1])}
         it["times"] = (e.get("_src") or {}).get("time_range") or "seen"
         it["enter"] = entrance(params)
-        if it["enter"] and params.get("enter_style"):
-            it["enter"]["enter_style"] = params["enter_style"]
         if e["kind"] == "subtitle":
             it["text"] = params.get("text", "")
             caps.append(it)
@@ -172,14 +170,18 @@ def number(x):
 
 
 def entrance(params):
-    """The entrance keys of one item, when it has them all (they are written all six or none): five numbers
-    and the curve, four numbers."""
+    """The entrance keys of one item (a caption's or graphic's params, or a `track` record's `enter`), when it has
+    them all (they are written all six or none): five numbers and the curve, four numbers; with `enter_style`
+    when it gives one (a caption's, and every `track` entrance's)."""
     if not isinstance(params, dict) or not all(number(params.get(k)) for k in ENTER_KEYS[:5]):
         return None
     ease = params.get("enter_ease")
     if not (isinstance(ease, list) and len(ease) == 4 and all(number(x) for x in ease)):
         return None
-    return {k: params[k] for k in ENTER_KEYS}
+    out = {k: params[k] for k in ENTER_KEYS}
+    if isinstance(params.get("enter_style"), str):
+        out["enter_style"] = params["enter_style"]
+    return out
 
 
 # ----------------------------------------------------------------------------- the remake's captions and graphics
@@ -203,30 +205,35 @@ def region_record(d, name, what, track=False):
     return rec
 
 
-def track_span(rec, name, pts, dur, what):
-    """When a `track` record has its target on screen: from the start of its first segment that is not
-    `absent` to the frame after the end of its last one. The last segment's frame count says whether its `to`
-    is its last frame or the first frame after it; when it fits neither, the off time is not measured. An edge
-    inside a stretch the track marks as not measurable is not measured either."""
+def track_span(rec, name, what):
+    """When a `track` record has its target on screen, from its segments as `track` writes them (each with
+    `from` and `to` on frames where the target is seen, absent ones aside): on at the start of its first segment
+    that is not `absent`, off at the start of the `absent` segment after its last one. With no `absent` segment
+    before (after) it, it is on screen from the window's first frame (to its last), so it may come on earlier (go
+    off later): not measured. An edge inside a stretch the track lists as unresolved is not measured either."""
     for x in rec["segments"] + (rec.get("unresolved") or []):
         if not (isinstance(x, dict) and number(x.get("from")) and number(x.get("to"))):
             die(f"{what}: look/{name}.json is not a `track` record (a segment or stretch without from and to)")
-    segs = [x for x in rec["segments"] if x.get("kind") != "absent"]
-    if not segs:
+    segs = rec["segments"]
+    shown = [k for k, x in enumerate(segs) if x.get("kind") != "absent"]
+    if not shown:
         die(f"{what}: the `track` run {name} never has its target on screen")
-    on, last = segs[0]["from"], segs[-1]
-    span = {"states": "track", "on": on, "off": None, "unresolved": {}}
-    inside = [t for t in pts if last["from"] - SAME_T <= t <= last["to"] + SAME_T]
-    after = [t for t in pts if t > last["to"] + SAME_T]
-    if last.get("frames") == len(inside):  # `to` is the last frame on screen
-        span["off"] = after[0] if after else dur
-    elif last.get("frames") == len(inside) - 1:  # `to` is the first frame after it
-        span["off"] = last["to"]
+    first, last = shown[0], shown[-1]
+    span = {"states": "track", "on": None, "off": None, "unresolved": {}}
+    if any(x.get("kind") == "absent" for x in segs[:first]):
+        span["on"] = segs[first]["from"]
     else:
-        span["unresolved"]["off"] = f"its last segment's times and frame count ({last.get('frames')}) disagree"
-    for edge, t in (("on", on), ("off", last["to"])):
+        span["unresolved"]["on"] = "on screen from the first frame of the `track` window: it may come on earlier"
+    after = [x for x in segs[last + 1 :] if x.get("kind") == "absent"]
+    if after:
+        span["off"] = after[0]["from"]
+    else:
+        span["unresolved"]["off"] = "on screen to the last frame of the `track` window: it may go off later"
+    # an edge is the target's first (last) frame seen and the frame its time is (the first frame without it)
+    edges = {"on": (segs[first]["from"], span["on"]), "off": (segs[last]["to"], span["off"])}
+    for edge, ts in edges.items():
         for u in rec.get("unresolved") or []:
-            if u["from"] - SAME_T <= t <= u["to"] + SAME_T:
+            if any(t is not None and u["from"] - SAME_T <= t <= u["to"] + SAME_T for t in ts):
                 span[edge], span["unresolved"][edge] = None, f"the track could not measure it there: {u['why']}"
     return span
 
@@ -315,7 +322,7 @@ def remake_caption(d, c, k, notes):
     }
 
 
-def remake_graphic(d, g, k, pts, dur, notes):
+def remake_graphic(d, g, k, dur, notes):
     what = f"the remake's graphic {g.get('id', g.get('region', k))}"
     if "region" not in g:
         tm = g.get("time")
@@ -333,7 +340,7 @@ def remake_graphic(d, g, k, pts, dur, notes):
         }
     rec = region_record(d, g["region"], what)
     if rec.get("kind") == "track":
-        span = track_span(rec, g["region"], pts, dur, what)
+        span = track_span(rec, g["region"], what)
         enter = track_entrance(d, g, what) if "track" in g else entrance(rec.get("enter"))
         enter = enter or {"why": f"the `track` run {g['region']} measured no entrance"}
     else:
@@ -344,7 +351,7 @@ def remake_graphic(d, g, k, pts, dur, notes):
     return {"id": str(g.get("id", g["region"])), "region": g["region"], **span, "times": "measured", "enter": enter}
 
 
-def remake_reading(d, idx, pts, read_path, dur):
+def remake_reading(d, idx, read_path, dur):
     """The remake's captions (None when not read) and graphics, where its graphics came from (None: nowhere),
     and notes on states left out."""
     notes, R = [], {}
@@ -357,7 +364,7 @@ def remake_reading(d, idx, pts, read_path, dur):
                 die(f"reading file {read_path}: '{key}' must be a list of objects")
     caps = [remake_caption(d, c, k, notes) for k, c in enumerate(R["captions"], 1)] if "captions" in R else None
     if "graphics" in R:
-        grs = [remake_graphic(d, g, k, pts, dur, notes) for k, g in enumerate(R["graphics"], 1)]
+        grs = [remake_graphic(d, g, k, dur, notes) for k, g in enumerate(R["graphics"], 1)]
         source = "as the reading file lists them"
     else:  # each `element` run on the remake is the agent pointing at a graphic
         names = []
@@ -370,7 +377,7 @@ def remake_reading(d, idx, pts, read_path, dur):
             if not region_record(d, name, f"the `element` run {name}")["states"]:
                 notes.append(f"the `element` run {name} measured nothing, so it is not compared")
             else:
-                grs.append(remake_graphic(d, {"region": name}, 0, pts, dur, notes))
+                grs.append(remake_graphic(d, {"region": name}, 0, dur, notes))
         source = "the `element` runs on the remake" if names else None
 
     def key(x):  # in time order: by the on time, or the off time where the on time was not measured
@@ -797,7 +804,7 @@ def compare(rpath, R, od, rd, read_path, within):
     check_same_scan(R, o, od)
     F = Frames(o["frame_s"])
     ocaps, ogrs = original_items(R)
-    rcaps, rgrs, graphics_from, notes = remake_reading(rd, ridx, rpts, read_path, r["duration_s"])
+    rcaps, rgrs, graphics_from, notes = remake_reading(rd, ridx, read_path, r["duration_s"])
     cut_items = point_items(o["cuts"], r["cuts"], within, F)
     flash_items = point_items(o["flashes"], r["flashes"], within, F)
     doc = {

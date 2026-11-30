@@ -550,12 +550,24 @@ def other_states(hello, world):
     ]
 
 
+def sound_windows():
+    """A skip entry for the main clip's sound windows (`sound:N`, one per pause and stretch of words), so a judgment
+    accounts for every ledger item: read from the main scan, when it has been made."""
+    d = SCANS.get("main")
+    p = os.path.join(d, "sound.json") if d else None
+    if not p or not os.path.exists(p):
+        return []
+    with open(p, encoding="utf-8") as f:
+        n = len(json.load(f))
+    return [{"id": f"sound:1-{n}", "why": "a drawn test tone under the voice: nothing in it for the account"}]
+
+
 def judgment(detail, hello, world):
     """A small judgment for the main clip. `detail` is the second segment's text; `hello` and `world`
     are the ids of the caption states that show those words."""
     formula = {k: "x" for k in riffsheet_lib.constants.FORMULA_KEYS}
     return {
-        "skip": other_states(hello, world),
+        "skip": other_states(hello, world) + sound_windows(),
         "video_format": "single_shot",
         "language": "en",
         "lines": [{"words": "0-1", "mode": "voiceover", "speaker": "narrator"}],

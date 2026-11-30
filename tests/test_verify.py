@@ -12,7 +12,7 @@ from tests import clips
 from tests.clips import CLIPS, cs, index, jpeg_size, judgment, ok, read, refused
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
-from riffsheet_lib import constants, schema, verify  # noqa: E402
+from riffsheet_lib import constants, ledger, report, schema, sources, verify  # noqa: E402
 
 
 def setUpModule():
@@ -24,27 +24,25 @@ def texts(claims):
 
 
 class Statements(unittest.TestCase):
-    """Claims are found by their marks and by splitting prose after . ? or ! and a space, never by reading it."""
+    """Claims are found by build's own mark parser (sources.py): by their marks and by splitting prose after . ? or
+    ! and a space, never by reading it."""
 
     def test_sources(self):
-        p = verify.parse_source
-        self.assertEqual(p("zoom_1.00_00-00-50-50"), ("seen", ["zoom_1.00_00-00-50-50"], None))
-        self.assertEqual(p(" seen:zoom_4.00_10.50_01@10.5 "), ("seen", ["zoom_4.00_10.50_01"], 10.5))
-        self.assertEqual(
-            p("inferred:sound:3, loud:2,frames_1.00_2.00"),
-            ("inferred", ["sound:3", "loud:2", "frames_1.00_2.00"], None),
-        )
-        self.assertEqual(p("own:a spectrum, by eye"), ("own", ["a spectrum, by eye"], None))
-        self.assertEqual(p("heard:whole"), ("heard", ["whole"], None))
-        self.assertEqual(p("?"), ("?", [], None))
-        self.assertEqual(p("measured:cut:3")[0], "measured")
+        p = sources.source_text
+        self.assertEqual(p("zoom_1.00_00-00-50-50"), "seen:zoom_1.00_00-00-50-50")
+        self.assertEqual(p(" seen:zoom_4.00_10.50_01@10.50 "), "seen:zoom_4.00_10.50_01@10.5")
+        self.assertEqual(p("inferred:sound:3, loud:2,frames_1.00_2.00"), "inferred:sound:3,loud:2,frames_1.00_2.00")
+        self.assertEqual(p("own:a spectrum, by eye"), "own:a spectrum, by eye")
+        self.assertEqual(p("heard:whole"), "heard:whole")
+        self.assertEqual(p("?"), "?")
+        self.assertEqual(p("measured:cut:3"), "measured:cut:3")
 
     def test_prose_is_split_into_sentences(self):
         text = (
-            "Close-up, static. She {wears a cap|seen:shot_01}. Is it 2.5 s long? {Yes|?} it is! "
+            "Close-up, static. She {wears  a\ncap|seen:shot_01}. Is it 2.5 s long? {Yes|?} it is! "
             "{A cut lands at 00:02.0|measured:cut:1}. The end"
         )
-        got = verify.statements(text, True)
+        got = sources.statements(text, True)
         self.assertEqual(
             texts(got),
             [
@@ -56,14 +54,16 @@ class Statements(unittest.TestCase):
             ],
         )
         self.assertEqual(got[1]["sentence"], "She wears a cap.")  # a marked statement keeps the sentence it is in
+        # build takes the marks out with the same words, white space squeezed
+        self.assertEqual(sources.split_marks(text)[0].split(". ")[1], "She wears a cap")
 
     def test_a_sentence_after_a_mark_that_ends_one_is_a_claim(self):
-        got = verify.statements("{She smiles.|seen:shot_01} Then she waves.", True)
+        got = sources.statements("{She smiles.|seen:shot_01} Then she waves.", True)
         self.assertEqual(texts(got), [("She smiles.", "seen:shot_01"), ("Then she waves.", None)])
         self.assertNotIn("sentence", got[0])
 
     def test_outside_prose_only_marked_statements_are_claims(self):
-        self.assertEqual(texts(verify.statements("A woman. She {wears a cap|?}.", False)), [("wears a cap", "?")])
+        self.assertEqual(texts(sources.statements("A woman. She {wears a cap|?}.", False)), [("wears a cap", "?")])
 
 
 class Answers(unittest.TestCase):
@@ -73,7 +73,7 @@ class Answers(unittest.TestCase):
         v = tempfile.mkdtemp(prefix="riffsheet-verify-")
         self.addCleanup(shutil.rmtree, v, True)
         claims = [
-            {"claim": f"c{k}", "where": "segments[0].text", "text": f"Statement {k}.", "source": None, "time": [0, 2]}
+            {"claim": f"c{k}", "where": "segment 1", "text": f"Statement {k}.", "source": None, "time": [0, 2]}
             for k in range(1, 6)
         ]
         with open(os.path.join(v, "claims.json"), "w", encoding="utf-8") as f:
@@ -90,42 +90,48 @@ class Answers(unittest.TestCase):
             json.dump(answers, f)
         now = [dict(c) for c in claims]
         now[3]["text"] = "Statement 4, rewritten."  # changed after the verifier was given it
-        got, msgs = verify.answers_for(v, now)
+        A = verify.Answers(v)
         self.assertEqual(
-            got,
+            [A.verdict(c) for c in now],
             [
                 ("refuted", "a blue cap", ""),
-                ("not_verified", "", verify.NO_ANSWER),
+                ("unchecked", "", verify.NO_ANSWER),
                 ("cannot_tell", "too small", ""),
-                ("not_verified", "", verify.CHANGED),
-                ("not_verified", "", verify.NO_ANSWER),
+                ("unchecked", "", verify.CHANGED),
+                ("unchecked", "", verify.NO_ANSWER),
             ],
         )
-        self.assertTrue(any("c1 has answers that disagree" in m for m in msgs), msgs)
-        self.assertTrue(any("'probably'" in m for m in msgs), msgs)
-        self.assertTrue(any(m.startswith("2 answer(s) name no claim") for m in msgs), msgs)
+        self.assertTrue(any("c1 has answers that disagree" in m for m in A.msgs), A.msgs)
+        self.assertTrue(any("'probably'" in m for m in A.msgs), A.msgs)
+        self.assertTrue(any(m.startswith("2 answer(s) name no claim") for m in A.msgs), A.msgs)
 
     def test_first_line_of_the_account(self):
-        line = verify.verification_line
+        line = report.verification_line
+
+        def claim(verdict, why=None):
+            c = {"where": "x", "text": "y", "source": None, "time": [0, 1], "verdict": verdict}
+            return dict(c, why=why) if why else c
+
         self.assertEqual(
-            line({"state": "not_run", "statements": 1}),
-            "**Verification.** Nothing in this account was verified: its 1 statement was not given to an independent "
-            "verifier.",
-        )
+            line(verify.verification_record([{"_verdict": "unchecked", "_saw": "", "_why": sources.NOT_GIVEN,
+                                              "where": "x", "text": "y", "source": None, "time": [0, 1]}], False)),
+            "**Verification.** Did not run: its 1 statement was not given to an independent verifier. The statements "
+            "below are the agent's, checked only by the tool's own checks (Open checks lists what those found).",
+        )  # fmt: skip
         self.assertEqual(
             line({"state": "ran", "statements": 0}),
-            "**Verification.** This account holds no statement for an independent verifier to check.",
+            "**Verification.** Nothing to verify: this account holds no statement for an independent verifier.",
         )
-        ver = {"state": "ran", "statements": 2, "confirmed": 2, "refuted": 0, "cannot_tell": 0, "not_verified": 0}
+        ver = {"state": "ran", "statements": 2, "confirmed": 2, "uncertain": 0, "refuted": 0, "unchecked": 0}
         self.assertEqual(
-            line(ver),
-            "**Verification.** 2 statements given to an independent verifier: 2 verified, 0 uncertain (the verifier "
-            "could not tell), 0 not verified.",
+            line(dict(ver, claims=[claim("confirmed"), claim("confirmed")])),
+            "**Verification.** 2 statements given to an independent verifier: 2 confirmed, 0 refuted, 0 uncertain "
+            "(the verifier could not tell), 0 not checked.",
         )
 
 
 class Verify(unittest.TestCase):
-    """verify and build --verified on a scan of the main clip, with a ledger and sound windows written beside it."""
+    """verify and build --verified on a scan of the main clip, with its ledger and sound windows as scan writes them."""
 
     @classmethod
     def setUpClass(cls):
@@ -136,6 +142,7 @@ class Verify(unittest.TestCase):
             ("element", cls.d, "--box", "0.05,0.10,0.45,0.32", "--at", "5.0", "--name", "red"),
             ("zoom", cls.d, "--at", "3.0", "--at", "3.5", "--box", "0.1,0.2,0.6,0.7"),
             ("frames", cls.d, "--from", "2.3", "--to", "2.6", "--name", "moves"),
+            ("track", cls.d, "--box", "0.05,0.75,0.95,0.88", "--from", "2.1", "--to", "2.6", "--name", "hello"),
         )
         for args in steps:
             r = cs(*args)
@@ -144,19 +151,14 @@ class Verify(unittest.TestCase):
         cls.ids = clips.caption_ids(cls.d)
         z = [f for f in index(cls.d)["followups"] if f.get("cmd") == "zoom"][-1]
         cls.zoom = os.path.basename(z["images"][0]["path"])[:-4]
-        # the ledger and the sound windows other commands write; here as the format gives them
-        with open(os.path.join(cls.d, "ledger.json"), "w", encoding="utf-8") as f:
-            json.dump(
-                [
-                    {"id": "cut:1", "kind": "cut", "time": [2.0, 2.0], "summary": "cut at 2.000"},
-                    {"id": "state:cap:T2", "kind": "state", "time": [2.3, 3.0], "summary": "caption state"},
-                    {"id": "loud:1", "kind": "loud", "time": [4.5, 4.5], "summary": "loudness peak"},
-                ],
-                f,
-            )
-        cls.sound = {"id": "sound:1", "from": 2.5, "to": 3.5, "bed_db": -30.0, "continuous": True}
-        with open(os.path.join(cls.d, "sound.json"), "w", encoding="utf-8") as f:
-            json.dump([cls.sound], f)
+        # the caption pops on in one frame, so `track` measures it holding, with no movement: a movement item of
+        # that run, in the shape `track` writes one, for a claim to cite
+        cls.move = "move:hello:1"
+        summary = "hello: 2.267-2.300 enter, 1 frame: scale 0.700 to 1.000; ease [0.0, 0.0, 1.0, 1.0]"
+        item = ledger.item(cls.move, "move", (2.267, 2.3), summary, {"frames": 1, "duration": 0.033})
+        ledger.add(cls.d, [item], prefix="move:hello:")
+        cls.ledger = {it["id"]: it for it in json.loads(read(os.path.join(cls.d, "ledger.json")))}
+        cls.sound = json.loads(read(os.path.join(cls.d, "sound.json")))
         cls.own = os.path.join(clips.WORK, "my frame.jpg")
         shutil.copyfile(os.path.join(cls.d, "shots", "shot_03.jpg"), cls.own)
 
@@ -167,14 +169,15 @@ class Verify(unittest.TestCase):
         return p
 
     def test_claims_and_their_evidence(self):
+        hello = self.ids[0]
         j = judgment("", *self.ids)
         j["segments"][0]["text"] = (
-            "A test pattern plays. {A tone sounds under the bars|inferred:sound:1,loud:1}; "
+            "A test pattern plays. {A tone sounds under the bars|inferred:sound:1}; "
             "{the cut lands at 00:02.0|measured:cut:1}."
         )
         j["segments"][1]["text"] = (
-            f"Bars stand on a {{table|{self.zoom}@3.0}}. They {{hold still|moves}}. "
-            "{HELLO pops in|inferred:state:cap:T2}! The voice says hello world [voice:vs1]."
+            f"Bars stand on a {{table|{self.zoom}@3.00}}. They {{hold still|moves}}. "
+            f"{{HELLO pops in|inferred:state:cap:{hello},{self.move}}}! The voice says hello world [voice:vs1]."
         )
         j["segments"][2]["text"] = (
             "Cells swarm while a red block shows. {A bell rings|heard:whole}. "
@@ -182,68 +185,76 @@ class Verify(unittest.TestCase):
             f"{{The block is red|seen:{self.own}}}."
         )
         j["people"] = [{"id": "narrator", "semantic": "A voice {in a red cap|?}.", "time": [0, "end"]}]
+        j["graphics"][0]["description"] = "{a red block|seen:shot_03}"
+        j["report"]["swappable"] = ["{the tone|?}"]
         v = os.path.join(clips.WORK, "verify claims")
         r = cs("verify", self.d, "--judgment", self.write("verify claims", j), "--out", v)
         ok(self, r)
         claims = json.loads(read(os.path.join(v, "claims.json")))
+        s1, s2, s3 = "segment 1 [00:00.0-00:02.0]", "segment 2 [00:02.0-00:04.0]", "segment 3 [00:04.0-00:06.0]"
+        red = next(c["time"] for c in claims if c["where"] == "graphic red_box")
         self.assertEqual(
             [(c["claim"], c["where"], c["text"], c["source"], c["time"]) for c in claims],
             [
-                ("c1", "segments[0].text", "A test pattern plays.", None, [0.0, 2.0]),
-                ("c2", "segments[0].text", "A tone sounds under the bars", "inferred:sound:1,loud:1", [0.0, 2.0]),
-                ("c3", "segments[1].text", "table", f"seen:{self.zoom}@3", [2.0, 4.0]),
-                ("c4", "segments[1].text", "hold still", "seen:moves", [2.0, 4.0]),
-                ("c5", "segments[1].text", "HELLO pops in", "inferred:state:cap:T2", [2.0, 4.0]),
-                ("c6", "segments[1].text", "The voice says hello world [voice:vs1].", None, [2.0, 4.0]),
-                ("c7", "segments[2].text", "Cells swarm while a red block shows.", None, [4.0, 6.0]),
-                ("c8", "segments[2].text", "A bell rings", "heard:whole", [4.0, 6.0]),
-                ("c9", "segments[2].text", "Nothing moves at 00:05.0", "own:the overview, by eye", [4.0, 6.0]),
-                ("c10", "segments[2].text", "A logo shows", "seen:zoom_9.99_none", [4.0, 6.0]),
-                ("c11", "segments[2].text", "The block is red", f"seen:{self.own}", [4.0, 6.0]),
-                ("c12", "people[0].semantic", "in a red cap", "?", [0.0, 6.0]),
+                ("c1", "person narrator", "in a red cap", "?", [0.0, 6.0]),
+                ("c2", "graphic red_box", "a red block", "seen:shot_03", red),
+                ("c3", s1, "A test pattern plays.", None, [0.0, 2.0]),
+                ("c4", s1, "A tone sounds under the bars", "inferred:sound:1", [0.0, 2.0]),
+                ("c5", s2, "table", f"seen:{self.zoom}@3", [2.0, 4.0]),
+                ("c6", s2, "hold still", "seen:moves", [2.0, 4.0]),
+                ("c7", s2, "HELLO pops in", f"inferred:state:cap:{hello},{self.move}", [2.0, 4.0]),
+                ("c8", s2, "The voice says hello world [voice:vs1].", None, [2.0, 4.0]),
+                ("c9", s3, "Cells swarm while a red block shows.", None, [4.0, 6.0]),
+                ("c10", s3, "A bell rings", "heard:whole", [4.0, 6.0]),
+                ("c11", s3, "Nothing moves at 00:05.0", "own:the overview, by eye", [4.0, 6.0]),
+                ("c12", s3, "A logo shows", "seen:zoom_9.99_none", [4.0, 6.0]),
+                ("c13", s3, "The block is red", f"seen:{self.own}", [4.0, 6.0]),
+                ("c14", "report swappable[0]", "the tone", "?", [0.0, 6.0]),
             ],
         )
         self.assertFalse([k for c in claims for k in c if k.startswith("_")])
         c = {x["claim"]: x for x in claims}
-        self.assertEqual(c["c3"]["at"], 3.0)
-        self.assertEqual(c["c2"]["sentence"], "A tone sounds under the bars; the cut lands at 00:02.0.")
+        self.assertEqual(c["c5"]["at"], 3.0)
+        self.assertEqual(c["c4"]["sentence"], "A tone sounds under the bars; the cut lands at 00:02.0.")
 
         def pack(cid, k=0):
             return os.path.join(v, c[cid]["pack"][k])
 
         # a cited view goes in the pack as it is
         for cid, src in (
-            ("c3", os.path.join(self.d, "look", self.zoom + ".jpg")),
-            ("c4", os.path.join(self.d, "look", "moves.jpg")),
-            ("c11", self.own),
+            ("c2", os.path.join(self.d, "shots", "shot_03.jpg")),
+            ("c5", os.path.join(self.d, "look", self.zoom + ".jpg")),
+            ("c6", os.path.join(self.d, "look", "moves.jpg")),
+            ("c13", self.own),
         ):
             self.assertEqual(len(c[cid]["pack"]), 1, c[cid])
             with open(pack(cid), "rb") as a, open(src, "rb") as b:
                 self.assertEqual(a.read(), b.read(), cid)
-        self.assertEqual(c["c11"]["pack"], ["packs/my frame.jpg"])
+        self.assertEqual(c["c13"]["pack"], ["packs/my frame.jpg"])
+        # a movement `track` measured: its evidence sheet, with the items it cites as measured
+        self.assertEqual(c["c7"]["pack"], ["packs/hello.jpg"])
+        self.assertEqual([x["id"] for x in c["c7"]["cites"]], [f"state:cap:{hello}", self.move])
+        self.assertEqual(c["c7"]["cites"][1]["summary"], self.ledger[self.move]["summary"])
         # a sound claim: the sound of the cited items' window, 0.5 s either side, and the numbers measured there
-        self.assertEqual(c["c2"]["pack"], ["packs/sound_02.00_05.00.wav", "packs/sound_02.00_05.00.json"])
-        self.assertEqual([x["id"] for x in c["c2"]["cites"]], ["sound:1", "loud:1"])
-        self.assertEqual(c["c2"]["cites"][0]["measured"], self.sound)
-        with wave.open(pack("c2")) as w:
+        self.assertEqual(c["c4"]["pack"], ["packs/sound_00.00_02.77.wav", "packs/sound_00.00_02.77.json"])
+        self.assertEqual([x["id"] for x in c["c4"]["cites"]], ["sound:1"])
+        self.assertEqual(c["c4"]["cites"][0]["measured"], self.sound[0])
+        with wave.open(pack("c4")) as w:
             self.assertEqual((w.getnchannels(), w.getframerate()), (1, 32000))
-            self.assertAlmostEqual(w.getnframes() / w.getframerate(), 3.0, delta=0.05)
-        nums = json.loads(read(pack("c2", 1)))
-        self.assertEqual(nums["window"], [2.0, 5.0])
+            self.assertAlmostEqual(w.getnframes() / w.getframerate(), 2.77, delta=0.05)
+        nums = json.loads(read(pack("c4", 1)))
+        self.assertEqual(nums["window"], [0.0, 2.77])
         self.assertTrue(nums["level_dbfs_per_100ms"])
-        self.assertTrue(all(2.0 <= t < 5.0 for t, _ in nums["level_dbfs_per_100ms"]))
-        self.assertEqual(nums["sound_windows"], [self.sound])
-        self.assertEqual([x["word"] for x in nums["words_recognized"]], ["hello", "world"])
+        self.assertTrue(all(0.0 <= t < 2.77 for t, _ in nums["level_dbfs_per_100ms"]))
+        self.assertEqual([x["id"] for x in nums["sound_windows"]], ["sound:1", "sound:2", "sound:3"])
+        self.assertEqual([x["word"] for x in nums["words_recognized"]], ["hello"])
         # a heard: clip that listen did not cut: the statement's own stretch, and a note saying so
-        self.assertEqual(c["c8"]["pack"][0], "packs/sound_04.00_06.00.wav")
-        self.assertIn("'whole' is not one `listen` cut", c["c8"]["note"])
-        self.assertIn("'zoom_9.99_none' is not in the scan folder", c["c10"]["note"])
+        self.assertEqual(c["c10"]["pack"][0], "packs/sound_04.00_06.00.wav")
+        self.assertIn("'whole' is not one `listen` cut", c["c10"]["note"])
+        self.assertIn("'zoom_9.99_none' is not in the scan folder", c["c12"]["note"])
         # every other claim: a few frames over its stretch, on sheets shared between claims
         framed = [x for x in claims if "moments" in x]
-        self.assertEqual([x["claim"] for x in framed], ["c1", "c5", "c6", "c7", "c9", "c10", "c12"])
-        self.assertEqual(
-            c["c5"]["cites"], [{"id": "state:cap:T2", "kind": "state", "time": [2.3, 3.0], "summary": "caption state"}]
-        )
+        self.assertEqual([x["claim"] for x in framed], ["c1", "c3", "c8", "c9", "c11", "c12", "c14"])
         for x in framed:
             self.assertTrue(1 <= len(x["moments"]) <= verify.PACK_MOMENTS, x)
             self.assertTrue(all(x["time"][0] <= t < x["time"][1] for t in x["moments"]), x)
@@ -253,17 +264,17 @@ class Verify(unittest.TestCase):
         for p in sheets:
             w, h = jpeg_size(os.path.join(v, p))
             self.assertTrue(w <= constants.MAX_SIDE and h <= constants.MAX_SIDE and w * h <= constants.MAX_PIXELS)
-            self.assertGreaterEqual(h, 480)  # cells 480 px on their long side (the clip is upright)
+            self.assertGreaterEqual(h, verify.PACK_SIDE)  # cells PACK_SIDE px on their long side (the clip is upright)
         self.assertEqual(
             sorted(os.listdir(os.path.join(v, "packs"))),
             sorted({os.path.basename(p) for x in claims for p in x["pack"]}),
         )
         guide = read(os.path.join(v, "README.md"))
-        self.assertIn("12 statements", guide)
+        self.assertIn("14 statements", guide)
         self.assertIn("answers.json", guide)
         self.assertNotIn(self.d, guide)
-        self.assertIn("verify: 12 claim(s)", r.stdout)
-        self.assertIn("NOTE c10", r.stdout)
+        self.assertIn("verify: 14 claim(s)", r.stdout)
+        self.assertIn(f"NOTE c12 ({s3})", r.stdout)
 
     def test_each_run_starts_the_folder_afresh(self):
         j = judgment("Bars stand still.", *self.ids)
@@ -314,58 +325,110 @@ class Verify(unittest.TestCase):
         self.assertEqual(schema.validate(A, schema.ANALYSIS_SCHEMA), [])
         ver = A["_local"]["verification"]
         self.assertEqual(
-            {k: ver[k] for k in ("state", "statements", "confirmed", "refuted", "cannot_tell", "not_verified")},
-            {"state": "ran", "statements": 5, "confirmed": 2, "refuted": 1, "cannot_tell": 1, "not_verified": 1},
+            {k: ver[k] for k in ("state", "statements", "confirmed", "uncertain", "refuted", "unchecked")},
+            {"state": "ran", "statements": 5, "confirmed": 2, "uncertain": 1, "refuted": 1, "unchecked": 1},
         )
         self.assertEqual(
-            [x["verdict"] for x in ver["claims"]], ["refuted", "confirmed", "confirmed", "cannot_tell", "not_verified"]
+            [x["verdict"] for x in ver["claims"]], ["refuted", "confirmed", "confirmed", "cannot_tell", "unchecked"]
         )
         self.assertEqual(ver["claims"][4]["why"], verify.NO_ANSWER)
-        # refuted: a problem, with what the verifier saw
+        # refuted: an open check, with what the verifier saw
         refuted_ = [p for p in A["_local"]["checks"] if p.startswith("REFUTED")]
         self.assertEqual(len(refuted_), 1)
         self.assertIn("a still card, not a pattern that plays", refuted_[0])
-        self.assertIn("REFUTED by the verifier, segment 1", r.stdout)
-        # could not tell: marked uncertain; the {bench|?} the verifier confirmed is no longer
+        self.assertIn("REFUTED by the verifier, segment 1 [00:00.0-00:02.0]", r.stdout)
+        self.assertIn("VERIFICATION (", r.stdout)
+        # could not tell: it goes out uncertain; the {bench|?} the verifier confirmed no longer does
         unc = A["_prose_segments"][1]["claims"]["uncertain"]
-        self.assertEqual(unc, [verify.NOT_VERIFIED_NOTE + claims[3]["text"]])
+        self.assertEqual(unc, [sources.COULD_NOT_TELL + claims[3]["text"]])
         md = read(os.path.join(out, "riffsheet.md"))
         lines = md.splitlines()
         self.assertEqual(lines[0], "# main clip")
         self.assertEqual(
             lines[2],
-            "**Verification.** 5 statements given to an independent verifier: 2 verified, 1 refuted (under Open "
-            "checks), 1 uncertain (the verifier could not tell), 1 not verified (no answer).",
+            "**Verification.** 5 statements given to an independent verifier: 2 confirmed, 1 refuted (under Open "
+            "checks), 1 uncertain (the verifier could not tell), 1 not checked (no answer).",
         )
         self.assertIn("a still card, not a pattern that plays", md[md.index("## Open checks") :])
         self.assertIn("could not tell: The voice says", md[md.index("## Marked uncertain") :])
         self.assertNotIn("bench", md[md.index("## Marked uncertain") :])
 
-        # a statement changed after the verifier saw it is not verified; the other answers still count
+        # a statement changed after the verifier saw it is unchecked; the other answers still count
         j["segments"][1]["text"] = j["segments"][1]["text"].replace("hello world", "hello, world")
         r = cs("build", self.d, "--judgment", self.write("verify build", j), "--verified", v, "--out", out)
         ok(self, r)
         ver = json.loads(read(os.path.join(out, "riffsheet.json")))["_local"]["verification"]
-        self.assertEqual((ver["confirmed"], ver["refuted"], ver["cannot_tell"], ver["not_verified"]), (2, 1, 0, 2))
+        self.assertEqual((ver["confirmed"], ver["refuted"], ver["uncertain"], ver["unchecked"]), (2, 1, 0, 2))
         self.assertEqual(
             read(os.path.join(out, "riffsheet.md")).splitlines()[2],
-            "**Verification.** 5 statements given to an independent verifier: 2 verified, 1 refuted (under Open "
-            f"checks), 0 uncertain (the verifier could not tell), 2 not verified (1 {verify.CHANGED}, 1 no answer).",
+            "**Verification.** 5 statements given to an independent verifier: 2 confirmed, 1 refuted (under Open "
+            f"checks), 0 uncertain (the verifier could not tell), 2 not checked (1 {verify.CHANGED}, 1 no answer).",
         )
 
-        # without --verified nothing is verified, and riffsheet.md says so first
+        # without --verified nothing is verified, a {words|?} statement goes out uncertain, and riffsheet.md says
+        # so first
         r = cs("build", self.d, "--judgment", jp, "--out", out)
         ok(self, r)
         self.assertIn("VERIFICATION: not run", r.stdout)
         A = json.loads(read(os.path.join(out, "riffsheet.json")))
         self.assertEqual(A["_local"]["verification"]["state"], "not_run")
-        self.assertEqual(A["_local"]["verification"]["not_verified"], 5)
+        self.assertEqual(A["_local"]["verification"]["unchecked"], 5)
+        self.assertEqual(A["_prose_segments"][1]["claims"]["uncertain"], [sources.MARKED_UNCERTAIN + "bench"])
         self.assertEqual(
             read(os.path.join(out, "riffsheet.md")).splitlines()[2],
-            "**Verification.** Nothing in this account was verified: none of its 5 statements was given to an "
-            "independent verifier.",
+            "**Verification.** Did not run: none of its 5 statements was given to an independent verifier. The "
+            "statements below are the agent's, checked only by the tool's own checks (Open checks lists what those "
+            "found).",
         )
         refused(self, cs("build", self.d, "--judgment", jp, "--verified", out, "--out", out), "no claims.json")
+
+    def test_every_field_with_marks_gives_claims_and_their_verdicts(self):
+        """Marks in a caption's and a graphic's text and in the report become claims too; one the verifier could not
+        tell goes out uncertain there as in prose."""
+        j = judgment("Bars stand still.", *self.ids)
+        j["captions"][0]["semantic"] = "the {spoken words|seen:moves}"
+        j["graphics"][0]["semantic"] = "a {marker|seen:shot_03}"
+        j["objects"] = [{"id": "block", "semantic": "a {red block|?}", "description": "{square|seen:shot_03}"}]
+        j["report"]["why_it_holds"] = "{It changes every two seconds|inferred:cut:1,cut:2}."
+        jp = self.write("verify fields", j)
+        v = os.path.join(clips.WORK, "verify fields")
+        ok(self, cs("verify", self.d, "--judgment", jp, "--out", v))
+        claims = json.loads(read(os.path.join(v, "claims.json")))
+        marked = [(c["where"], c["text"]) for c in claims if c["source"]]
+        self.assertEqual(
+            marked,
+            [
+                ("caption caption_vs1", "spoken words"),
+                ("graphic red_box semantic", "marker"),
+                ("object block", "square"),
+                ("object block semantic", "red block"),
+                ("report why_it_holds", "It changes every two seconds"),
+            ],
+        )
+        cid = {w: c["claim"] for c in claims for w in [(c["where"], c["text"])]}
+        with open(os.path.join(v, "answers.json"), "w", encoding="utf-8") as f:
+            json.dump(
+                [
+                    {"claim": cid[("caption caption_vs1", "spoken words")], "verdict": "cannot_tell", "saw": "small"},
+                    {"claim": cid[("report why_it_holds", "It changes every two seconds")], "verdict": "cannot_tell"},
+                    {"claim": cid[("object block semantic", "red block")], "verdict": "confirmed"},
+                ],
+                f,
+            )
+        out = os.path.join(clips.WORK, "verify fields out")
+        ok(self, cs("build", self.d, "--judgment", jp, "--verified", v, "--out", out))
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        ents = {e["id"]: e for e in A["scene_entities"]}
+        self.assertIn(sources.COULD_NOT_TELL + "spoken words", ents["caption_vs1"]["_notes"])
+        self.assertNotIn("_notes", ents["block"])  # its {red block|?} the verifier confirmed
+        self.assertEqual(
+            A["_local"]["report_uncertain"],
+            ["why it holds: " + sources.COULD_NOT_TELL + "It changes every two seconds"],
+        )
+        md = read(os.path.join(out, "riffsheet.md"))
+        unc = md[md.index("## Marked uncertain") :]
+        self.assertIn("the caption “HELLO WORLD”: " + sources.COULD_NOT_TELL + "spoken words", unc)
+        self.assertIn("why it holds: " + sources.COULD_NOT_TELL + "It changes every two seconds", unc)
 
 
 if __name__ == "__main__":

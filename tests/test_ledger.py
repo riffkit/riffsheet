@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skills", "riffsheet", "scripts")
 )
-from riffsheet_lib import build, coverage, ledger, sources  # noqa: E402
+from riffsheet_lib import build, coverage, ledger, sound, sources, track  # noqa: E402
 
 FRAME = 1 / 30
 
@@ -127,6 +127,92 @@ class Items(unittest.TestCase):
         loud = {f"loud:{k}": {} for k in range(1, 12)}
         self.assertEqual(coverage.expand("loud:9-11", loud), ["loud:9", "loud:10", "loud:11"])
         self.assertEqual(coverage.expand("loud:1-1", loud), ["loud:1"])
+
+
+class MeasuredValues(unittest.TestCase):
+    """A sound window's and a movement's numbers ride on their ledger items, so a statement citing one as measured
+    is checked against them."""
+
+    def test_sound_and_move_items_carry_their_numbers(self):
+        w = {"id": "sound:2", "kind": "pause", "from": 2.63, "to": 2.97, "bed_db": -21.2, "continuous": True,
+             "pitch_stability": 1.0, "harmonic_ratio": None, "transient": [{"t": 2.8, "rise_db": 18.5}],
+             "unresolved": {"harmonic_ratio": "too short"}}  # fmt: skip
+        values = sound.window_values(w)
+        self.assertEqual(
+            ledger.item("sound:2", "sound", (2.63, 2.97), "pause", values)["values"],
+            {"bed_db": -21.2, "pitch_stability": 1.0, "sharp hits": 1, "hit 1 at": 2.8, "hit 1 rise_db": 18.5},
+        )  # the harmonic ratio was not measured: no value
+        rec = {
+            "segments": [
+                {"kind": "absent", "from": 0.2, "to": 0.3, "frames": 4},
+                {"kind": "enter", "from": 0.333, "to": 0.533, "frames": 6, "id": "move:pop:1"},
+                {"kind": "hold", "from": 0.533, "to": 1.0, "frames": 15},
+                {"kind": "exit", "from": 1.0, "to": 1.1, "frames": 3, "id": "move:pop:2"},
+            ],
+            "enter": {"enter_style": "pop", "enter_dx": 0.0, "enter_dy": 0.05, "enter_scale": 0.5,
+                      "enter_opacity": 1.0, "enter_dur": 0.2, "enter_ease": [0.3, 0.0, 0.2, 1.0]},
+        }  # fmt: skip
+        enter = ledger.item("move:pop:1", "move", (0.333, 0.533), "pop", track.move_values(rec, rec["segments"][1]))
+        self.assertEqual(
+            enter["values"],
+            {"frames": 6, "duration": 0.2, "enter_dx": 0.0, "enter_dy": 0.05, "enter_scale": 0.5,
+             "enter_opacity": 1.0, "enter_dur": 0.2},
+        )  # fmt: skip
+        self.assertEqual(track.move_values(rec, rec["segments"][3]), {"frames": 3, "duration": 0.1})  # no exit keys
+        sw = ledger.item("sound:2", "sound", (2.63, 2.97), "pause", values)
+        items = {it["id"]: it for it in (sw, enter)}
+        src = sources.Sources("", {}, items, lambda it: coverage.item_values("", it, None, []), {}, {}, False, FRAME)
+
+        def numbers_check(text, window=(0.0, 4.0)):
+            src.take(text, list(window), "here", [])
+            return src.marks[-1]["checks"]["numbers agree"]["state"]
+
+        self.assertEqual(numbers_check("{the bed stays at -21 dB|measured:sound:2}"), "passed")
+        self.assertEqual(numbers_check("{the bed stays at -30 dB|measured:sound:2}"), "failed")
+        self.assertEqual(numbers_check("{a sharp hit at 2.8 s|measured:sound:2}"), "passed")
+        self.assertEqual(numbers_check("{it grows from 0.5 of its size over 6 frames|measured:move:pop:1}"), "passed")
+        self.assertEqual(numbers_check("{it grows over 8 frames|measured:move:pop:1}"), "failed")
+
+
+class Claims(unittest.TestCase):
+    """The statements a verifier is given are recorded where build takes the marks out, with the verdict that
+    decides how each goes out."""
+
+    class Said:
+        def __init__(self, verdicts):
+            self.verdicts = verdicts
+
+        def verdict(self, c):
+            return self.verdicts.get(c["text"], ("unchecked", "", "no answer"))
+
+    def take(self, verdicts=None):
+        src = sources.Sources("", {}, {}, lambda it: [], {}, {}, False, FRAME, answers=self.Said(verdicts or {}))
+        unc = []
+        src.take(
+            "A {red|?} mug. It {sits|?} on a table. {Steam rises|own:a slowed copy}. The end.", [2.0, 4.0], "here",
+            unc, prose=True,
+        )  # fmt: skip
+        return src, unc
+
+    def test_verdicts(self):
+        src, unc = self.take()
+        self.assertEqual(
+            [(c["claim"], c["text"], c["source"], c["time"]) for c in src.claims],
+            [("c1", "red", "?", [2.0, 4.0]), ("c2", "sits", "?", [2.0, 4.0]),
+             ("c3", "Steam rises", "own:a slowed copy", [2.0, 4.0]), ("c4", "The end.", None, [2.0, 4.0])],
+        )  # fmt: skip
+        self.assertEqual(unc, [sources.MARKED_UNCERTAIN + "red", sources.MARKED_UNCERTAIN + "sits"])
+        said = {
+            "red": ("confirmed", "", ""),  # a {words|?} the verifier confirmed: no uncertain note
+            "sits": ("cannot_tell", "too small", ""),  # one note, the agent's
+            "Steam rises": ("cannot_tell", "no steam in the frames", ""),
+            "The end.": ("refuted", "a card that says More", ""),
+        }
+        src, unc = self.take(said)
+        self.assertEqual(unc, [sources.MARKED_UNCERTAIN + "sits", sources.COULD_NOT_TELL + "Steam rises"])
+        self.assertEqual(
+            src.refuted, ["REFUTED by the verifier, here: 'The end.': it saw instead: a card that says More"]
+        )
 
 
 class Numbers(unittest.TestCase):

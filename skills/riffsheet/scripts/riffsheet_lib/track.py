@@ -20,6 +20,7 @@ import statistics
 
 from . import ledger
 from .constants import HOLD_T
+from .details import view_name
 from .media import extract_cells, run, select_graph
 from .scandir import frames_between, load_dir, nearest_frame, parse_box, record_followup, scratch_dir
 from .sheets import cell_dims, compose, report_images
@@ -1547,6 +1548,17 @@ def seg_line(s, whole=False):
     return line
 
 
+def move_values(rec, s):
+    """The numbers of one movement by name, for a statement that cites it as measured: its frames (steps from its
+    start to its end) and duration in seconds, and for an entrance or exit the keys a caption or graphic takes
+    (enter_*, exit_*; enter_ease and exit_ease are curves, not numbers)."""
+    out = {"frames": s.get("frames"), "duration": round(s["to"] - s["from"], 3)}
+    first = next((x for x in rec["segments"] if x["kind"] == s["kind"]), None)
+    if s["kind"] in ("enter", "exit") and first is s:  # the keys are the first entrance's (exit's): Cut.keys
+        out.update(rec.get(s["kind"]) or {})
+    return out
+
+
 def cmd_track(a):
     d = os.path.abspath(a.dir)
     idx, pts, _ = load_dir(d)
@@ -1588,7 +1600,7 @@ def cmd_track(a):
             summary = f"{name}: " + seg_line(s)
             if any(u["from"] <= s["to"] and s["from"] <= u["to"] for u in rec["unresolved"]):
                 summary += f"; partly unresolved (look/{name}.json says why)"
-            items.append(ledger.item(s["id"], "move", (s["from"], s["to"]), summary))
+            items.append(ledger.item(s["id"], "move", (s["from"], s["to"]), summary, move_values(rec, s)))
     ledger.add(d, items, prefix=f"move:{name}:")
     record_followup(
         d,
@@ -1626,4 +1638,4 @@ def print_track(rec, imgs, d, ref_given):
         f"  saved as look/{rec['name']}.json (every frame: present, dx, dy, scale, rot, opacity, color, residual); "
         f"the fitted box on each frame of each movement, to check by eye:"
     )
-    report_images(imgs, d)
+    report_images(imgs, d, [f"{{words|seen:{view_name(im['path'])}}}" for im in imgs])

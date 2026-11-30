@@ -27,10 +27,16 @@ def load(scan_dir):
     return read_json(path, "ledger") if os.path.exists(path) else []
 
 
-def item(id_, kind, time, summary):
-    """One ledger item: its id, its kind, its time range in seconds [a, b] and a one-line summary."""
+def item(id_, kind, time, summary, values=None):
+    """One ledger item: its id, its kind, its time range in seconds [a, b] and a one-line summary; `values`, the
+    numbers it measured by name, which a statement citing it as measured is checked against (the numbers left out:
+    a value not measured, or not a number)."""
     a, b = time
-    return {"id": id_, "kind": kind, "time": [round(float(a), 3), round(float(b), 3)], "summary": summary}
+    out = {"id": id_, "kind": kind, "time": [round(float(a), 3), round(float(b), 3)], "summary": summary}
+    nums = {k: v for k, v in (values or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    if nums:
+        out["values"] = nums
+    return out
 
 
 def replace(scan_dir, items):

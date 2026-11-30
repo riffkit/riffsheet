@@ -120,9 +120,9 @@ class Build(unittest.TestCase):
             x.pop("followups", None)
         self.assertEqual(a, b)
         base = [it["id"] for it in json.loads(read(os.path.join(d2, "ledger.json")))]
-        self.assertEqual(base, ["cut:1", "cut:2", "line:L0"])
+        self.assertEqual(base, ["cut:1", "cut:2", "line:L0"] + [f"sound:{k}" for k in range(1, 6)])
         here = [it["id"] for it in json.loads(read(os.path.join(self.d, "ledger.json")))]
-        self.assertEqual(here[:3], base)  # what the follow-up commands added comes after
+        self.assertEqual(here[: len(base)], base)  # what the follow-up commands added comes after
         for root, _, files in os.walk(d2):
             for f in files:
                 if f.endswith((".jpg", ".json")) and f not in ("index.json", "ledger.json"):
@@ -520,10 +520,10 @@ class Ledger(MainClipCase):
             states = json.loads(read(os.path.join(d, "look", "cap.json")))["states"]
             return [f"state:cap:{st['id']}" for st in states if not st.get("empty")]
 
-        base = ["cut:1", "cut:2", "line:L0"]
+        base = ["cut:1", "cut:2", "line:L0"] + [f"sound:{k}" for k in range(1, 6)]  # sound: a pause or words each
         self.assertEqual(ids(), base)
         self.assertIn(
-            "LEDGER (ledger.json): 3 measured item(s) the analysis accounts for (2 cut, 1 line)",
+            "LEDGER (ledger.json): 8 measured item(s) the analysis accounts for (2 cut, 1 line, 5 sound)",
             read(os.path.join(d, "summary.txt")),
         )
         ok(self, cs("text", d, "--box", "0.05,0.75,0.95,0.88", "--name", "cap"))
@@ -595,8 +595,9 @@ class TimedReport(MainClipCase):
         md = read(os.path.join(out, "riffsheet.md"))
         self.assertEqual(
             md.splitlines()[2],
-            "**Verification.** Did not run: no independent check of the statements was made. The statements below "
-            "are the agent's, checked only by the tool's own checks (Open checks lists what those found).",
+            "**Verification.** Did not run: none of its 4 statements was given to an independent verifier. The "
+            "statements below are the agent's, checked only by the tool's own checks (Open checks lists what those "
+            "found).",
         )
         self.assertIn("## Spoken lines\n\n- 00:02.30–00:03.40 (voiceover): “hello world”", md)
         self.assertIn(
