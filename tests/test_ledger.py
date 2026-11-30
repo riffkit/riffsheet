@@ -318,7 +318,7 @@ class Directions(unittest.TestCase):
         )
 
     def test_camera_values_carry_their_direction(self):
-        from riffsheet_lib import camera
+        from riffsheet_lib import camera, framing
 
         got = {name: (k, v) for k, name, v, *_ in camera.camera_values(self.CAM)}
         self.assertEqual(got["pulled out over the shot"], ("scale", 1.25))
@@ -340,13 +340,11 @@ class Directions(unittest.TestCase):
         self.assertEqual(agree("1.25x"), "pulled out over the shot")  # its name says out, whatever the words say
         self.assertEqual(agree("-0.05"), "picture shift y (down +)")  # a signed number agrees only with its sign
         self.assertEqual(agree("0.8x"), "scale (over 1: larger)")
-        framing = {name: v for _, name, v, *_ in camera.framing_values(
+        fr = {name: v for _, name, v, *_ in framing.framing_values(
             {"same_framing": True, "change": "pulled out", "scale": 0.64, "crop": [0.1, 0.1, 0.74, 0.74],
              "offset": [-0.08, 0.02], "turn": 0.0})}  # fmt: skip
-        self.assertEqual(framing["pulled out"], 1.562)
-        self.assertEqual(
-            (framing["offset left"], framing["offset down"], framing["offset x (right +)"]), (0.08, 0.02, -0.08)
-        )
+        self.assertEqual(fr["pulled out"], 1.562)
+        self.assertEqual((fr["offset left"], fr["offset down"], fr["offset x (right +)"]), (0.08, 0.02, -0.08))
         self.assertEqual(agree("0.1"), "pan left")  # no sign: only an amount named by its direction
         self.assertEqual(agree("+0.1"), "picture shift x (right +)")  # a sign: only a signed amount
         self.assertIsNone(agree("-0.10"))  # written to a hundredth: not the y shift -0.05

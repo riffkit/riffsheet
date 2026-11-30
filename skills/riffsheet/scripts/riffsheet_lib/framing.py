@@ -1,0 +1,331 @@
+"""The framing at each shot change: whether the picture after is the picture before shown larger (a crop of it: the
+same framing pushed in), shown smaller (pulled out) or at its own size, or another picture. Both ways round are
+fitted: the frame after as a crop of the frame before, and the frame before as a crop of the frame after; where the
+whole picture's fit finds another picture, the parts that stay in place are tested on their own.
+"""
+
+import math
+
+from .camfit import (
+    BLOCK_MIN_PX,
+    BLOCKS_MIN,
+    CUT_EDGE_STEP,
+    CUT_SPREAD_STEP,
+    Picture,
+    _ncc,
+    _placed,
+    _sample,
+    agreement,
+    best_crop,
+    blocks_across,
+    center,
+    inverse,
+    pyramid,
+    spread_points,
+)
+from .constants import HOLD_T
+
+SCALE_SAME = 0.03  # a scale this close to 1 (log) is no push in or pull out
+FIT_FLOOR = 0.7  # agreement under which the two pictures are taken as different without the closer test
+LINE_REACH = 3  # the closer test: each block is matched within this many pixels of where the fit places it ...
+LINE_MATCH = 0.9  # ... it counts when it matches there this well ...
+LINE_SHARP = 0.3  # ... and matches this much worse LINE_REACH pixels away (its detail pins its place) ...
+LINE_TOL = 0.35  # ... and lines up when one similarity places it to within this many pixels (of CUT_PX)
+LINE_MIN = 5  # the same framing lines up at least this many blocks (any similarity fits two exactly) ...
+LINE_MARGIN = 3  # ... and this many more than the same test lines up against the frame turned upside down
+PLACE_BLOCKS = (8, 14)  # the parts in place (in_place) are tested on blocks this many along the short side and the
+# long side: a person in the middle of a 4 x 6 grid leaves few blocks of the background without part of the person
+PLACE_ROWS = 5  # ... and line up in at least this many rows of blocks: a caption, a bar or a logo drawn over two
+# other pictures holds in place too, in one row or two (on real clips: 1 to 4 rows, against 7 to 14 for the same
+# framing with a new outfit or a jump cut)
+
+
+# ----------------------------------------------------------------------------- crops
+def held(a, b):
+    """1 where two frames hold within HOLD_T (a caption or logo over both, flat areas). A picture shown at
+    another size holds nowhere but by chance, so a crop's fit leaves these pixels out."""
+    tab = bytes(1 if d <= HOLD_T else 0 for d in range(256))
+    return bytes(tab[abs(x - y)] for x, y in zip(a, b))
+
+
+def upside_down(img, w, h):
+    return b"".join(img[(h - 1 - y) * w : (h - y) * w] for y in range(h))
+
+
+def lined_up(img, w, h, PH, state, skip=None):
+    """The closer test of a fit: each block with sharp detail (it matches the frame at least LINE_MATCH within
+    LINE_REACH pixels of where the fit places it, and LINE_SHARP worse that far away) is placed to a tenth of a
+    pixel; the largest set of them one similarity places to within LINE_TOL pixels. Returns (that set's blocks, how
+    many blocks have sharp detail, and how far that set lies on average from where the fit placed it, in pixels)."""
+    blocks = {}
+    for X, Y, b, e in _placed(PH, state):
+        blocks.setdefault(b, []).append((X, Y, e))
+    D = {}
+    sharp = 0
+    for b, pts in blocks.items():
+        if len(pts) < BLOCK_MIN_PX:
+            continue
+        grid = {}
+        for dy in range(-LINE_REACH, LINE_REACH + 1):
+            for dx in range(-LINE_REACH, LINE_REACH + 1):
+                n = 0
+                se = sv = see = sev = svv = 0.0
+                for X, Y, e in pts:
+                    v = _sample(img, w, h, X + dx, Y + dy, skip)
+                    if v is None:
+                        continue
+                    n += 1
+                    se += e
+                    sv += v
+                    see += e * e
+                    sev += e * v
+                    svv += v * v
+                if n >= BLOCK_MIN_PX:
+                    grid[(dx, dy)] = _ncc(n, se, sv, see, sev, svv)
+        if (0, 0) not in grid:
+            continue
+        best = max(grid, key=grid.get)
+        sim = grid[best]
+        far = min((v for (dx, dy), v in grid.items() if max(abs(dx), abs(dy)) == LINE_REACH), default=sim)
+        if sim < LINE_MATCH or sim - far < LINE_SHARP or LINE_REACH in (abs(best[0]), abs(best[1])):
+            continue
+        sharp += 1
+        dx = best[0] + _peak(grid.get((best[0] - 1, best[1]), sim), sim, grid.get((best[0] + 1, best[1]), sim))
+        dy = best[1] + _peak(grid.get((best[0], best[1] - 1), sim), sim, grid.get((best[0], best[1] + 1), sim))
+        mx = sum(p[0] for p in pts) / len(pts)
+        my = sum(p[1] for p in pts) / len(pts)
+        D[b] = ((mx, my), (dx, dy))
+    inl = consensus(D, LINE_TOL)
+    off = tuple(sum(D[b][1][c] for b in inl) / len(inl) for c in (0, 1)) if inl else (0.0, 0.0)
+    return inl, sharp, off
+
+
+def _peak(m, z, p):
+    """Where a parabola through three values one apart (minus, middle, plus) peaks, from the middle."""
+    den = m - 2 * z + p
+    return 0.0 if den >= 0 else 0.5 * (m - p) / den
+
+
+def consensus(D, tol):
+    """The largest set of blocks whose displacements D one small similarity (scale, turn, shift) explains to
+    within `tol` pixels: each pair of blocks proposes one, and the one most blocks agree with is refitted on them."""
+    keys = list(D)
+    if len(keys) < 2:
+        return keys
+
+    def solve(use):
+        n = len(use)
+        cx = sum(D[b][0][0] for b in use) / n
+        cy = sum(D[b][0][1] for b in use) / n
+        ss = sxx = sxy = sdx = sdy = 0.0
+        for b in use:
+            (x, y), (dx, dy) = D[b]
+            u, v = x - cx, y - cy
+            ss += u * u + v * v
+            sxx += u * dx + v * dy
+            sxy += u * dy - v * dx
+            sdx += dx
+            sdy += dy
+        a = sxx / ss if ss > 1e-9 else 0.0
+        bb = sxy / ss if ss > 1e-9 else 0.0
+        tx, ty = sdx / n, sdy / n
+
+        def res(k):
+            (x, y), (dx, dy) = D[k]
+            u, v = x - cx, y - cy
+            return math.hypot(dx - (a * u - bb * v + tx), dy - (bb * u + a * v + ty))
+
+        return [k for k in keys if res(k) <= tol]
+
+    best = []
+    for i in range(len(keys)):
+        for j in range(i + 1, len(keys)):
+            inl = solve([keys[i], keys[j]])
+            if len(inl) > len(best):
+                best = inl
+    while True:
+        inl = solve(best)
+        if len(inl) <= len(best):
+            return best
+        best = inl
+
+
+def framing(before, after, sizes):
+    """Whether the frame after a shot change shows the frame before's picture shown larger (the after a crop of
+    the before: pushed in), smaller (pulled out) or at its own size, or another picture. `before`, `after`: the
+    two frames at the cut sizes (a list by level). The whole picture is fitted (fitted_framing); where that finds
+    another picture, the parts that stay in place are tested on their own (in_place). Returns the record."""
+    rec = fitted_framing(before, after, sizes)
+    return in_place(before, after, sizes, rec) if rec["same_framing"] is False else rec
+
+
+def in_place(before, after, sizes, rec):
+    """The same framing at its own size where much of the picture changes (a new outfit on the same person in the
+    same place, the light changed): the whole-picture fit's agreement falls with what changed, so the parts that stay
+    in place are tested alone, on smaller blocks (PLACE_BLOCKS) so most show either what stays or what changed. The
+    frame after's blocks with sharp detail are looked for where they were in the frame before (lined_up with no
+    motion), and the test is made against the frame turned upside down. The same framing when LINE_MIN or more line
+    up, LINE_MARGIN more than by chance, in PLACE_ROWS rows of blocks or more; `rec` (the fitted test's record) then
+    gives way to it, else it gains the reason."""
+    W0, H0 = sizes[0]
+    anchor = center(sizes[0])
+    PH = spread_points(after[:1], sizes[:1], anchor, CUT_SPREAD_STEP, None, PLACE_BLOCKS)
+    still = (1.0, 0.0) + anchor
+    inl, sharp, (dx, dy) = lined_up(before[0], W0, H0, PH, still)
+    n, across = len(inl), blocks_across(W0, H0, PLACE_BLOCKS)[0]
+    test = {"lined_up": n, "sharp_blocks": sharp, "rows": len({b // across for b in inl})}
+    if n >= LINE_MIN:
+        test["chance"] = len(lined_up(upside_down(before[0], W0, H0), W0, H0, PH, still)[0])
+    if n < LINE_MIN or n < test["chance"] + LINE_MARGIN or test["rows"] < PLACE_ROWS:
+        why = f"in place, {n} of its {sharp} blocks with sharp detail line up, in {test['rows']} row(s) of blocks"
+        why += f", and {test['chance']} against the frame turned upside down" if "chance" in test else ""
+        return dict(rec, in_place=test, why=f"{rec['why']}; {why}")
+    # the frame after's blocks lie (dx, dy) from where they were in the frame before: the frame before's picture lies
+    # the other way in the frame after
+    cx, cy = 0.5 - dx / W0, 0.5 - dy / H0
+    return {
+        "agreement": rec["agreement"],
+        "blocks": rec["blocks"],
+        "same_framing": True,
+        "change": "same size",
+        "scale": 1.0,
+        "crop": [round(v, 4) for v in (cx - 0.5, cy - 0.5, cx + 0.5, cy + 0.5)],
+        "offset": [round(cx - 0.5, 4), round(cy - 0.5, 4)],
+        "turn": 0.0,
+        "in_place": test,
+    }
+
+
+def fitted_framing(before, after, sizes):
+    """framing() by a fit of the whole picture: the frame after as a crop of the frame before, the frame before as
+    a crop of the frame after, and the two at the same size; the best fit, when it agrees (FIT_FLOOR), has the
+    closer test (lined_up) against the frame turned upside down."""
+    W0, H0 = sizes[0]
+    sk = [held(before[lv], after[lv]) for lv in range(len(sizes))]
+    tries = []
+    for way, ref_imgs, oth in (("in", after, before), ("out", before, after)):
+        ref = Picture(ref_imgs, sizes, sk, CUT_EDGE_STEP, CUT_SPREAD_STEP, 3)
+        a, nb, st = best_crop(ref, oth, sk)
+        tries.append((a, nb, st, way, ref, oth, sk))
+    # at its own size (a jump cut): nothing left out, the pixels that hold are the evidence
+    ref = Picture(after, sizes, None, CUT_EDGE_STEP, CUT_SPREAD_STEP, 3)
+    st = pyramid(before, sizes, ref.P, (1.0, 0.0) + ref.anchor, len(sizes) - 2)[0]
+    if abs(math.log(st[0])) < SCALE_SAME:
+        a, nb = agreement(before[0], W0, H0, ref.PH, st)
+        tries.append((a, nb, st, "same", ref, before, None))
+    a, nb, st, way, ref, oth, skips = max(tries, key=lambda x: x[0])
+    rec = {"agreement": round(a, 2), "blocks": nb}
+    if nb < BLOCKS_MIN:
+        return dict(rec, same_framing=None, why=f"only {nb} block(s) of the picture have detail to compare")
+    if a < FIT_FLOOR:
+        return dict(rec, same_framing=False, why=f"the best fit's agreement is {a:.2f}, under {FIT_FLOOR}")
+    skip0 = skips[0] if skips else None
+    inl, sharp, _ = lined_up(oth[0], W0, H0, ref.PH, st, skip0)
+    n = len(inl)
+    rec.update(lined_up=n, sharp_blocks=sharp)
+    if n < LINE_MIN:
+        return dict(
+            rec,
+            same_framing=False,
+            why=f"{n} of its {sharp} blocks with sharp detail line up under one similarity; the same framing lines "
+            f"up {LINE_MIN} or more",
+        )
+    # the same test against the frame turned upside down: a different picture with the same detail
+    flipped = [upside_down(oth[lv], *sizes[lv]) for lv in range(len(sizes))]
+    fsk = [upside_down(skips[lv], *sizes[lv]) for lv in range(len(sizes))] if skips else None
+    if way == "same":
+        st0 = pyramid(flipped, sizes, ref.P, (1.0, 0.0) + ref.anchor, len(sizes) - 2)[0]
+    else:
+        st0 = best_crop(ref, flipped, fsk)[2]
+    chance = len(lined_up(flipped[0], W0, H0, ref.PH, st0, fsk[0] if fsk else None)[0])
+    rec["chance"] = chance
+    if n < chance + LINE_MARGIN:
+        return dict(
+            rec,
+            same_framing=False,
+            why=f"{n} blocks line up, and {chance} line up against the frame turned upside down",
+        )
+    s = st[0]
+    if abs(math.log(s)) < SCALE_SAME:
+        way = "same"
+    if way == "in":  # the fit placed the frame after (the crop) in the frame before
+        size, cx, cy = s, (st[2] + 0.5) / W0, (st[3] + 0.5) / H0
+    elif way == "out":  # ... the frame before (the crop) in the frame after
+        size, cx, cy = s, (st[2] + 0.5) / W0, (st[3] + 0.5) / H0
+    else:  # where the frame before's picture lies in the frame after, at its own size
+        st_inv = inverse(st, ref.anchor) if ref.imgs is after else st
+        size, cx, cy = 1.0, (st_inv[2] + 0.5) / W0, (st_inv[3] + 0.5) / H0
+    rec.update(
+        same_framing=True,
+        change={"in": "pushed in", "out": "pulled out", "same": "same size"}[way],
+        # the picture after's size against the picture before's
+        scale=round(1 / s if way == "in" else s if way == "out" else 1.0, 3),
+        # the tighter picture's box in the wider frame (the frame before when pushed in, the frame after when
+        # pulled out); at the same size, where the frame before's picture lies in the frame after
+        crop=[round(v, 4) for v in (cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2)],
+        offset=[round(cx - 0.5, 4), round(cy - 0.5, 4)],
+        turn=round(math.degrees(st[1]), 2),
+    )
+    return rec
+
+
+def framing_words(rec):
+    """A shot change's framing, in a few words for the SHOTS line."""
+    if not rec:
+        return ""
+    if rec.get("same_framing") is None:
+        return "framing not measured: " + rec.get("why", "")
+    if not rec["same_framing"]:
+        return "another picture"
+    if rec.get("in_place"):
+        n = rec["in_place"]["lined_up"]
+        return f"same framing, same size, {n} blocks in place while much of the picture changed"
+    if rec["change"] == "same size":
+        return "same framing, same size"
+    return f"same framing {rec['change']} {max(rec['scale'], 1 / rec['scale']):.2f}x"
+
+
+def zoom_values(name, s, words=("push in", "pull out")):
+    """A change of size as two values: the scale itself (over 1: larger) and how many times larger or smaller,
+    named by its direction (`push in` 1.56x, `pull out` 1.56x), so a number given with the wrong direction is
+    told by the name it agrees with."""
+    way = words[0] if s > 1 else words[1]
+    return [("scale", f"{name}scale (over 1: larger)", s), ("scale", f"{name}{way}", round(max(s, 1 / s), 3))]
+
+
+def shift_values(name, dx, dy, camera=True, axes="xy"):
+    """The picture's shift as values: signed (right and down positive) and, as the words give it, each amount named
+    by its direction: the camera's way (the picture moving left is a pan right, moving down a tilt up), or the
+    offset's own (right, left, down, up) when `camera` is False; only along `axes` (x across, y down). Each carries
+    its way (ledger.WAYS): a number written with a sign is compared only with the signed ones, one without only
+    with the named ones."""
+    if camera:
+        side, vert = ("pan right" if dx < 0 else "pan left"), ("tilt up" if dy > 0 else "tilt down")
+    else:
+        side, vert = ("right" if dx >= 0 else "left"), ("down" if dy >= 0 else "up")
+    signed = [
+        ("share", f"{name}picture shift x (right +)" if camera else f"{name}x (right +)", dx, "signed"),
+        ("share", f"{name}picture shift y (down +)" if camera else f"{name}y (down +)", dy, "signed"),
+    ]
+    named = [("share", f"{name}{side}", abs(dx), "named"), ("share", f"{name}{vert}", abs(dy), "named")]
+    return [v for v, ax in zip(signed + named, "xyxy") if ax in axes]
+
+
+def framing_values(rec):
+    """A shot change's framing as (kind, name, value), for its ledger item: whether it is the same framing, the
+    picture after's scale against the picture before's with how many times larger or smaller named by its
+    direction (`pushed in` 1.56, `pulled out` 1.56, `same size` 1), the crop box and its offset from the frame's
+    middle (signed, and each amount named by its direction); found by the parts in place, how many blocks are; not
+    measured for too few blocks with detail, how many there are."""
+    if not rec or rec.get("same_framing") is None:
+        return [("count", "blocks with detail", rec["blocks"])] if rec and "blocks" in rec else []
+    out = [("count", "same framing", 1 if rec["same_framing"] else 0)]
+    if rec["same_framing"] and rec.get("in_place"):
+        out.append(("count", "blocks in place", rec["in_place"]["lined_up"]))
+    if rec["same_framing"]:
+        s = rec["scale"]
+        out.append(("scale", "scale (the picture after against before; over 1: pushed in)", s))
+        out.append(("scale", rec["change"], round(max(s, 1 / s), 3)))
+        out += [("share", name, v) for name, v in zip(("crop x0", "crop y0", "crop x1", "crop y1"), rec["crop"])]
+        out += shift_values("offset ", *rec["offset"], camera=False)
+    return out

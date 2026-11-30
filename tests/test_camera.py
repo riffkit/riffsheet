@@ -19,7 +19,7 @@ subject and brighter light, two other pictures under one caption, and a split sc
 (states3, make_camera3_clip): a pan under a band of held words, a pan behind a still rectangle drawn on the screen
 (all along, and for its first second only), and a held picture with a flat band over its top.
 
-The thresholds these clips check (camera.LINE_MIN, SHAKE, MOVE_MIN, PLACE_ROWS) also hold on real clips: on a
+The thresholds these clips check (framing.LINE_MIN, PLACE_ROWS, camera.SHAKE, MOVE_MIN) also hold on real clips: on a
 talking-head video cut from one wide take, every punch-in and punch-out lines up 6 to 15 blocks against 0 for the
 picture turned upside down, while the cuts between handheld takes of one object line up 3 at most; at a cut to a new
 outfit in one framing, or a jump cut, the parts in place line up in 7 to 14 rows of blocks, at cuts to other pictures
@@ -43,6 +43,7 @@ sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib.camera  # noqa: E402
 import riffsheet_lib.coverage  # noqa: E402
 import riffsheet_lib.details  # noqa: E402
+import riffsheet_lib.framing  # noqa: E402
 import riffsheet_lib.ledger  # noqa: E402
 import riffsheet_lib.sources  # noqa: E402
 
@@ -376,7 +377,7 @@ class Framing(unittest.TestCase):
         self.assertLessEqual(abs(rec["scale"] - TRUTH[44]["cw"] / TRUTH[45]["cw"]), SCALE, rec)
         for got, want in zip(rec["crop"], self.box(45, 44)):
             self.assertLessEqual(abs(got - want), BOX, rec)
-        self.assertGreaterEqual(rec["lined_up"], riffsheet_lib.camera.LINE_MIN)
+        self.assertGreaterEqual(rec["lined_up"], riffsheet_lib.framing.LINE_MIN)
 
     def test_pulled_out(self):
         rec = cut_at(self.ix, 90)["framing"]
@@ -629,8 +630,8 @@ class Evidence(unittest.TestCase):
         rec = cut_at(self.ix, 360)["framing"]
         self.assertTrue(rec["same_framing"], rec)
         self.assertEqual(rec["change"], "same size")
-        self.assertLess(rec["agreement"], riffsheet_lib.camera.FIT_FLOOR, rec)
-        self.assertGreaterEqual(rec["in_place"]["lined_up"], riffsheet_lib.camera.LINE_MIN, rec)
+        self.assertLess(rec["agreement"], riffsheet_lib.framing.FIT_FLOOR, rec)
+        self.assertGreaterEqual(rec["in_place"]["lined_up"], riffsheet_lib.framing.LINE_MIN, rec)
         for v in rec["offset"]:
             self.assertLessEqual(abs(v), BOX, rec)
         with open(os.path.join(self.d, "summary.txt"), encoding="utf-8") as f:
@@ -641,8 +642,8 @@ class Evidence(unittest.TestCase):
         # the caption's band lines up in place, in a few rows of blocks: not the same framing
         rec = cut_at(self.ix, 480)["framing"]
         self.assertIs(rec["same_framing"], False, rec)
-        self.assertGreaterEqual(rec["in_place"]["lined_up"], riffsheet_lib.camera.LINE_MIN, rec)
-        self.assertLess(rec["in_place"]["rows"], riffsheet_lib.camera.PLACE_ROWS, rec)
+        self.assertGreaterEqual(rec["in_place"]["lined_up"], riffsheet_lib.framing.LINE_MIN, rec)
+        self.assertLess(rec["in_place"]["rows"], riffsheet_lib.framing.PLACE_ROWS, rec)
 
     def test_other_pictures_stay_other(self):
         for f in (90, 180, 270, 450, 510):

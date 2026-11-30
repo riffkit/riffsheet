@@ -14,7 +14,8 @@ import os
 import re
 import statistics
 
-from .camera import camera_values, camera_words, framing_values, framing_words
+from .camera import camera_values, camera_words
+from .framing import framing_values, framing_words
 from .ledger import item as _ledger_item
 from .picture import FLASHES
 from .transcript import join_words
@@ -41,7 +42,7 @@ def scan_items(ix):
     changes (shot changes by how they come in, flashes and dips, each kind numbered from 1 in time order), the
     transcriber's lines (`line:LN`, N as on the build sheet), the loudness events SOUND lists (`loud:N`), the
     split layouts (`split:N`), the drawn elements scan offers (`graphic:Gn`) and each shot's camera (`camera:Sn`).
-    A shot change's item holds its framing (camera.framing_values) and a camera item the shot's camera
+    A shot change's item holds its framing (framing.framing_values) and a camera item the shot's camera
     (camera.camera_values) as values."""
     out, n = [], {}
     shot_at = {(sh.get("frames") or [None])[0]: sh for sh in ix["shots"][1:]}

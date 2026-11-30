@@ -18,23 +18,12 @@ from .audio import (
     sound_at_picture,
     sound_at_summary,
 )
-from .camera import (
-    HOLD_S,
-    LINE_MARGIN,
-    LINE_MIN,
-    MOVE_MIN,
-    PLACE_ROWS,
-    SHAKE,
-    TURN,
-    Background,
-    camera_words,
-    framing_words,
-    measure_camera,
-)
+from .camera import HOLD_S, MOVE_MIN, SHAKE, TURN, camera_words, measure_camera
 from .capabilities import STAGE_RECORDS, stage_lines, stages_of, untested_lines
 from .constants import LONG_VIDEO_S, REGION_SETTLE_MIN
 from .coverage import scan_items
 from .elements import element_candidates, element_line, element_record, find_panes
+from .framing import LINE_MARGIN, LINE_MIN, PLACE_ROWS, framing_words
 from .hearing import forget
 from .media import extract_cells, probe, run, run_timeout_for, set_timeout
 from .picture import (
@@ -57,7 +46,7 @@ from .scandir import forget_followups, label_word, nearest_frame, scratch_dir
 from .sheets import cell_dims, compose, fit_cell, label_fs, wrap
 from .sound import load_sound, measure_sound, record_sound, sound_lines
 from .transcript import join_words, load_words, speech_doubt, words_in
-from .util import die, even, fmt_t, warn, write_json, write_text
+from .util import InThread, die, even, fmt_t, warn, write_json, write_text
 
 # ----------------------------------------------------------------------------- scan
 OVERVIEW_STEP_S = 0.5  # the overview shows a frame every half second ...
@@ -441,7 +430,7 @@ def cmd_scan(a):
     shots = find_shots(M, events, info)
     # the camera (at each shot change, the same framing shown larger or smaller, or another picture; within each
     # shot, the whole picture's path from frame to frame), measured while the rest waits on ffmpeg
-    camera = Background(measure_camera, video, info, pts, events, shots, os.path.join(tmp, "camera"))
+    camera = InThread(measure_camera, video, info, pts, events, shots, os.path.join(tmp, "camera"))
     regions = region_settles(video, info, text_regions(M, events, base, info), N)
     fixed = fixed_layers(video, info, M["pts"], tmp)
     audio = measure_audio(video, words) if info["has_audio"] else None
