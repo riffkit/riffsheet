@@ -1621,7 +1621,7 @@ def seg_line(s, whole=False):
         extra = ""
         if s["kind"] == "hold" and s["start"]:
             st = s["start"]
-            extra = f": scale {st['scale']:.3f}, dx {st['dx']:+.4f}, dy {st['dy']:+.4f}, opacity {st['opacity']:.2f}"
+            extra = f": scale {st['scale']:.3f}x, dx {st['dx']:+.4f}, dy {st['dy']:+.4f}, opacity {st['opacity']:.2f}"
         return f"{span} {s['kind']}{extra}"
     if s["kind"] == "change" and whole:
         return f"{span} change: the reference's picture is not found (another shot, or what it shows changed)"
@@ -1630,10 +1630,10 @@ def seg_line(s, whole=False):
     a, b = s["start"], s["end"]
     parts = []
     for k, fmt in (
-        ("scale", "{:.3f}"),
+        ("scale", "{:.3f}x"),
         ("dx", "{:+.4f}"),
         ("dy", "{:+.4f}"),
-        ("rot", "{:+.1f}"),
+        ("rot", "{:+.1f}°"),
         ("opacity", "{:.2f}"),
     ):
         if abs(b[k] - a[k]) > MOVE_TOL[k]:
@@ -1677,17 +1677,65 @@ def item_segments(rec):
     return out
 
 
-KEY_KINDS = {"dx": "share", "dy": "share", "scale": "share", "opacity": "share", "dur": "time"}  # an enter_* key's
+KEY_KINDS = {"dx": "share", "dy": "share", "scale": "scale", "opacity": "share", "dur": "time"}  # an enter_* key's
+
+
+def change_values(a, b, whole):
+    """A movement from state a to state b as (kind, name, value[, way]), each amount with a direction kept signed
+    and named by its direction (ledger.WAYS): its place at its start and end (signed, right and down positive, as
+    the summary prints it) and its shift, for the whole frame the camera's way (camera.shift_values: the picture
+    moving left is a pan right); its size at its start and end and the change, a scale (over 1: larger) with how
+    many times larger or smaller named by its direction; its turn in degrees at its start and end and the change
+    (clockwise positive); for a box, its opacity at its start and end."""
+    from .camera import shift_values  # camera imports this module
+
+    out = []
+    for k, plus in (("dx", "right"), ("dy", "down")):
+        out += [
+            ("share", f"{k} at start ({plus} +)", a[k], "signed"),
+            ("share", f"{k} at end ({plus} +)", b[k], "signed"),
+        ]
+    dx, dy = rnd(b["dx"] - a["dx"], 4), rnd(b["dy"] - a["dy"], 4)
+    if whole:
+        out += shift_values("", dx, dy)
+    else:
+        out += [
+            ("share", "x change (right +)", dx, "signed"),
+            ("share", "y change (down +)", dy, "signed"),
+            ("share", "moves right" if dx >= 0 else "moves left", abs(dx), "named"),
+            ("share", "moves down" if dy >= 0 else "moves up", abs(dy), "named"),
+        ]
+    out += [("scale", "scale at start", a["scale"]), ("scale", "scale at end", b["scale"])]
+    if a["scale"] > 0 and b["scale"] > 0:
+        sc = rnd(b["scale"] / a["scale"], 4)
+        larger, smaller = ("push in", "pull out") if whole else ("grows", "shrinks")
+        out += [
+            ("scale", "scale change (over 1: larger)", sc),
+            ("scale", larger if sc > 1 else smaller, rnd(max(sc, 1 / sc), 3)),
+        ]
+    turn = rnd(b["rot"] - a["rot"], 2)
+    out += [
+        ("angle", "turn at start (clockwise +)", a["rot"], "signed"),
+        ("angle", "turn at end (clockwise +)", b["rot"], "signed"),
+        ("angle", "turn change (clockwise +)", turn, "signed"),
+        ("angle", "turns clockwise" if turn >= 0 else "turns counterclockwise", abs(turn), "named"),
+    ]
+    if not whole:
+        out += [("share", "opacity at start", a["opacity"]), ("share", "opacity at end", b["opacity"])]
+    return out
 
 
 def move_values(rec, s):
-    """The numbers of one movement as (kind, name, value), for a statement that cites it as measured: its frames
-    (steps from its start to its end) and duration in seconds, and for an entrance or exit the keys a caption or
-    graphic takes (enter_*, exit_*; the style is a word and the ease a curve, not numbers). enter_scale is the
-    size at the first frame as a share of the held one, as `0.7 of its size` gives it. The offsets are signed
-    (right and down positive) and, as the words give them, each amount is also named by its direction
-    (`enter: starts left of where it holds`), so a number given with the wrong direction is told by its name."""
+    """The numbers of one movement as (kind, name, value[, way]), for a statement that cites it as measured: its
+    frames (steps from its start to its end) and duration in seconds; for a movement inside the window, its start,
+    end and change (change_values); for an entrance or exit the keys a caption or graphic takes (enter_*, exit_*;
+    the style is a word and the ease a curve, not numbers). enter_scale is a scale, the size at the first frame
+    against the held one (`pops in from 0.7x`). The offsets are signed (right and down positive) and, as the words
+    give them, each amount is also named by its direction (`enter: starts left of where it holds`), so a number
+    given with the wrong direction is told by its name."""
     out = [("count", "frames", s.get("frames")), ("time", "duration", round(s["to"] - s["from"], 3))]
+    if s["kind"] == "move" and s.get("start") and s.get("end"):
+        out += change_values(s["start"], s["end"], rec.get("whole_frame", False))
     first = next((x for x in rec["segments"] if x["kind"] == s["kind"]), None)
     if s["kind"] in ("enter", "exit") and first is s:  # the keys are the first entrance's (exit's): Cut.keys
         side = s["kind"]
@@ -1791,7 +1839,11 @@ def print_track(rec, imgs, d, ref_given):
         print(f"  UNRESOLVED {fmt_t(u['from'])}-{fmt_t(u['to'])} s: {u['why']}")
     for side in ("enter", "exit"):
         if rec.get(side):
-            print(f"  {side.upper()}: " + ", ".join(f"{k} {v}" for k, v in rec[side].items()))
+            unit = {"scale": "x", "dur": " s"}  # as a measured statement writes them
+            print(
+                f"  {side.upper()}: "
+                + ", ".join(f"{k} {v}{unit.get(k.split('_', 1)[1], '')}" for k, v in rec[side].items())
+            )
     print(
         f"  saved as look/{rec['name']}.json (every frame: present, dx, dy, scale, rot, opacity, color, residual); "
         f"the fitted box on each frame of each movement, to check by eye:"

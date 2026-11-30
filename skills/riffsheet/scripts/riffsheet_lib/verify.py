@@ -319,10 +319,16 @@ def sound_window(c, cited, windows, dur):
     return round(a, 2), round(b, 2)
 
 
-UNITS = {"time": " s", "db": " dB", "scale": "x", "rate": " per second"}  # how a value of each kind is written
+UNITS = {
+    "time": " s",
+    "db": " dB",
+    "scale": "x",
+    "angle": "°",
+    "rate": " per second",
+}  # how a value of each kind is written
 VALUES_HEAD = (
     "Measured values (times in seconds, levels in dB, shares as fractions of the frame's width or height or of a "
-    "whole, scales as how many times as large; right and down are positive):"
+    "whole, scales as how many times as large, angles in degrees; right, down and clockwise are positive):"
 )
 
 

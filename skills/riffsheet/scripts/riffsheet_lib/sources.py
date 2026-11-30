@@ -48,14 +48,15 @@ IMAGE_TYPES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
 COLOR_TOL = 40  # a written #RRGGBB agrees with a measured color within this many levels in each channel
 # a number in a measured statement: a color, a time written mm:ss(.s), or a number with an optional unit. The unit
 # says what kind of value it is (ledger.VALUE_KINDS): s or ms a time, dB a level, % or no unit with a decimal point
-# a share, x a scale (times as large, as the scan prints a zoom: `pushed in 1.56x`), fr, frames or px or no unit
-# and no decimal point a count, words/s or per second a rate; a range's unit is both its ends' (numbers()). A number
-# that is part of a name (S2, vs1, L3, T4, 2nd, 4K, 4x4) is no number of a measurement
+# a share, x a scale (times as large, as the scan prints a zoom: `pushed in 1.56x`), ° or degrees an angle (a turn,
+# as `track` prints it), fr, frames or px or no unit and no decimal point a count, words/s or per second a rate; a
+# range's unit is both its ends' (numbers()). A number that is part of a name (S2, vs1, L3, T4, 2nd, 4K, 4x4) is no
+# number of a measurement
 NUMBER_RE = re.compile(
     r"(?P<hex>#[0-9A-Fa-f]{6})(?![0-9A-Za-z])"
     r"|(?<![\w.:#])(?P<mm>\d{1,2}):(?P<ss>\d{2}(?:\.\d+)?)(?![\w:])"
     r"|(?<![\w.:#])(?P<sign>(?<![\w.])[-−+])?(?P<num>\d+(?:\.\d+)?)"
-    r"(?:\s?(?P<unit>ms|seconds?|secs?|s|dB|db|%|frames?|fr|px|fps|x"
+    r"(?:\s?(?P<unit>ms|seconds?|secs?|s|dB|db|%|frames?|fr|px|fps|x|°|deg(?:rees?)?"
     r"|(?:(?:words?|characters?)\s?)?(?:/\s?s|per\s+second)))?(?![\w.]?\w)"
 )
 SIGNS = ("+", "-", "−")  # a number written with one of these is signed (comparable())
@@ -70,6 +71,10 @@ UNIT_KIND = {
     "db": "db",
     "%": "share",
     "x": "scale",
+    "°": "angle",
+    "deg": "angle",
+    "degree": "angle",
+    "degrees": "angle",
     "fr": "count",
     "frame": "count",
     "frames": "count",
@@ -78,8 +83,8 @@ UNIT_KIND = {
 # how far a written number may lie from a measured value of its kind: the measurement's own step (a frame for a
 # time), or half a unit of the number's last digit when it is written coarser, but never coarser than COARSEST
 # (a zoom written 2x is no reading of 1.56x; a share written 0.1 may stand for 0.13)
-FLOOR = {"db": 0.05, "share": 0.005, "scale": 0.005, "rate": 0.005}
-COARSEST = {"time": 0.5, "db": 0.5, "share": 0.05, "scale": 0.05, "rate": 0.05}
+FLOOR = {"db": 0.05, "share": 0.005, "scale": 0.005, "angle": 0.05, "rate": 0.005}
+COARSEST = {"time": 0.5, "db": 0.5, "share": 0.05, "scale": 0.05, "angle": 0.5, "rate": 0.05}
 
 
 def parse_source(ref):
@@ -592,6 +597,7 @@ KIND_WORDS = {  # each kind of value, and how a number of it is written
     "db": "level (dB)",
     "share": "share (a number with a decimal point, or %)",
     "scale": "scale (x)",
+    "angle": "angle (° or degrees)",
     "count": "count (a whole number, fr or px)",
     "rate": "rate (per second)",
     "color": "color (#RRGGBB)",

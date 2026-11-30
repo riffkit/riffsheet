@@ -33,6 +33,7 @@ VALUE_KINDS = (
     "db",  # a level or a step in dB
     "share",  # a fraction: of the frame's width or height (a place, a size, a shift), of a whole, an opacity
     "scale",  # how many times as large (a zoom), as SHOTS prints it with x
+    "angle",  # degrees (a turn), clockwise positive where signed
     "count",  # a whole number: frames, pixels, words, hits
     "rate",  # per second
     "color",  # #RRGGBB

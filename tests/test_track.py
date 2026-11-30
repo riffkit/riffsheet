@@ -254,7 +254,7 @@ class ElementEntrances(unittest.TestCase):
     """The element's entrances and its exit, each in a window from before it comes to after it holds."""
 
     def measure(self, name, first, last):
-        rec, out, d = track(self, "track", name, first / FPS - 0.15, last / FPS - 0.05, "--box", BOX)
+        rec, self.out, d = track(self, "track", name, first / FPS - 0.15, last / FPS - 0.05, "--box", BOX)
         return rec
 
     def check_frames(self, rec):
@@ -301,6 +301,9 @@ class ElementEntrances(unittest.TestCase):
         self.assertEqual(rec["unresolved"], [])
         kinds = [s["kind"] for s in rec["segments"]]
         self.assertEqual(kinds, ["absent", "enter", "hold"])
+        # printed with the units a measured statement writes them with: a scale with x, a time with s
+        self.assertIn(f"enter_scale {e['enter_scale']}x, ", self.out)
+        self.assertIn(f"enter_dur {e['enter_dur']} s, ", self.out)
 
     def test_pop_with_overshoot(self):
         rec = self.measure("pop6", POP6, 60)

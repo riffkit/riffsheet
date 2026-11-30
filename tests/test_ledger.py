@@ -165,7 +165,7 @@ class MeasuredValues(unittest.TestCase):
         self.assertEqual(
             {v["name"]: (v["kind"], v["value"]) for v in enter["values"]},
             {"frames": ("count", 6), "duration": ("time", 0.2), "enter_dx": ("share", 0.0),
-             "enter_dy": ("share", 0.05), "enter_scale": ("share", 0.5), "enter_opacity": ("share", 1.0),
+             "enter_dy": ("share", 0.05), "enter_scale": ("scale", 0.5), "enter_opacity": ("share", 1.0),
              "enter_dur": ("time", 0.2), "enter: starts right of where it holds": ("share", 0.0),
              "enter: starts below where it holds": ("share", 0.05)},
         )  # fmt: skip
@@ -183,8 +183,64 @@ class MeasuredValues(unittest.TestCase):
         self.assertEqual(numbers_check("{the bed stays at -21 dB|measured:sound:2}"), "passed")
         self.assertEqual(numbers_check("{the bed stays at -30 dB|measured:sound:2}"), "failed")
         self.assertEqual(numbers_check("{a sharp hit at 2.8 s|measured:sound:2}"), "passed")
-        self.assertEqual(numbers_check("{it grows from 0.5 of its size over 6 frames|measured:move:pop:1}"), "passed")
+        self.assertEqual(numbers_check("{it pops in from 0.5x over 6 frames|measured:move:pop:1}"), "passed")
+        self.assertEqual(numbers_check("{it pops in from 0.7x|measured:move:pop:1}"), "failed")
         self.assertEqual(numbers_check("{it grows over 8 frames|measured:move:pop:1}"), "failed")
+
+
+class MoveValues(unittest.TestCase):
+    """A movement inside a `track` window (not an entrance or exit) carries its start, end and change, each amount
+    with its direction, so an amount written for it can agree."""
+
+    START = {"dx": 0.0, "dy": 0.02, "scale": 1.0, "rot": 0.0, "opacity": 1.0}
+    END = {"dx": 0.12, "dy": 0.02, "scale": 1.25, "rot": -12.0, "opacity": 0.4}
+
+    def check(self, text, whole=False):
+        rec = {"whole_frame": whole, "segments": [
+            {"kind": "move", "from": 1.0, "to": 1.5, "frames": 15, "start": self.START, "end": self.END,
+             "id": "move:card:2"}]}  # fmt: skip
+        it = ledger.item("move:card:2", "move", (1.0, 1.5), "card", track.move_values(rec, rec["segments"][0]))
+        src = sources.Sources(
+            "", {}, {it["id"]: it}, lambda x: coverage.item_values("", x, None, []), {}, {}, False, FRAME
+        )
+        src.take(text, [0.0, 4.0], "here", [])
+        m = src.marks[-1]
+        return m["checks"]["numbers agree"]["state"], m.get("agrees")
+
+    def test_a_movement_s_amounts_agree(self):
+        self.assertEqual(
+            self.check("{the card slides right 0.12|measured:move:card:2}"), ("passed", ["0.12 = moves right"])
+        )
+        self.assertEqual(
+            self.check("{it moves from dx +0.0000 to +0.1200|measured:move:card:2}"),
+            ("passed", ["+0.0000 = dx at start (right +)", "+0.1200 = dx at end (right +)"]),
+        )
+        self.assertEqual(self.check("{it grows 1.25x|measured:move:card:2}")[0], "passed")
+        self.assertEqual(self.check("{it turns 12° counterclockwise|measured:move:card:2}")[0], "passed")
+        self.assertEqual(
+            self.check("{it turns -12 degrees|measured:move:card:2}")[1], ["-12 degrees = turn at end (clockwise +)"]
+        )
+        self.assertEqual(self.check("{it fades to 0.4|measured:move:card:2}")[0], "passed")
+        self.assertEqual(self.check("{it slides right 0.2|measured:move:card:2}")[0], "failed")
+        # the whole frame: named the camera's way (the picture moving right is a pan left)
+        self.assertEqual(
+            self.check("{the camera pans left 0.12|measured:move:card:2}", whole=True)[1], ["0.12 = pan left"]
+        )
+        self.assertEqual(
+            self.check("{it pushes in 1.25x|measured:move:card:2}", whole=True)[1], ["1.25x = scale at end"]
+        )
+
+    def test_the_printed_line_agrees(self):
+        """The line `track` prints (and the item's summary), written into a measured statement as printed."""
+        seg = {"kind": "move", "from": 1.0, "to": 1.5, "frames": 15, "start": self.START, "end": self.END,
+               "overshoot": None, "ease": None}  # fmt: skip
+        line = track.seg_line(seg)
+        self.assertEqual(
+            line, "1.000-1.500 s move, 15 frames: scale 1.000x to 1.250x, dx +0.0000 to +0.1200, rot +0.0° to -12.0°, "
+            "opacity 1.00 to 0.40",
+        )  # fmt: skip
+        state, agrees = self.check("{" + line.split(": ", 1)[1] + "|measured:move:card:2}")
+        self.assertEqual(state, "passed", agrees)
 
 
 class Directions(unittest.TestCase):
