@@ -29,7 +29,7 @@ import re
 from .coverage import expand
 from .details import view_name
 from .layers import _near
-from .util import fmt_t
+from .util import _rgb, fmt_t
 
 MARK_RE = re.compile(r"\{([^{}|]+)\|([^{}]*)\}")
 SOURCE_KINDS = ("seen", "measured", "inferred", "heard", "own")
@@ -244,30 +244,36 @@ def comparable(number, value):
 
 
 def agrees(number, values, frame):
-    """The measured value a written number agrees with, as its label, or None. A number is compared only with the
-    values of its own kind (a time with times, a scale with scales, a level with levels, a share with shares, a
-    count with counts, a rate with rates, a color with colors), and with an amount with a direction only as
-    comparable() says. A time agrees within one frame interval, or within half a unit of its last digit when it is
-    written coarser than that (2.3 agrees with 2.333 at 30 fps, 2.4 does not); a level, a share, a scale or a rate
-    within half a unit of its last digit, but at least FLOOR and at most COARSEST; a count exactly; a color within
-    COLOR_TOL levels in each channel."""
+    """The measured value a written number agrees with, as its label, or None: of the values it agrees with, the
+    nearest (the first of those as near), so the label names what the number reads, not another value that happens
+    to lie within its tolerance (0.0002 written where the shake is 0.00017 and a pan 0.004 is the shake). A number is
+    compared only with the values of its own kind (a time with times, a scale with scales, a level with levels, a
+    share with shares, a count with counts, a rate with rates, a color with colors), and with an amount with a
+    direction only as comparable() says. A time agrees within one frame interval, or within half a unit of its last
+    digit when it is written coarser than that (2.3 agrees with 2.333 at 30 fps, 2.4 does not); a level, a share, a
+    scale or a rate within half a unit of its last digit, but at least FLOOR and at most COARSEST; a count exactly; a
+    color within COLOR_TOL levels in each channel."""
     _, kind, val, prec = number
+    best = None  # (how far, label)
     for value in values:
         if not comparable(number, value):
             continue
         _, label, x = value[:3]
         if kind == "color":
-            if _near(val, x, COLOR_TOL):
-                return label
-            continue
-        if kind == "count":
-            if abs(val - round(val)) <= 1e-9 and abs(val - x) <= 1e-9:
-                return label
-            continue
-        tol = max(frame if kind == "time" else FLOOR[kind], min(prec, COARSEST[kind]))
-        if abs(val - x) <= tol + 1e-9:
-            return label
-    return None
+            if not _near(val, x, COLOR_TOL):
+                continue
+            off = max(abs(a - b) for a, b in zip(_rgb(val), _rgb(x)))
+        elif kind == "count":
+            if abs(val - round(val)) > 1e-9 or abs(val - x) > 1e-9:
+                continue
+            off = 0.0
+        else:
+            off = abs(val - x)
+            if off > max(frame if kind == "time" else FLOOR[kind], min(prec, COARSEST[kind])) + 1e-9:
+                continue
+        if best is None or off < best[0]:
+            best = (off, label)
+    return best[1] if best else None
 
 
 def check(state, why=""):

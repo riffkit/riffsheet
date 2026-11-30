@@ -485,6 +485,26 @@ class Numbers(unittest.TestCase):
         self.assertIsNone(agree("#0000FF"))
         self.assertEqual(agree("21"), "frames")  # no unit and no decimal point: a count
 
+    def test_a_number_agrees_with_the_nearest_value(self):
+        """Of the values a number lies within the tolerance of, the one recorded is the nearest, so the label names what
+        the number reads: 0.0002 is the shake measured at 0.00017, not a pan of 0.004 listed first (a share written to
+        a ten-thousandth is still read to at least 0.005); a time, the start it lies on, not one a frame away; a color,
+        the nearer of two. As near as each other, the first."""
+        values = [("share", "pan left", 0.004, "named"), ("share", "shake", 0.00017), ("time", "a start", 2.3),
+                  ("time", "b start", 2.333), ("color", "fill", "#F01010"), ("color", "outline", "#FE0101"),
+                  ("scale", "scale at end", 1.25), ("scale", "push in", 1.25)]  # fmt: skip
+
+        def agree(text):
+            (n,) = sources.numbers(text)
+            return sources.agrees(n, values, FRAME)
+
+        self.assertEqual(agree("0.0002"), "shake")
+        self.assertEqual(agree("0.004"), "pan left")
+        self.assertEqual(agree("2.333 s"), "b start")
+        self.assertEqual(agree("2.31 s"), "a start")
+        self.assertEqual(agree("#FF0000"), "outline")
+        self.assertEqual(agree("1.25x"), "scale at end")
+
     def test_a_number_is_compared_only_with_values_of_its_kind(self):
         """A number agrees only with a value of its own kind on the items cited, each kind with its own tolerance:
         a zoom written 2x is no reading of 1.56x, a share 0.6 is not a time, a count is not a share."""
