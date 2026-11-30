@@ -1574,10 +1574,10 @@ class Layers(unittest.TestCase):
             self.assertTrue(self.changes[c]["left_out"], c)
 
     def test_two_held_bands_are_no_framing(self):
-        # a run that leaves out the middle of C6 and C7 (as an agent leaves out a person) but not the first caption
-        # line above it and the corner mark below it, held over both: they line up in place, in a few rows, and read
-        # another picture however little is left in (7df6d2c asked for rows in proportion to what was left in, here
-        # 3, and read the same framing)
+        # a run that leaves out the middle of C6 and C7 (as an agent leaves out a person) and the top left corner, but
+        # not the first caption line's right part above them nor the corner mark below, held over both: they line up in
+        # place, 13 blocks in 4 rows, and read another picture however little is left in (7df6d2c asked for rows in
+        # proportion to what was left in, here 3, and read the same framing)
         rec, out = self.band_run()
         (ch,) = rec["changes"]
         ip = ch["framing"].get("in_place") or {}
@@ -1589,7 +1589,8 @@ class Layers(unittest.TestCase):
     @classmethod
     def band_run(cls):
         if "bands" not in FOLLOWUPS:
-            r = cs("camera", cls.d, "--from", "7.0", "--to", "8.0", "--leave-out", "0,0.2,1,0.92", "--name", "bands")
+            r = cs("camera", cls.d, "--from", "7.0", "--to", "8.0", "--leave-out", "0,0.2,1,0.92", "--leave-out",
+                   "0,0,0.3,0.2", "--name", "bands")  # fmt: skip
             if r.returncode:
                 raise RuntimeError(r.stdout[-1500:] + r.stderr[-1500:])
             with open(os.path.join(cls.d, "look", "bands.json"), encoding="utf-8") as f:
