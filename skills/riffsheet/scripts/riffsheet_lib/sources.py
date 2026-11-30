@@ -16,7 +16,8 @@ statement agrees with a measured value of what it cites. It never reads what the
 recorded as passed, failed or not run (with why): a check that did not run is never counted as passed.
 
 Taking the marks out also records the statements an independent verifier is given (`verify`): each marked statement
-but a measured one, and each sentence of prose with no mark (the prose split after `.`, `?` or `!` and white space).
+(a measured one too: whether its words say what the numbers say, the direction and the quantity, is the verifier's
+to check), and each sentence of prose with no mark (the prose split after `.`, `?` or `!` and white space).
 With a verifier's answers (`build --verified`), each statement's verdict decides how it goes out: a refuted one is
 an open check, one it could not tell goes out uncertain, a {words|?} one it confirmed goes out without its note."""
 
@@ -133,14 +134,14 @@ def split_marks(text):
 
 def statements(text, prose):
     """The statements of one piece of judgment text an independent verifier is given, in the order written: each
-    marked statement but a measured one, and, in prose, each sentence that holds no mark. Each is {"text",
-    "source" (source_text; None for a sentence with no mark), "raw" (the text after the mark's bar), "sentence"
-    (for a marked statement, the sentence it stands in, when that holds more)}. A measured statement is checked
-    against the measurements instead."""
+    marked statement, and, in prose, each sentence that holds no mark. Each is {"text", "source" (source_text;
+    None for a sentence with no mark), "raw" (the text after the mark's bar), "sentence" (for a marked statement,
+    the sentence it stands in, when that holds more)}. A measured statement is given too: build compares its
+    numbers with the measurements, and the verifier its words with what was measured."""
     plain, marks, sents = split_marks(text)
     items = []
     for a, b, words, raw in marks:
-        if not words or parse_source(raw)["source"] == "measured":
+        if not words:
             continue
         c = {"text": words, "source": source_text(raw), "raw": raw}
         around = squeeze(" ".join(plain[x:y] for x, y in sents if x < b and y > a))

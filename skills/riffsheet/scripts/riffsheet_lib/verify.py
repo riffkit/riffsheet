@@ -3,14 +3,16 @@ evidence an independent verifier needs (V/claims.json and V/packs/), and, for `b
 answers (V/answers.json).
 
 The statements are the ones `build` records as it takes the source marks out of the judgment (sources.Sources.take):
-each marked statement whose source is not `measured` (`{words|seen:VIEW}`, the older `{words|VIEW}`,
+each marked statement (`{words|measured:ID}`, `{words|seen:VIEW}`, the older `{words|VIEW}`,
 `{words|inferred:ID,VIEW}`, `{words|heard:CLIP}`, `{words|own:WHAT}`, `{words|?}`), wherever marks are allowed, and
 each sentence of segment prose with no mark in it. `verify` runs build's stages on the judgment to get them, so a
-verifier is given exactly the statements, words, sources and times `build` matches its answers to. A `measured`
-statement is checked against the measurements by `build`.
+verifier is given exactly the statements, words, sources and times `build` matches its answers to. `build` compares
+a `measured` statement's numbers with the measurements; the verifier checks its words against them (the direction,
+which quantity, the times), from the measurements given as text.
 
 The tool judges no claim: it gathers what shows one. A claim's evidence is the view it cites (a movement a `track`
-run measured: its evidence sheet); for one citing none, frames over its stretch (a few cells each, on as few shared
+run measured: its evidence sheet); for a measured statement, what it cites as text (each summary and value); for
+one citing none, frames over its stretch (a few cells each, on as few shared
 sheets as hold them); for a claim about the sound (it cites a heard: clip, a sound: or loud: item, or a sound
 window), the sound of its window as WAV with the numbers measured there. The verifier is given only V, and its job
 is to find errors.
@@ -185,6 +187,13 @@ class Packs:
             c["moments"] = [round(self.pts[f], 3) for f in fs]
         return imgs
 
+    def text(self, name, body):
+        """A text file in the pack, made once: one measurement's values (measured_text)."""
+        path = os.path.join(self.dir, "measured_" + re.sub(r"[^A-Za-z0-9_.-]", "_", name) + ".txt")
+        if not os.path.exists(path):
+            write_text(path, body)
+        return self.rel(path)
+
     def sound(self, a, b, sounds):
         name = f"sound_{a:05.2f}_{b:05.2f}"
         wav, js = os.path.join(self.dir, name + ".wav"), os.path.join(self.dir, name + ".json")
@@ -197,7 +206,8 @@ class Packs:
 def gather(s, claims, v):
     """Fill in each claim's evidence: `cites` (the ledger items, sound windows and color measurements it names, as
     measured), `pack` (the files to check it on) and `note` (what could not be given, and why). Views, ids and clips
-    are found as `build` finds them (s.src: sources.Sources)."""
+    are found as `build` finds them (s.src: sources.Sources). A measured statement's pack is what it cites, as text:
+    each measurement's summary and every value measured (measured_text), no picture."""
     d, idx, pts = s.d, s.idx, s.pts
     sounds = sound_items(d)
     clips = listen_clips(d)
@@ -205,6 +215,9 @@ def gather(s, claims, v):
     has_audio = idx["facts"].get("has_audio")
     for ci, c in enumerate(claims):
         kind, refs = c["_kind"], c["_refs"]
+        if kind == "measured":
+            measured_pack(s, P, c, refs)
+            continue
         pics, cited, windows, notes = [], [], [], []
         sound = kind == "heard"
         for r in refs if kind in ("seen", "inferred", "heard") else []:
@@ -264,6 +277,50 @@ def gather(s, claims, v):
     return imgs, P
 
 
+UNITS = {"time": " s", "db": " dB", "scale": "x", "rate": " per second"}  # how a value of each kind is written
+VALUES_HEAD = (
+    "Measured values (times in seconds, levels in dB, shares as fractions of the frame's width or height or of a "
+    "whole, scales as how many times as large; right and down are positive):"
+)
+
+
+def measured_text(head, summary, values):
+    """One measurement as the verifier reads it: what it is, its summary, and each value measured with its unit."""
+    lines = [head] + ([summary] if summary else []) + [VALUES_HEAD]
+    for k, label, x in values:
+        lines.append(f"  {label}: " + (x if k == "color" else f"{x:g}{UNITS.get(k, '')}"))
+    return "\n".join(lines) + "\n"
+
+
+def measured_pack(s, P, c, refs):
+    """A measured statement's evidence: for each ledger item (each item of a range) and `color` measurement it
+    cites, a text file in the pack with its summary and every value measured, the numbers build compared the words
+    with; nothing else."""
+    cited, notes = [], []
+    c["pack"] = []
+    for r in refs:
+        ids = expand(r, s.src.items)
+        for iid in ids:
+            it = s.src.items[iid]
+            cited.append({k: it[k] for k in ("id", "kind", "time", "summary") if k in it})
+            a, b = it["time"]
+            head = f"{iid} ({it['kind']}), " + (f"{fmt_t(a)} s" if a == b else f"{fmt_t(a)}-{fmt_t(b)} s")
+            c["pack"].append(P.text(iid, measured_text(head, it.get("summary"), s.src.values(it))))
+        if ids:
+            continue
+        if r in s.src.colors:
+            col = s.src.colors[r]
+            cited.append({"id": r, "kind": "color", "time": [col["t"], col["t"]]})
+            head = f"{r} (a `color` measurement), at {fmt_t(col['t'])} s"
+            c["pack"].append(P.text(r, measured_text(head, None, col["values"])))
+        else:
+            notes.append(f"'{r}' is neither an item of the scan's ledger nor a `color` measurement of this scan")
+    if cited:
+        c["cites"] = cited
+    if notes:
+        c["note"] = "; ".join(notes)
+
+
 def sound_window(c, cited, windows, dur):
     """The window a sound claim is heard over: its cited sound items, SOUND_PAD_S either side; else its cited sound
     clips, as far as they overlap its stretch; else its stretch."""
@@ -317,13 +374,15 @@ writer's work, other folders): each statement is checked against its own evidenc
   `text`, read as that sentence uses it.
 - `time`: the stretch of the video it is about, in seconds, `[start, end]`; `at`, when given, the moment its writer
   looked at.
-- `source`: what its writer says it rests on. `seen:` a picture; `inferred:` the measurements or pictures it was
-  inferred from; `heard:` a sound file the writer listened to; `own:` other means the writer used; `?` the writer was
-  not sure; `null` nothing named.
+- `source`: what its writer says it rests on. `measured:` measurements the tool made, which the statement reports;
+  `seen:` a picture; `inferred:` the measurements or pictures it was inferred from; `heard:` a sound file the writer
+  listened to; `own:` other means the writer used; `?` the writer was not sure; `null` nothing named.
 - `cites`: the measurements it names, with their times in seconds and what was measured.
 - `pack`: the files to check it on, relative to this folder. A sheet of a movement (a caption, card or picture that
   comes in, moves or goes) shows each frame of it with a box drawn where the tool measured the moving thing, and the
-  measured values under each frame.
+  measured values under each frame. A `.txt` file is one measurement a `measured:` statement cites: what it is, its
+  summary, and every value measured, each named with its direction where it has one (a pan right or left, a tilt up
+  or down, a push in or pull out; signed values are right and down positive).
 - `moments`: when the pack holds frames chosen over its stretch, the times of the frames that belong to it. Each
   frame on a sheet is labeled with its time in seconds and its frame number (`#n`); a sheet can hold the frames of
   several statements.
@@ -341,7 +400,10 @@ For each statement, open every file in its pack, then decide:
   opened). In `saw`, say what is missing.
 
 A statement with one wrong part is refuted. Never confirm what the pack does not show: when in doubt, answer
-cannot_tell. A statement inferred from measurements is confirmed only when they bear it out.
+cannot_tell. A statement inferred from measurements is confirmed only when they bear it out. A `measured:` statement
+is confirmed only when its words say what the values in its `.txt` files say: the same quantity, the same direction,
+the same amount and the same times. A number that matches a value of the wrong direction (a pan left where the
+values say pan right, a push in where they say pull out) or of another quantity makes it refuted.
 
 Sound. A `.wav` file is the video's sound over the window its name gives, in seconds. The `.json` file of the same
 name holds what was measured over that window: the level of each 100 ms block (dBFS), silences, loudness events,
@@ -379,10 +441,12 @@ def cmd_verify(a):
         ensure_ascii=False,
     )
     write_text(os.path.join(v, "README.md"), readme(len(claims)))
-    marked = sum(1 for c in claims if c["source"] is not None)
+    measured = sum(1 for c in claims if c["_kind"] == "measured")
+    marked = sum(1 for c in claims if c["source"] is not None) - measured
     print(
-        f"verify: {len(claims)} claim(s) in {v}/claims.json: {marked} marked statement(s) (any source but measured), "
-        f"{len(claims) - marked} sentence(s) of prose with no mark; their evidence in {v}/packs:"
+        f"verify: {len(claims)} claim(s) in {v}/claims.json: {measured} measured statement(s), {marked} other marked "
+        f"statement(s), {len(claims) - marked - measured} sentence(s) of prose with no mark; their evidence in "
+        f"{v}/packs:"
     )
     shown = sorted(
         {p for c in claims for p in c["pack"] if p.endswith(IMAGE_EXTS)} - {P.rel(im["path"]) for im in imgs}
@@ -392,6 +456,9 @@ def cmd_verify(a):
     if imgs:
         print(f"  frames over the stretches no cited view shows ({PACK_MOMENTS} at most per claim):")
         report_images(imgs, v)
+    texts = sorted(P.rel(os.path.join(P.dir, f)) for f in os.listdir(P.dir) if f.endswith(".txt"))
+    if texts:
+        print(f"  {len(texts)} measurement(s) a measured statement cites, as text: " + ", ".join(texts))
     wavs = sorted(P.rel(os.path.join(P.dir, f)) for f in os.listdir(P.dir) if f.endswith(".wav"))
     if wavs:
         print(f"  {len(wavs)} sound file(s), each with the numbers measured over it (.json): " + ", ".join(wavs))

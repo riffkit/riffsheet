@@ -194,7 +194,10 @@ class Framing(unittest.TestCase):
         self.assertIn("same framing pushed in", cut1["summary"])
         values = {v["name"]: (v["kind"], v["value"]) for v in cut1["values"]}
         self.assertEqual(values["same framing"], ("count", 1))
-        self.assertEqual(values["scale"], ("scale", cut_at(self.ix, 45)["framing"]["scale"]))
+        scale = cut_at(self.ix, 45)["framing"]["scale"]
+        self.assertEqual(values["scale (the picture after against before; over 1: pushed in)"], ("scale", scale))
+        self.assertEqual(values["pushed in"], ("scale", round(max(scale, 1 / scale), 3)))
+        self.assertNotIn("pulled out", values)
         self.assertEqual(items["cut:3"]["values"], [{"name": "same framing", "kind": "count", "value": 0}])
         # a camera item for each shot, the cuts kept as cuts
         self.assertEqual(sorted(i for i in items if i.startswith("camera:")), [f"camera:S{k}" for k in range(1, 7)])
@@ -292,6 +295,15 @@ class Cited(unittest.TestCase):
             got = [riffsheet_lib.sources.agrees(n, values, 1 / FPS) for n in riffsheet_lib.sources.numbers(words)]
             self.assertTrue(got, (iid, words))  # the number is read: a zoom written 1.56x as the scan prints it
             self.assertEqual(all(got), agree, (iid, words, got))
+        # the pan's amount given the wrong way agrees with a value whose name says the way the camera went, which the
+        # verifier is given with the statement
+        values = riffsheet_lib.coverage.item_values(d, items["camera:S5"], None, pts)
+        (n,) = riffsheet_lib.sources.numbers(f"the camera pans left {pan}")
+        self.assertTrue(riffsheet_lib.sources.agrees(n, values, 1 / FPS).endswith("pan right"))
+        # a pull-out given as a push-in: its amount agrees with the value named for the way it went
+        (n,) = riffsheet_lib.sources.numbers(f"pushed in {1 / cut_at(ix, 90)['framing']['scale']:.2f}x")
+        cut2 = riffsheet_lib.coverage.item_values(d, items["cut:2"], None, pts)
+        self.assertEqual(riffsheet_lib.sources.agrees(n, cut2, 1 / FPS), "pulled out")
 
 
 class Unresolved(unittest.TestCase):

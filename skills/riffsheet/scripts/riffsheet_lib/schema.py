@@ -593,13 +593,14 @@ ANALYSIS_SCHEMA = {
                 },
                 "verification": {
                     "type": "object",
-                    "description": "tool-written: what an independent verifier said of each statement the tool cannot "
-                    "check against its measurements (each marked statement but a measured one, wherever marks are "
-                    "allowed, and each sentence of segment prose with no mark). ran: build was given the verifier's "
-                    "folder (--verified); not_run: it was not (why), and nothing was verified. The counts say how the "
-                    "statements went out: confirmed, uncertain (the verifier could not tell), refuted (each an open "
-                    "check, with what the verifier saw) and unchecked (no answer, changed after it was given to the "
-                    "verifier, or no verifier: why). Absent in files written before riffsheet 0.4.0",
+                    "description": "tool-written: what an independent verifier said of each statement whose words "
+                    "the tool cannot check (each marked statement, a measured one with what it cites given as text, "
+                    "wherever marks are allowed, and each sentence of segment prose with no mark). ran: build was "
+                    "given the verifier's folder (--verified); not_run: it was not (why), and nothing was "
+                    "verified. The counts say how the statements went out: confirmed, uncertain (the verifier could "
+                    "not tell), refuted (each an open check, with what the verifier saw) and unchecked (no answer, "
+                    "changed after it was given to the verifier, or no verifier: why). Absent in files written "
+                    "before riffsheet 0.4.0",
                     "required": ["state", "statements", "confirmed", "uncertain", "refuted", "unchecked", "claims"],
                     "additionalProperties": False,
                     "properties": {

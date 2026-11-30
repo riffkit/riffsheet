@@ -50,6 +50,7 @@ class Statements(unittest.TestCase):
                 ("wears a cap", "seen:shot_01"),
                 ("Is it 2.5 s long?", None),
                 ("Yes", "?"),
+                ("A cut lands at 00:02.0", "measured:cut:1"),  # its words are the verifier's to check
                 ("The end", None),
             ],
         )
@@ -201,21 +202,22 @@ class Verify(unittest.TestCase):
                 ("c2", "graphic red_box", "a red block", "seen:shot_03", red),
                 ("c3", s1, "A test pattern plays.", None, [0.0, 2.0]),
                 ("c4", s1, "A tone sounds under the bars", "inferred:sound:1", [0.0, 2.0]),
-                ("c5", s2, "table", f"seen:{self.zoom}@3", [2.0, 4.0]),
-                ("c6", s2, "hold still", "seen:moves", [2.0, 4.0]),
-                ("c7", s2, "HELLO pops in", f"inferred:state:cap:{hello},{self.move}", [2.0, 4.0]),
-                ("c8", s2, "The voice says hello world [voice:vs1].", None, [2.0, 4.0]),
-                ("c9", s3, "Cells swarm while a red block shows.", None, [4.0, 6.0]),
-                ("c10", s3, "A bell rings", "heard:whole", [4.0, 6.0]),
-                ("c11", s3, "Nothing moves at 00:05.0", "own:the overview, by eye", [4.0, 6.0]),
-                ("c12", s3, "A logo shows", "seen:zoom_9.99_none", [4.0, 6.0]),
-                ("c13", s3, "The block is red", f"seen:{self.own}", [4.0, 6.0]),
-                ("c14", "report swappable[0]", "the tone", "?", [0.0, 6.0]),
+                ("c5", s1, "the cut lands at 00:02.0", "measured:cut:1", [0.0, 2.0]),
+                ("c6", s2, "table", f"seen:{self.zoom}@3", [2.0, 4.0]),
+                ("c7", s2, "hold still", "seen:moves", [2.0, 4.0]),
+                ("c8", s2, "HELLO pops in", f"inferred:state:cap:{hello},{self.move}", [2.0, 4.0]),
+                ("c9", s2, "The voice says hello world [voice:vs1].", None, [2.0, 4.0]),
+                ("c10", s3, "Cells swarm while a red block shows.", None, [4.0, 6.0]),
+                ("c11", s3, "A bell rings", "heard:whole", [4.0, 6.0]),
+                ("c12", s3, "Nothing moves at 00:05.0", "own:the overview, by eye", [4.0, 6.0]),
+                ("c13", s3, "A logo shows", "seen:zoom_9.99_none", [4.0, 6.0]),
+                ("c14", s3, "The block is red", f"seen:{self.own}", [4.0, 6.0]),
+                ("c15", "report swappable[0]", "the tone", "?", [0.0, 6.0]),
             ],
         )
         self.assertFalse([k for c in claims for k in c if k.startswith("_")])
         c = {x["claim"]: x for x in claims}
-        self.assertEqual(c["c5"]["at"], 3.0)
+        self.assertEqual(c["c6"]["at"], 3.0)
         self.assertEqual(c["c4"]["sentence"], "A tone sounds under the bars; the cut lands at 00:02.0.")
 
         def pack(cid, k=0):
@@ -224,18 +226,28 @@ class Verify(unittest.TestCase):
         # a cited view goes in the pack as it is
         for cid, src in (
             ("c2", os.path.join(self.d, "shots", "shot_03.jpg")),
-            ("c5", os.path.join(self.d, "look", self.zoom + ".jpg")),
-            ("c6", os.path.join(self.d, "look", "moves.jpg")),
-            ("c13", self.own),
+            ("c6", os.path.join(self.d, "look", self.zoom + ".jpg")),
+            ("c7", os.path.join(self.d, "look", "moves.jpg")),
+            ("c14", self.own),
         ):
             self.assertEqual(len(c[cid]["pack"]), 1, c[cid])
             with open(pack(cid), "rb") as a, open(src, "rb") as b:
                 self.assertEqual(a.read(), b.read(), cid)
-        self.assertEqual(c["c13"]["pack"], ["packs/my frame.jpg"])
+        self.assertEqual(c["c14"]["pack"], ["packs/my frame.jpg"])
         # a movement `track` measured: its evidence sheet, with the items it cites as measured
-        self.assertEqual(c["c7"]["pack"], ["packs/hello.jpg"])
-        self.assertEqual([x["id"] for x in c["c7"]["cites"]], [f"state:cap:{hello}", self.move])
-        self.assertEqual(c["c7"]["cites"][1]["summary"], self.ledger[self.move]["summary"])
+        self.assertEqual(c["c8"]["pack"], ["packs/hello.jpg"])
+        self.assertEqual([x["id"] for x in c["c8"]["cites"]], [f"state:cap:{hello}", self.move])
+        self.assertEqual(c["c8"]["cites"][1]["summary"], self.ledger[self.move]["summary"])
+        # a measured statement: what it cites, as text (its summary and every value measured), no picture, so the
+        # verifier checks the words against the measurement
+        self.assertEqual(c["c5"]["pack"], ["packs/measured_cut_1.txt"])
+        self.assertEqual([x["id"] for x in c["c5"]["cites"]], ["cut:1"])
+        self.assertNotIn("moments", c["c5"])
+        told = read(pack("c5")).splitlines()
+        self.assertEqual(told[0], "cut:1 (cut), 2.000 s")
+        self.assertEqual(told[1], self.ledger["cut:1"]["summary"])
+        self.assertEqual(told[2], verify.VALUES_HEAD)
+        self.assertIn("  cut:1 start: 2 s", told)
         # a sound claim: the sound of the cited items' window, 0.5 s either side, and the numbers measured there
         self.assertEqual(c["c4"]["pack"], ["packs/sound_00.00_02.77.wav", "packs/sound_00.00_02.77.json"])
         self.assertEqual([x["id"] for x in c["c4"]["cites"]], ["sound:1"])
@@ -250,12 +262,12 @@ class Verify(unittest.TestCase):
         self.assertEqual([x["id"] for x in nums["sound_windows"]], ["sound:1", "sound:2", "sound:3"])
         self.assertEqual([x["word"] for x in nums["words_recognized"]], ["hello"])
         # a heard: clip that listen did not cut: the statement's own stretch, and a note saying so
-        self.assertEqual(c["c10"]["pack"][0], "packs/sound_04.00_06.00.wav")
-        self.assertIn("'whole' is not one `listen` cut", c["c10"]["note"])
-        self.assertIn("'zoom_9.99_none' is not in the scan folder", c["c12"]["note"])
+        self.assertEqual(c["c11"]["pack"][0], "packs/sound_04.00_06.00.wav")
+        self.assertIn("'whole' is not one `listen` cut", c["c11"]["note"])
+        self.assertIn("'zoom_9.99_none' is not in the scan folder", c["c13"]["note"])
         # every other claim: a few frames over its stretch, on sheets shared between claims
         framed = [x for x in claims if "moments" in x]
-        self.assertEqual([x["claim"] for x in framed], ["c1", "c3", "c8", "c9", "c11", "c12", "c14"])
+        self.assertEqual([x["claim"] for x in framed], ["c1", "c3", "c9", "c10", "c12", "c13", "c15"])
         for x in framed:
             self.assertTrue(1 <= len(x["moments"]) <= verify.PACK_MOMENTS, x)
             self.assertTrue(all(x["time"][0] <= t < x["time"][1] for t in x["moments"]), x)
@@ -271,11 +283,12 @@ class Verify(unittest.TestCase):
             sorted({os.path.basename(p) for x in claims for p in x["pack"]}),
         )
         guide = read(os.path.join(v, "README.md"))
-        self.assertIn("14 statements", guide)
+        self.assertIn("15 statements", guide)
         self.assertIn("answers.json", guide)
         self.assertNotIn(self.d, guide)
-        self.assertIn("verify: 14 claim(s)", r.stdout)
-        self.assertIn(f"NOTE c12 ({s3})", r.stdout)
+        self.assertIn("verify: 15 claim(s) in", r.stdout)
+        self.assertIn("1 measured statement(s), 11 other marked statement(s), 3 sentence(s) of prose", r.stdout)
+        self.assertIn(f"NOTE c13 ({s3})", r.stdout)
 
     def test_each_run_starts_the_folder_afresh(self):
         j = judgment("Bars stand still.", *self.ids)

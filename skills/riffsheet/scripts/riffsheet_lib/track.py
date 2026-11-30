@@ -1568,14 +1568,22 @@ def move_values(rec, s):
     """The numbers of one movement as (kind, name, value), for a statement that cites it as measured: its frames
     (steps from its start to its end) and duration in seconds, and for an entrance or exit the keys a caption or
     graphic takes (enter_*, exit_*; the style is a word and the ease a curve, not numbers). enter_scale is the
-    size at the first frame as a share of the held one, as `0.7 of its size` gives it."""
+    size at the first frame as a share of the held one, as `0.7 of its size` gives it. The offsets are signed
+    (right and down positive) and, as the words give them, each amount is also named by its direction
+    (`enter: starts left of where it holds`), so a number given with the wrong direction is told by its name."""
     out = [("count", "frames", s.get("frames")), ("time", "duration", round(s["to"] - s["from"], 3))]
     first = next((x for x in rec["segments"] if x["kind"] == s["kind"]), None)
     if s["kind"] in ("enter", "exit") and first is s:  # the keys are the first entrance's (exit's): Cut.keys
-        for key, v in (rec.get(s["kind"]) or {}).items():
+        side = s["kind"]
+        for key, v in (rec.get(side) or {}).items():
             kind = KEY_KINDS.get(key.split("_", 1)[1])
             if kind:
                 out.append((kind, key, v))
+            if key.endswith(("_dx", "_dy")) and isinstance(v, (int, float)):
+                way = ("right of" if v >= 0 else "left of") if key.endswith("_dx") else ("below" if v >= 0 else "above")
+                at = "starts" if side == "enter" else "ends"
+                held = "where it holds" if side == "enter" else "where it held"
+                out.append(("share", f"{side}: {at} {way} {held}", abs(v)))
     return out
 
 

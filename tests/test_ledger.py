@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skills", "riffsheet", "scripts")
 )
-from riffsheet_lib import build, coverage, ledger, sound, sources, track  # noqa: E402
+from riffsheet_lib import build, coverage, ledger, sound, sources, track, verify  # noqa: E402
 
 FRAME = 1 / 30
 
@@ -166,7 +166,8 @@ class MeasuredValues(unittest.TestCase):
             {v["name"]: (v["kind"], v["value"]) for v in enter["values"]},
             {"frames": ("count", 6), "duration": ("time", 0.2), "enter_dx": ("share", 0.0),
              "enter_dy": ("share", 0.05), "enter_scale": ("share", 0.5), "enter_opacity": ("share", 1.0),
-             "enter_dur": ("time", 0.2)},
+             "enter_dur": ("time", 0.2), "enter: starts right of where it holds": ("share", 0.0),
+             "enter: starts below where it holds": ("share", 0.05)},
         )  # fmt: skip
         self.assertEqual(  # no exit keys
             track.move_values(rec, rec["segments"][3]), [("count", "frames", 3), ("time", "duration", 0.1)]
@@ -184,6 +185,59 @@ class MeasuredValues(unittest.TestCase):
         self.assertEqual(numbers_check("{a sharp hit at 2.8 s|measured:sound:2}"), "passed")
         self.assertEqual(numbers_check("{it grows from 0.5 of its size over 6 frames|measured:move:pop:1}"), "passed")
         self.assertEqual(numbers_check("{it grows over 8 frames|measured:move:pop:1}"), "failed")
+
+
+class Directions(unittest.TestCase):
+    """Each amount of the camera, a framing and an entrance is kept with its direction: signed, and named by the
+    direction it goes, so a number given with the wrong direction agrees only with a value whose name says the
+    other one, and a measured statement goes to the verifier with those names (verify.measured_text)."""
+
+    CAM = {
+        "measured": True,
+        "scale": 0.8,
+        "shift": [0.1, -0.05],  # the picture moves right and up: the camera pans left and tilts down
+        "drift": 0.25,
+        "shake": {"place": 0.001},
+        "moves": [
+            {"kind": "zoom", "from": 1.0, "to": 2.0, "scale": 0.8, "shift": [0.0, 0.0]},
+            {"kind": "place", "from": 2.0, "to": 3.0, "scale": 1.0, "shift": [0.1, -0.05]},
+        ],
+        "unresolved": [],
+    }
+
+    def test_camera_values_carry_their_direction(self):
+        from riffsheet_lib import camera
+
+        got = {name: (k, v) for k, name, v in camera.camera_values(self.CAM)}
+        self.assertEqual(got["pulled out over the shot"], ("scale", 1.25))
+        self.assertEqual(got["scale (over 1: larger)"], ("scale", 0.8))
+        self.assertEqual(got["picture shift x (right +)"], ("share", 0.1))
+        self.assertEqual(got["pan left"], ("share", 0.1))
+        self.assertEqual(got["tilt down"], ("share", 0.05))
+        self.assertEqual(got["move 1 pull out"], ("scale", 1.25))
+        self.assertEqual(got["move 2 pan left"], ("share", 0.1))
+        self.assertEqual(got["move 2 tilt down"], ("share", 0.05))
+        self.assertNotIn("pan right", got)
+        self.assertNotIn("move 1 push in", got)
+        values = [(k, name, v) for k, name, v in camera.camera_values(self.CAM)]
+
+        def agree(text):
+            (n,) = sources.numbers(text)
+            return sources.agrees(n, values, FRAME)
+
+        self.assertEqual(agree("1.25x"), "pulled out over the shot")  # its name says out, whatever the words say
+        self.assertEqual(agree("-0.05"), "picture shift y (down +)")  # a signed number agrees only with its sign
+        self.assertEqual(agree("0.8x"), "scale (over 1: larger)")
+        framing = {name: v for _, name, v in camera.framing_values(
+            {"same_framing": True, "change": "pulled out", "scale": 0.64, "crop": [0.1, 0.1, 0.74, 0.74],
+             "offset": [-0.08, 0.02], "turn": 0.0})}  # fmt: skip
+        self.assertEqual(framing["pulled out"], 1.562)
+        self.assertEqual(
+            (framing["offset left"], framing["offset down"], framing["offset x (right +)"]), (0.08, 0.02, -0.08)
+        )
+        text = verify.measured_text("camera:S2 (camera), 0.000-4.000 s", "camera of S2", values)
+        self.assertIn("  move 2 pan left: 0.1\n", text)
+        self.assertIn("  move 1 pull out: 1.25x\n", text)
 
 
 class Claims(unittest.TestCase):
@@ -205,6 +259,18 @@ class Claims(unittest.TestCase):
             unc, prose=True,
         )  # fmt: skip
         return src, unc
+
+    def test_a_measured_statement_is_a_claim_whose_verdict_counts(self):
+        """build compares a measured statement's numbers; its words go to the verifier, and a refuted one (a pan given
+        left where the values name it right) is an open check."""
+        said = self.Said({"pans left 0.13": ("refuted", "the values say pan right 0.13", "")})
+        src = sources.Sources("", {}, {}, lambda it: [], {}, {}, False, FRAME, answers=said)
+        src.take("The camera {pans left 0.13|measured:camera:S2}.", [0.0, 4.0], "here", [], prose=True)
+        self.assertEqual([(c["text"], c["source"]) for c in src.claims], [("pans left 0.13", "measured:camera:S2")])
+        self.assertEqual(
+            src.refuted,
+            ["REFUTED by the verifier, here: 'pans left 0.13': it saw instead: the values say pan right 0.13"],
+        )
 
     def test_verdicts(self):
         src, unc = self.take()
