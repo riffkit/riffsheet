@@ -13,12 +13,12 @@ an invention. The check protects against an agent that cannot hear inventing wha
 protect against someone who deliberately forges the record, which is a file in the scan folder.
 
 The record and the cut files belong to the scan they were made for: `scan` removes the folders that hold
-them (`hearing/`, `listen/`) whenever it writes a scan folder, so a pass or a clip of an earlier video in
+them (`hearing/`, `listen/`) whenever it writes a scan folder, so a passed check or a clip of an earlier video in
 the same folder cannot outlive it.
 
-After a pass, `listen` cuts the video's sound around each measured sound event, and the whole track when it
+Once the check is passed, `listen` cuts the video's sound around each measured sound event, and the whole track when it
 is short, into files the agent opens; `build` then takes the agent's statements of what the sound is (the
-judgment's `heard`), each marked heard by the agent. Without a pass, `build` refuses them."""
+judgment's `heard`), each marked heard by the agent. Without a passed check, `build` refuses them."""
 
 import datetime
 import hashlib
@@ -105,7 +105,7 @@ HEX = re.compile(r"[0-9a-f]+")
 def _complete(d, n, c):
     """Whether check number n (from 1) is a whole record of a check the tool made in this folder: its sound
     file is there under the name the tool gave it, and its salt, hash, rounds and digit count are those the
-    tool writes. A pass counts only then."""
+    tool writes. A passed check counts only then."""
     salt, digest = c.get("salt"), c.get("digest")
     return (
         c.get("file") == f"check_{n}.wav"
@@ -126,7 +126,7 @@ def _complete(d, n, c):
 def hearing_state(d):
     """What the hearing record says for this analysis: passed, failed, cannot_hear or not_taken, and the
     checks taken. The last check answered decides; one made but not answered counts for nothing, and so does
-    a pass whose record is not whole (see _complete)."""
+    a passed check whose record is not whole (see _complete)."""
     rec = read_record(d)
     done = [
         c
@@ -232,8 +232,8 @@ def cmd_hear_check(a):
         else:
             print(
                 f"hear-check: FAILED: that is not what the file says ({len(given)} digit(s) given, "
-                f"{HEAR_DIGITS} spoken). Without a pass, what the sound is stays not judged, and `build` refuses "
-                f"statements of it. If you cannot open sound, record it with --cannot-hear; if you heard the "
+                f"{HEAR_DIGITS} spoken). Without a passed check, what the sound is stays not judged, and `build` "
+                f"refuses statements of it. If you cannot open sound, record it with --cannot-hear; if you heard the "
                 f"file and mistyped, take a new check ({_cmd()} hear-check {_q(d)}): each check is a new number."
             )
         return
@@ -354,7 +354,7 @@ def cmd_listen(a):
         }[st]
         die(
             f"listen cuts sound for an agent that passed the hearing check, and {why}: "
-            f"{_cmd()} hear-check {_q(d)} makes one. Without a pass, what the sound is stays not judged"
+            f"{_cmd()} hear-check {_q(d)} makes one. Without a passed check, what the sound is stays not judged"
         )
     dur = idx["facts"]["duration_video_s"]
     if a.start is not None or a.end is not None:

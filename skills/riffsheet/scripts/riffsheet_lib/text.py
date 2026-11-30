@@ -92,7 +92,7 @@ class RegionStates:
         aw = even(min(SEG_W, cw))
         ah = max(8, round(aw * ch / cw / 2) * 2)
         gc, gr = max(1, aw // CELL), max(1, ah // CELL)
-        self.aw, self.ah, self.n_px, self.nc = aw, ah, aw * ah, gc * gr
+        self.aw, self.ah, self.n_px, self.n_cells = aw, ah, aw * ah, gc * gr
         gpath, fpath, cpath = (os.path.join(tmp, f"seg_{x}.raw") for x in "gdc")
         fc = (
             f"[0:v]crop={cw}:{ch}:{cx}:{cy},scale={aw}:{ah}:flags=area,format=gray,split[g][t];"
@@ -108,10 +108,10 @@ class RegionStates:
         )
         if r.returncode != 0:
             die("region decode failed: " + r.stderr.decode()[-400:])
-        n_px, nc = self.n_px, self.nc
+        n_px, n_cells = self.n_px, self.n_cells
         self.G = _frames_of(gpath, n_px, None)
         dif = _frames_of(fpath, n_px, bytes(n_px))
-        self.cel = [[v / 255 for v in b] for b in _frames_of(cpath, nc, bytes(nc))]
+        self.cel = [[v / 255 for v in b] for b in _frames_of(cpath, n_cells, bytes(n_cells))]
         if not (len(self.G) == len(dif) == len(self.cel) == self.N):
             die(f"region decode gave {len(self.G)}/{len(dif)}/{len(self.cel)} frames, index has {self.N}")
         self.lo = [_flags(b, HOLD_T) for b in dif]
@@ -212,7 +212,7 @@ class RegionStates:
             prv = cel[i - 1] if i - 1 > first else None
             nxt = cel[i + 1] if i + 1 <= last else None
             w = [k for k in range(max(first + 1, i - 15), min(last, i + 15) + 1) if abs(k - i) > 1]
-            for c in range(self.nc):
+            for c in range(self.n_cells):
                 x = cel[i][c]
                 if x < CELL_FLOOR or x < STEP_X * max(prv[c] if prv else 0.0, nxt[c] if nxt else 0.0):
                     continue

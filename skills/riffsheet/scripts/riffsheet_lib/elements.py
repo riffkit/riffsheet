@@ -31,7 +31,7 @@ EL_FULL_FRAME = 0.6  # what came and went with it covering this share of the fra
 
 
 class _Found:
-    """Where one pass of measure_element found the element: in time (the frames it settles on and starts
+    """Where one run of measure_element found the element: in time (the frames it settles on and starts
     leaving), and in the search area (its mask and box in analysis pixels)."""
 
 
@@ -100,7 +100,7 @@ def _hold_ends(Mk, r, N, ONE):
 
 
 def _find_once(video, W, H, N, r, rough, grow, tmp):
-    """One pass over the search area `grow` makes: returns (why, None) when the evidence does not
+    """One search over the area `grow` makes: returns (why, None) when the evidence does not
     settle where the element is, else (None, found)."""
     f = _Found()
     f.area = _search_area(rough, grow)
@@ -273,7 +273,7 @@ def _native_mask(F, life, pre, post, sw, sh):
 
 def _refine_box(video, W, H, coarse, f, life, pre, post, tmp):
     """The element's box on native pixels: what holds through its life, changed from before it appeared
-    and after it left. The analysis pass can miss parts of the element: refine over the coarse box
+    and after it left. The measurement at the analysis size can miss parts of the element: refine over the coarse box
     widened by half its size each side (more on a side the element reaches), keeping the part connected
     to the coarse core. Returns (box, measured fields) or (None, {})."""
     cw, ch = f.px[2], f.px[3]
@@ -409,7 +409,7 @@ def measure_element(video, info, pts, rough, t, tmp, cuts=()):
     if box is None:
         box = coarse
         out["precision_px"] = round(cw / f.ow, 1)
-        out["box_note"] = "native refinement found no pixels; box from the analysis pass"
+        out["box_note"] = "native refinement found no pixels; box as measured at the analysis size"
     # the element pointed at lies inside the box pointed at; what was measured must too (else the box
     # caught another layer, a caption beside it, or the picture): absent rather than wrong
     inside = _overlap(box, rough) * min(
@@ -584,7 +584,7 @@ def find_panes(video, info, pts, events, shots, tmp):
                     }
                 )
             k += 1
-    # lines inside one pane (rules of a recorded app screen) also pass for a while; per axis keep the
+    # lines inside one pane (rules of a recorded app screen) also qualify for a while; per axis keep the
     # line that lasts longest (then has most evidence) wherever lives overlap
     kept = []
     for P in sorted(panes, key=lambda P: (-(P["off"] - P["on"]), -len(P["evidence"]))):

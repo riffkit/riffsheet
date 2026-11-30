@@ -240,7 +240,7 @@ def cmd_color(a):
     if cav and not gain:
         print(
             "  CAVEATS (do not name a color from a value these affect; box something known to be white or "
-            "gray in the same frame and pass it as --ref to correct for the light):"
+            "gray in the same frame and give it as --ref to correct for the light):"
         )
         for c in cav:
             print("    - " + c)

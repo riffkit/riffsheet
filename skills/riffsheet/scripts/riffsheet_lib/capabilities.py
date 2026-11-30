@@ -328,7 +328,7 @@ def sound_line(hearing):
             "are marked heard by the agent. Times and loudness are measured by the tool."
         )
     why = {
-        "failed": "this agent did not pass the hearing check",
+        "failed": "this agent failed the hearing check",
         "cannot_hear": "this agent cannot hear (at the hearing check it said it cannot open sound)",
         "not_taken": "no hearing check was taken for this analysis",
     }[st]

@@ -53,6 +53,25 @@ class Failures(unittest.TestCase):
         self.assertEqual(manifest.pop("skills"), ["./"])
         self.assertEqual(manifest, legacy)
 
+    def test_the_skill_folder_holds_none_of_the_words_a_directory_check_flags(self):
+        """A plugin directory's check flags `pass`, `nc` and `npx` as words or names in the files it installs (a
+        word that names a network tool or a command that skips): none is written anywhere in the skill folder."""
+        import re
+
+        flagged = re.compile(r"(?<![A-Za-z0-9_])(pass|nc|npx)(?![A-Za-z0-9_])", re.IGNORECASE)
+        found = []
+        for root, _, files in os.walk(clips.SKILL):
+            for name in files:
+                path = os.path.join(root, name)
+                with open(path, "rb") as fh:
+                    data = fh.read()
+                if b"\0" in data:
+                    continue  # an image
+                for k, line in enumerate(data.decode("utf-8").splitlines(), 1):
+                    if flagged.search(line):
+                        found.append(f"{os.path.relpath(path, clips.SKILL)}:{k}: {line.strip()}")
+        self.assertEqual(found, [])
+
     def test_ffmpeg_missing(self):
         empty = os.path.join(clips.WORK, "empty bin")
         os.makedirs(empty, exist_ok=True)

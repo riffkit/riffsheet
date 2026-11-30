@@ -937,7 +937,7 @@ def build_own_means(s):
 
 def build_heard(s):
     """What the sound is, as the agent heard it: only after it passed the hearing check for this analysis,
-    and each from a sound file `listen` cut. Without a pass every such statement refuses the build."""
+    and each from a sound file `listen` cut. Without a passed check, every such statement refuses the build."""
     given = s.J.get("heard") or []
     if not isinstance(given, list):
         s.problems.append('heard: give a list of statements, [{"clip": NAME, "about": ..., "text": "..."}, ...]')

@@ -15,8 +15,8 @@ an item's time or a clip's span lies inside the statement's stretch; and that ea
 statement agrees with a measured value of what it cites. It never reads what the words say. Each check is
 recorded as passed, failed or not run (with why): a check that did not run is never counted as passed.
 
-The same pass records the statements an independent verifier is given (`verify`): each marked statement but a
-measured one, and each sentence of prose with no mark (the prose split after `.`, `?` or `!` and white space).
+Taking the marks out also records the statements an independent verifier is given (`verify`): each marked statement
+but a measured one, and each sentence of prose with no mark (the prose split after `.`, `?` or `!` and white space).
 With a verifier's answers (`build --verified`), each statement's verdict decides how it goes out: a refuted one is
 an open check, one it could not tell goes out uncertain, a {words|?} one it confirmed goes out without its note."""
 

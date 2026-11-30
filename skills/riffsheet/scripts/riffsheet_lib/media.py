@@ -75,7 +75,7 @@ def concat_q(s):
 
 # ----------------------------------------------------------------------------- probing
 def run_timeout_for(duration_s):
-    """One ffmpeg pass over a long video can take minutes; the cap only stops a hung process."""
+    """One ffmpeg run over a long video can take minutes; the cap only stops a hung process."""
     return max(600, int(10 * (duration_s or 0)))
 
 
