@@ -1,19 +1,25 @@
-"""The camera, measured from the whole picture with `track`'s similarity fit (track.fit).
+"""The camera, measured from the picture's motion with `track`'s similarity fit (track.fit).
 
 At each shot change: whether the picture after is the picture before shown larger (a crop of it: the same
 framing pushed in), shown smaller (pulled out) or at its own size, or another picture. Both ways round are
 fitted: the frame after as a crop of the frame before, and the frame before as a crop of the frame after.
 
-Within each shot: the whole picture fitted from each frame to the next (scale, place, turn), the fits chained
-into the picture's path through the shot, the path cut into moves (push in, pull out, pan, tilt) and the shake
-around it measured. Where the fit explains too little of the picture (its content changes everywhere: motion
-blur, a graphic animating, light changing) the stretch is unresolved, with the reason; a short one is measured
-across, from the frame before it to the frame after it.
+Within a shot (or a window of one): the picture fitted from each frame to the next (scale, place, turn), with any
+parts the agent leaves out (boxes, each for a stretch of time) not looked at, the fits chained into the picture's
+path, the path cut into moves (push in, pull out, pan, tilt), and the shake around it measured. The scan fits the
+whole picture, which is the camera's motion only where the picture is the background; which part of a picture is
+the background is the agent's call, so the scan adds evidence instead of a verdict: along the path, the share of the
+picture's detail that holds still, that moves with the fit, and that does neither, and where each lies. The
+`camera` command measures the same with the parts that are not background left out. Where the fit explains too
+little of the picture (its content changes everywhere: motion blur, a graphic animating, light changing) the
+stretch is unresolved, with the reason; a short one is measured across, from the frame before it to the frame after
+it.
 
 How well a fit explains the picture is measured block by block: the frame is cut into blocks (BLOCKS across
-the short side, BLOCKS_LONG along the long one), the similarity of each block with detail is taken where the
-fit places it, and the median over the blocks is the fit's agreement. Something that moves on its own or
-covers part of the picture (a person, a caption that changes at the cut) lowers a few blocks, not the median.
+the short side, BLOCKS_LONG along the long one; LEFT_OUT_BLOCKS when parts are left out), the similarity of each
+block with detail is taken where the fit places it, and the median over the blocks is the fit's agreement.
+Something that moves on its own or covers part of the picture (a person, a caption that changes at the cut)
+lowers a few blocks, not the median.
 
 Everything runs on small gray pictures from one ffmpeg run: every frame at CAM_PX (and half that) for the
 motion; the frames either side of each shot change at CUT_PX and three halvings for the shot changes.
@@ -67,34 +73,43 @@ PLACE_ROWS = 5  # ... and line up in at least this many rows of blocks: a captio
 # ----------------------------------------------------------------------------- within a shot
 FOLLOWS = 0.6  # agreement from which a frame-to-frame fit follows the picture ...
 BLOCKS_MIN = 6  # ... over at least this many blocks with detail
+LEFT_OUT_BLOCKS = (8, 12)  # the blocks along the short and the long side when parts are left out: a strip of the
+# picture between the boxes then still holds blocks of its own (a ceiling strip above a person: 6 blocks of a 4 x 6
+# grid, 16 of an 8 x 12 one); the path is the same on either grid
 BRIDGE_MAX_S = 1.0  # an unresolved stretch up to this long is measured across, frame before to frame after
 SMOOTH_S = 0.25  # the path is smoothed over this long to find where it turns back and to tell shake from moves
 MOVE_MIN = 0.02  # a move goes at least this far, at any speed: share of the frame, or log of the scale ...
-TURN = MOVE_MIN / 2  # ... one way: it ends where the path comes back toward where the move started by more than
-# half the least move (the size, and the place across and down taken together, each on its own)
-SHAKE = 0.0015  # the path's wobble around its smoothed course (robust spread, share of the frame) from which the
-# camera shakes
-EDGE = 0.5  # a change of the scale's log by z moves the frame's edges by z / 2 of the frame: the size's wobble is
+TURN = MOVE_MIN / 2  # ... one way: it ends where the path comes back from its farthest point by more than half the
+# least move (across, down and in size, each on its own) ...
+HOLD_S = 0.5  # ... or where it makes no progress past the path's own noise for this long
+SHAKE = 0.0015  # how far the path strays from its smoothed course (robust spread; share of the frame for the place,
+# the scale's log for the size), in either, from which the camera shakes
+EDGE = 0.5  # a change of the scale's log by z moves the frame's edges by z / 2 of the frame: the size's step is
 # weighed against the place's by it where the two are taken together
-LATE = 0.5  # frames: a frame shown up to half a frame early or late on its path is on it (a frame-rate change
-# drops or repeats frames, so the picture moves on unevenly from frame to frame without leaving its path)
 UNRESOLVED_MOST = 0.5  # with more than this share of a shot unresolved, its steadiness is not measured
-# whether the background holds still while the whole-picture path moves (a locked camera, something in front moving)
-CELL_PX = 8  # cells of the shot's first frame this many pixels across (at CAM_PX) are compared, small enough that
-# most cells show either the background or what moves in front of it, ...
+# a frame-rate cadence: a picture shown at another frame rate moves on unevenly but regularly (a step twice as long,
+# or a frame shown twice, every few frames); each step is compared with the typical step around it (the median of
+# the 9 around it) ...
+MEASURABLE_STEP = 0.001  # ... where that moves the picture this much (share of the frame) ...
+LONG_STEP = (1.6, 2.4)  # ... and is long within these times the typical step ...
+REPEATED_STEP = 0.4  # ... repeated within this ...
+NORMAL_STEP = (0.6, 1.4)  # ... and normal within these. A cadence is found with at least CADENCE_STEPS measurable
+CADENCE_STEPS = 12  # steps, half of them or more normal, at least CADENCE_MIN long (or repeated) ones and
+CADENCE_MIN = 3  # CADENCE_SHARE of the measurable steps (a cadence comes every few frames: 3 long steps 78 frames
+CADENCE_SHARE = 0.1  # apart on a real clip are none), ...
+CADENCE_RECUR = 0.5  # ... at least this share of as many as one every median gap would make over the measurable
+# steps (a cadence recurs through the shot: on real clips bursts of 4 or 5 uneven steps in one stretch stay out) ...
+CADENCE_REGULAR = 2 / 3  # ... and this share of the gaps between successive ones within a frame of their median gap
+# the picture's evidence along the path: which part holds still, which moves with the fit, which does neither
+CELL_PX = 8  # cells of a frame this many pixels across (at CAM_PX) are compared, small enough that most cells show
+# either the background or what moves in front of it, ...
 CELL_STEP = 2  # ... on pixels this far apart
 CELL_MATCH = 0.9  # a cell is where it was (or where the path moved it) when it matches there this well ...
 CELL_BETTER = 0.1  # ... and this much better than at the other place
-SEPARATE_PX = 2.0  # checked at the first frame the path moves the frame's corners this many pixels, and at the
-# frame it moves them farthest
-CELLS_MIN = 6  # the background holds still in at least this many cells at each check ...
-HOLDS_OVER = 2  # ... and in this many times as many as move with the path: then the camera is locked (on real clips:
-# 4 times as many or more for a locked camera with someone moving in front, 1.1 to 1.5 times for a split screen with
-# a still pane over a moving one, under 1 for a moving camera)
-HOLDS_SHARE = 1 / 3  # with more cells holding still than moving with the path at both checks, but not HOLDS_OVER
-# times as many, or this share of the cells holding still at either check, the camera's steadiness is not given:
-# something large moves in front of a locked camera, or a moving camera has large still parts over its picture (a
-# picture of still bars with thin lines moving over it held 0.34 of its cells while its path followed the lines)
+SEPARATE_PX = 2.0  # a check runs from a frame to the first frame the path moves the frame's corners this many pixels,
+# and each cell is told at the first frame the path moves it this far: where it was and where the path moved it are
+# then this far apart
+CHECK_EVERY_S = 0.25  # checks start at most this often
 
 
 class Frames:
@@ -107,18 +122,21 @@ def _size(W, H, short):
     return max(8, int(round(W * k / 4)) * 4), max(8, int(round(H * k / 4)) * 4)
 
 
-def decode(video, info, n, cut_frames, tmp):
-    """One ffmpeg run over the video: every frame at the motion sizes, the chosen frames at the cut sizes. A
-    stream that gives other than `n` frames leaves that part None."""
+def decode(video, info, n, cut_frames, tmp, window=None):
+    """One ffmpeg run over the video: every frame (or only the frames `window` lists, by decoder frame number) at
+    the motion sizes, the chosen frames at the cut sizes. A stream that gives other than the frames asked for
+    leaves that part None."""
     W, H = info["width"], info["height"]
     mw, mh = _size(W, H, CAM_PX)
     msizes = [(mw, mh), (mw // 2, mh // 2)]
     cw, ch = _size(W, H, CUT_PX)
     csizes = [(cw >> lv, ch >> lv) for lv in range(CUT_LEVELS)]
     cut_frames = sorted(set(cut_frames))
-    g = "[0:v]split=2[all][sel];[all]split=2[m0][m1];"
+    count = n if window is None else len(window)
+    g = "[0:v]split=2[all][sel];[all]" if window is None else select_graph(window) + ","
+    g += "split=2[m0][m1];"
     g += f"[m0]scale={mw}:{mh}:flags=area,format=gray[o0];[m1]scale={mw // 2}:{mh // 2}:flags=area,format=gray[o1]"
-    outs = [("o0", mw * mh, n), ("o1", mw * mh // 4, n)]
+    outs = [("o0", mw * mh, count), ("o1", mw * mh // 4, count)]
     if cut_frames:
         sel = select_graph(cut_frames)
         g += ";[sel]" + sel[len("[0:v]") :] + f",split={CUT_LEVELS}" + "".join(f"[c{k}]" for k in range(CUT_LEVELS))
@@ -126,7 +144,7 @@ def decode(video, info, n, cut_frames, tmp):
             blur = f",gblur=sigma={T.COARSE_BLUR}" if lv == CUT_LEVELS - 1 else ""
             g += f";[c{lv}]scale={sw}:{sh}:flags=area,format=gray{blur}[p{lv}]"
             outs.append((f"p{lv}", sw * sh, len(cut_frames)))
-    else:
+    elif window is None:
         g += ";[sel]nullsink"
     script = os.path.join(tmp, "camera_x.txt")
     write_text(script, g)
@@ -325,15 +343,18 @@ def agreement(img, w, h, PH, state, skip=None):
 
 
 def pyramid(imgs, sizes, P, state, top, skips=None, iters=8):
-    """track.fit from level `top` down to level 0, each level starting where the one above ended."""
+    """track.fit from level `top` down to level 0, each level starting where the one above ended: the state, and
+    whether the fit steered at any level (where it cannot, too little of the picture matches the points there, and
+    the state stays where it started)."""
+    steered = False
     for lv in range(top, -1, -1):
         if len(P[lv]) < 8:
             continue
         w, h = sizes[lv]
-        st, steered, _ = T.fit(imgs[lv], w, h, P[lv], lv, state, iters, None, skips[lv] if skips else None)
-        if steered:
-            state = st
-    return state
+        st, moved, _ = T.fit(imgs[lv], w, h, P[lv], lv, state, iters, None, skips[lv] if skips else None)
+        if moved:
+            state, steered = st, True
+    return state, steered
 
 
 def inverse(st, anchor):
@@ -415,9 +436,11 @@ def search_crops(P, oth, w, h, lv, skip, smin=CROP_MIN, smax=1.0):
 
 class Picture:
     """A frame as the picture fitted: its edge points at every level and its spread pixels (with their values at
-    the first `soft` levels), the pixels of `skip` (by level) left out."""
+    the first `soft` levels, in blocks of `blocks`), the pixels of `skip` (by level) left out."""
 
-    def __init__(self, imgs, sizes, skip=None, step=EDGE_STEP, spread=SPREAD_STEP, soft=None):
+    def __init__(
+        self, imgs, sizes, skip=None, step=EDGE_STEP, spread=SPREAD_STEP, soft=None, blocks=(BLOCKS, BLOCKS_LONG)
+    ):
         self.imgs, self.sizes = imgs, sizes
         self.anchor = center(sizes[0])
         sk = skip or [None] * len(sizes)
@@ -426,7 +449,7 @@ class Picture:
             for lv in range(len(sizes))
         ]
         n = soft or len(sizes)
-        self.PH = spread_points(imgs[:n], sizes[:n], self.anchor, spread, sk[0])
+        self.PH = spread_points(imgs[:n], sizes[:n], self.anchor, spread, sk[0], blocks)
 
 
 def best_crop(ref, oth, skips, smin=CROP_MIN, smax=1.0):
@@ -440,12 +463,12 @@ def best_crop(ref, oth, skips, smin=CROP_MIN, smax=1.0):
     ranked = []
     for st in search_crops(ref.P[top], oth[top], w, h, top, skips[top] if skips else None, smin, smax):
         if top >= 2:  # fitted on the levels above level 0 (shifted down one, with the state)
-            st = _up(pyramid(oth[1:], ref.sizes[1:], ref.P[1:], _down(st), top - 2, skips[1:] if skips else None))
+            st = _up(pyramid(oth[1:], ref.sizes[1:], ref.P[1:], _down(st), top - 2, skips[1:] if skips else None)[0])
         ranked.append((agreement(oth[0], W0, H0, ref.PH[::3], st, sk0)[0], st))
     ranked.sort(key=lambda x: -x[0])
     best = (0.0, 0, (1.0, 0.0) + ref.anchor)
     for _, st in ranked[:2]:
-        st = pyramid(oth, ref.sizes, ref.P, st, 0, skips)
+        st = pyramid(oth, ref.sizes, ref.P, st, 0, skips)[0]
         a, nb = agreement(oth[0], W0, H0, ref.PH, st, sk0)
         if a > best[0]:
             best = (a, nb, st)
@@ -618,7 +641,7 @@ def fitted_framing(before, after, sizes):
         tries.append((a, nb, st, way, ref, oth, sk))
     # at its own size (a jump cut): nothing left out, the pixels that hold are the evidence
     ref = Picture(after, sizes, None, CUT_EDGE_STEP, CUT_SPREAD_STEP, 3)
-    st = pyramid(before, sizes, ref.P, (1.0, 0.0) + ref.anchor, len(sizes) - 2)
+    st = pyramid(before, sizes, ref.P, (1.0, 0.0) + ref.anchor, len(sizes) - 2)[0]
     if abs(math.log(st[0])) < SCALE_SAME:
         a, nb = agreement(before[0], W0, H0, ref.PH, st)
         tries.append((a, nb, st, "same", ref, before, None))
@@ -643,7 +666,7 @@ def fitted_framing(before, after, sizes):
     flipped = [upside_down(oth[lv], *sizes[lv]) for lv in range(len(sizes))]
     fsk = [upside_down(skips[lv], *sizes[lv]) for lv in range(len(sizes))] if skips else None
     if way == "same":
-        st0 = pyramid(flipped, sizes, ref.P, (1.0, 0.0) + ref.anchor, len(sizes) - 2)
+        st0 = pyramid(flipped, sizes, ref.P, (1.0, 0.0) + ref.anchor, len(sizes) - 2)[0]
     else:
         st0 = best_crop(ref, flipped, fsk)[2]
     chance = len(lined_up(flipped[0], W0, H0, ref.PH, st0, fsk[0] if fsk else None)[0])
@@ -695,43 +718,62 @@ def framing_words(rec):
 
 
 # ----------------------------------------------------------------------------- frame to frame
-def step(F, i, prev):
-    """The whole picture of frame i+1 fitted against frame i: (state relative to frame i at the motion size,
-    agreement, blocks). Starts from `prev` (the step before) and, when that does not follow, from no motion."""
+def _union(a, b):
+    """Two masks ([level 0, level 1] bytes, 1 = left out, or None) as one."""
+    if a is None or b is None:
+        return a or b
+    return [bytes(x | y for x, y in zip(p, q)) for p, q in zip(a, b)]
+
+
+def step(F, i, prev, mask=None, blocks=(BLOCKS, BLOCKS_LONG)):
+    """The picture of frame i+1 fitted against frame i, with what mask(i) leaves out of frame i and mask(i+1) of
+    frame i+1 not looked at: (state relative to frame i at the motion size, agreement, blocks, stuck). Starts from
+    `prev` (the step before) and, when that does not follow, from no motion. A fit started from the step before that
+    cannot steer (too little of the picture there matches it) measures nothing: it comes back with agreement 0 and
+    stuck, so the step is unresolved and a short stretch of such steps is measured across (bridge); taken as it is,
+    the step before would be repeated, and over a flat picture its zoom run on frame after frame."""
     sizes = F.msizes
     imgs_a = [F.motion[lv][i] for lv in range(2)]
     imgs_b = [F.motion[lv][i + 1] for lv in range(2)]
+    ska, skb = (mask(i), mask(i + 1)) if mask else (None, None)
     anchor = center(sizes[0])
-    P = [edge_points(imgs_a[lv], sizes[lv][0], sizes[lv][1], lv, anchor, max(1, EDGE_STEP >> lv)) for lv in range(2)]
-    PH = spread_points(imgs_a[:1], sizes[:1], anchor, SPREAD_STEP)
+    P = [
+        edge_points(imgs_a[lv], sizes[lv][0], sizes[lv][1], lv, anchor, max(1, EDGE_STEP >> lv), ska and ska[lv])
+        for lv in range(2)
+    ]
+    PH = spread_points(imgs_a[:1], sizes[:1], anchor, SPREAD_STEP, ska and ska[0], blocks)
     W0, H0 = sizes[0]
     home = (1.0, 0.0) + anchor
     best = None
     for start in [prev, home] if prev and prev != home else [home]:
-        st = pyramid(imgs_b, sizes, P, start, 1, iters=6)
-        a, nb = agreement(imgs_b[0], W0, H0, PH, st)
+        st, steered = pyramid(imgs_b, sizes, P, start, 1, skb, iters=6)
+        a, nb = agreement(imgs_b[0], W0, H0, PH, st, skb and skb[0])
+        if start is prev and not steered:
+            return st, 0.0, nb, True
         if best is None or a > best[1]:
-            best = (st, a, nb)
+            best = (st, a, nb, False)
         if a >= FOLLOWS and nb >= BLOCKS_MIN:
             break
     return best
 
 
-def bridge(F, i, j):
+def bridge(F, i, j, mask=None, blocks=(BLOCKS, BLOCKS_LONG)):
     """Frame j fitted against frame i across a stretch the frame-to-frame fit does not follow: at its own size,
     the picture before as a crop of the picture after (it shrank), or the picture after as a crop of the picture
-    before (it grew). (state from i to j at the motion size, agreement, blocks)."""
+    before (it grew), what either frame's mask leaves out left out of both. (state from i to j at the motion size,
+    agreement, blocks)."""
     sizes = F.msizes
     a_imgs = [F.motion[lv][i] for lv in range(2)]
     b_imgs = [F.motion[lv][j] for lv in range(2)]
+    sk = _union(mask(i), mask(j)) if mask else None
     W0, H0 = sizes[0]
-    pa = Picture(a_imgs, sizes)
-    st = pyramid(b_imgs, sizes, pa.P, (1.0, 0.0) + pa.anchor, 1)
-    tries = [(agreement(b_imgs[0], W0, H0, pa.PH, st), st)]
-    a, nb, st = best_crop(pa, b_imgs, None, 0.5)
+    pa = Picture(a_imgs, sizes, sk, blocks=blocks)
+    st = pyramid(b_imgs, sizes, pa.P, (1.0, 0.0) + pa.anchor, 1, sk)[0]
+    tries = [(agreement(b_imgs[0], W0, H0, pa.PH, st, sk and sk[0]), st)]
+    a, nb, st = best_crop(pa, b_imgs, sk, 0.5)
     tries.append(((a, nb), st))
-    pb = Picture(b_imgs, sizes)
-    a, nb, st = best_crop(pb, a_imgs, None, 0.5)
+    pb = Picture(b_imgs, sizes, sk, blocks=blocks)
+    a, nb, st = best_crop(pb, a_imgs, sk, 0.5)
     tries.append(((a, nb), inverse(st, pb.anchor)))
     (a, nb), st = max(tries, key=lambda x: x[0][0])
     return st, a, nb
@@ -757,22 +799,28 @@ def _row(st, ag, nb, anchor, W0, H0):
     }
 
 
-def motion(F, pts, spans):
-    """Frame-to-frame fits within each shot (`spans`: its first and last frame): rows[i] for the step from frame
-    i to i+1, None across a shot change. Each row: s, turn (radians), dx, dy (where the frame's center goes, as
-    shares of the frame's width and height), agreement, blocks; `bridged` [i, j] when it holds the stretch from
-    frame i to frame j measured across (the rows inside it then hold `inside_bridge`)."""
+def motion(F, pts, spans, mask=None):
+    """Frame-to-frame fits within each shot (`spans`: its first and last frame, as indices of F's frames and
+    `pts`): rows[i] for the step from frame i to i+1, None across a shot change. `mask(i)`, when given, is what to
+    leave out of frame i ([level 0, level 1] bytes, 1 = left out; None for nothing), and the agreement is then taken
+    on LEFT_OUT_BLOCKS. Each row: s, turn (radians), dx, dy (where the frame's center goes, as shares of the frame's
+    width and height), agreement, blocks, `stuck` when the fit started from the step before could not steer;
+    `bridged` [i, j] when it holds the stretch from frame i to frame j measured across (the rows inside it then hold
+    `inside_bridge`)."""
     N = len(pts)
     rows = [None] * max(0, N - 1)
     if F.motion is None:
         return rows
+    blocks = (BLOCKS, BLOCKS_LONG) if mask is None else LEFT_OUT_BLOCKS
     W0, H0 = F.msizes[0]
     anchor = center(F.msizes[0])
     for a, b in spans:
         prev = None
         for i in range(a, b):
-            st, ag, nb = step(F, i, prev)
+            st, ag, nb, stuck = step(F, i, prev, mask, blocks)
             rows[i] = _row(st, ag, nb, anchor, W0, H0)
+            if stuck:
+                rows[i]["stuck"] = True
             prev = st if ag >= FOLLOWS and nb >= BLOCKS_MIN else None
         dt = statistics.median(pts[k + 1] - pts[k] for k in range(a, b)) if b > a else 1 / 30
         i = a
@@ -785,7 +833,7 @@ def motion(F, pts, spans):
                 j += 1
             # a stretch with a measured step on each side, up to BRIDGE_MAX_S: measured across
             if i > a and j + 1 < b and (j + 1 - i) * dt <= BRIDGE_MAX_S + 1e-6:
-                st, ag, nb = bridge(F, i, j + 1)
+                st, ag, nb = bridge(F, i, j + 1, mask, blocks)
                 if ag >= FOLLOWS and nb >= BLOCKS_MIN:
                     r = _row(st, ag, nb, anchor, W0, H0)
                     r["bridged"] = [i, j + 1]
@@ -797,7 +845,7 @@ def motion(F, pts, spans):
     return rows
 
 
-# ----------------------------------------------------------------------------- a shot's camera
+# ----------------------------------------------------------------------------- a shot's path
 def compose(path, row, aspect):
     """The path one step on: path = (S, turn, X, Y) says how large and turned the shot's first picture is shown
     and where its center lies (shares of the frame from the frame's center); `row` maps the frame before's
@@ -809,100 +857,15 @@ def compose(path, row, aspect):
     return S * s, R + r, (c * xp - sn * Y) / aspect + row["dx"], sn * xp + c * Y + row["dy"]
 
 
-def smooth(vals, k):
-    """Centered moving average over k values (fewer at the ends)."""
-    h = k // 2
-    out = []
-    for i in range(len(vals)):
-        seg = vals[max(0, i - h) : i + h + 1]
-        out.append(sum(seg) / len(seg))
-    return out
-
-
-def _quad_dev(v, m, h):
-    """How far v[m] lies from the quadratic fitted (least squares) to v[m-h .. m+h]: Savitzky-Golay's center
-    weights."""
-    den = (2 * h - 1) * (2 * h + 1) * (2 * h + 3)
-    fit = sum((3 * (3 * h * h + 3 * h - 1) - 15 * j * j) * v[m + j] for j in range(-h, h + 1)) / den
-    return v[m] - fit
-
-
-def _slope(v, m, h):
-    """The slope (per value) of the quadratic, or the line, fitted to v[m-h .. m+h] at its middle."""
-    return sum(j * v[m + j] for j in range(-h, h + 1)) / (h * (h + 1) * (2 * h + 1) / 3)
-
-
-def wobble(chans, m, h):
-    """How far the path (X, Y, log of the scale) at m strays from its smooth course: the quadratic fitted over
-    m-h .. m+h in each, less what the path's own motion along the course explains in a frame up to LATE frames
-    early or late (a frame-rate change moves the picture on unevenly without shaking it). The size's wobble is
-    weighed by EDGE against the place's. Returns the deviations (x, y, log of the scale)."""
-    r = [_quad_dev(v, m, h) for v in chans]
-    v = [_slope(c, m, h) for c in chans]
-    w = (1.0, 1.0, EDGE * EDGE)
-    vv = sum(wi * x * x for wi, x in zip(w, v))
-    t = max(-LATE, min(LATE, sum(wi * a * b for wi, a, b in zip(w, r, v)) / vv)) if vv > 1e-18 else 0.0
-    return [a - t * b for a, b in zip(r, v)]
-
-
-def _why(r):
-    if r is None:
-        return "not fitted"
-    if r["blocks"] < BLOCKS_MIN:
-        return f"only {r['blocks']} block(s) with detail"
-    return f"agreement {r['agreement']:.2f}"
-
-
-def cell_points(img, w, h, anchor):
-    """The frame's pixels CELL_STEP apart, each with its cell (CELL_PX across), in the form block_sims takes."""
-    return [
-        (x - anchor[0], y - anchor[1], (y // CELL_PX) * w + x // CELL_PX, float(img[y * w + x]))
-        for y in range(CELL_STEP // 2, h - 1, CELL_STEP)
-        for x in range(CELL_STEP // 2, w - 1, CELL_STEP)
-    ]
-
-
-def background(F, a, path, aspect):
-    """Whether the background holds still while the whole-picture path moves: the cells of the shot's first frame
-    (a) with detail, at the first frame the path moves the frame's corners SEPARATE_PX pixels and at the frame it
-    moves them farthest, each where it was (held: as alike as CELL_MATCH there, and CELL_BETTER more alike than
-    where the path moved it) or where the path moved it (follows: the other way round). Returns the record (frames,
-    cells, held and follows as shares of the cells, `holds`: the background holds still, at both checks CELLS_MIN
-    cells or more held and HOLDS_OVER times as many as followed; `unclear`: it does not, but at both checks CELLS_MIN
-    or more held and more than followed, or at either check CELLS_MIN or more and HOLDS_SHARE of the cells held), or
-    None when the path moves the corners by less than a pixel."""
-    W0, H0 = F.msizes[0]
-    reach = [_reach(p, aspect) * H0 for p in path]
-    far = max(range(len(path)), key=reach.__getitem__)
-    if reach[far] < 1.0:
-        return None
-    first = next(m for m in range(len(path)) if reach[m] >= min(SEPARATE_PX, reach[far]))
-    anchor = center(F.msizes[0])
-    still = (1.0, 0.0) + anchor
-    P = cell_points(F.motion[0][a], W0, H0, anchor)
-    n = len(block_sims(F.motion[0][a], W0, H0, P, still))
-    held, follows = [], []
-    for m in (first, far):
-        img = F.motion[0][a + m]
-        S, R, X, Y = path[m]
-        here = block_sims(img, W0, H0, P, still)
-        moved = block_sims(img, W0, H0, P, (S, R, anchor[0] + X * W0, anchor[1] + Y * H0))
-        held.append(sum(1 for b, v in here.items() if v >= CELL_MATCH and v >= moved.get(b, -1.0) + CELL_BETTER))
-        follows.append(sum(1 for b, v in moved.items() if v >= CELL_MATCH and v >= here.get(b, -1.0) + CELL_BETTER))
-    checks = list(zip(held, follows))
-    locked = all(h >= CELLS_MIN and h >= HOLDS_OVER * f for h, f in checks)
-    return {
-        "frames": [a + first, a + far],
-        "cells": n,
-        "held": [round(k / max(1, n), 2) for k in held],
-        "follows": [round(k / max(1, n), 2) for k in follows],
-        "holds": locked,
-        "unclear": not locked
-        and (
-            all(h >= CELLS_MIN and h > f for h, f in checks)
-            or any(h >= CELLS_MIN and h >= HOLDS_SHARE * n for h, _ in checks)
-        ),
-    }
+def relative(p, q, aspect):
+    """The path state q as seen from the path state p: how the picture at p's frame is shown at q's (scale, turn,
+    and where its center goes, shares of the frame)."""
+    S0, R0, X0, Y0 = p
+    S1, R1, X1, Y1 = q
+    s, r = S1 / S0, R1 - R0
+    c, sn = s * math.cos(r), s * math.sin(r)
+    x0 = X0 * aspect
+    return s, r, (X1 * aspect - (c * x0 - sn * Y0)) / aspect, Y1 - (sn * x0 + c * Y0)
 
 
 def _reach(p, aspect):
@@ -916,15 +879,31 @@ def _reach(p, aspect):
     )
 
 
-def shot_camera(rows, a, b, pts, info, F=None):
-    """One shot's camera (frames a to b) from the frame-to-frame rows: its path, moves, shake and unresolved
-    stretches, and (with the frames F) whether parts of the picture hold still while the path moves."""
-    aspect = info["width"] / info["height"]
-    if b - a < 3:
-        return {"measured": False, "why": "too short to measure (fewer than 4 frames)"}
-    dt = statistics.median(pts[k + 1] - pts[k] for k in range(a, b))
+def placed(p, x, y, aspect):
+    """Where the path state p shows the point x, y of the shot's first picture (shares of the frame)."""
+    S, R, X, Y = p
+    c, sn = S * math.cos(R), S * math.sin(R)
+    u, v = (x - 0.5) * aspect, y - 0.5
+    return 0.5 + (c * u - sn * v + X * aspect) / aspect, 0.5 + sn * u + c * v + Y
+
+
+def _why(r):
+    if r is None:
+        return "not fitted"
+    if r.get("stuck"):
+        return "the fit could not steer from the step before"
+    if r["blocks"] < BLOCKS_MIN:
+        return f"only {r['blocks']} block(s) with detail"
+    return f"agreement {r['agreement']:.2f}"
+
+
+def chain(rows, a, b, pts, aspect):
+    """The path of frames a to b from their frame-to-frame rows: path[m] (frame a + m) as compose() gives it;
+    known[m] for the step from m to m+1, "step" (fitted), "across" (inside a stretch measured across: only its two
+    ends are known, and the path is spread evenly between them) or None (unresolved: the path holds still across
+    it); and the unresolved stretches, with why."""
     path = [(1.0, 0.0, 0.0, 0.0)]
-    known = []  # per step: "step" (fitted), "across" (inside a stretch measured across) or None (unresolved)
+    known = []
     unresolved = []
     i = a
     while i < b:
@@ -933,7 +912,7 @@ def shot_camera(rows, a, b, pts, info, F=None):
             p, q = r["bridged"]
             end = compose(path[-1], r, aspect)
             start = path[-1]
-            for k in range(1, q - p + 1):  # only the two ends are known: spread evenly between them
+            for k in range(1, q - p + 1):
                 f = k / (q - p)
                 path.append(tuple(start[m] + (end[m] - start[m]) * f for m in range(4)))
                 known.append("across")
@@ -963,160 +942,132 @@ def shot_camera(rows, a, b, pts, info, F=None):
             {
                 "from": round(pts[i], 3),
                 "to": round(pts[j + 1], 3),
-                "why": f"the whole-picture fit does not follow the picture ({_why(r)}): its content changes everywhere "
-                f"(motion blur, a graphic animating, light changing) or it holds too little detail; the path is "
-                f"held still across it",
+                "why": f"the fit does not follow the picture ({_why(r)}): its content changes everywhere (motion "
+                f"blur, a graphic animating, light changing) or it holds too little detail; the path is held still "
+                f"across it",
             }
         )
         i = j + 1
-    steps = len(known)
-    measured = sum(1 for k in known if k)
-    rec = {"measured": True, "unresolved": unresolved}
-    if measured < 2:
-        return dict(rec, measured=False, why="the whole-picture fit follows the picture nowhere in the shot")
-    lnS = [math.log(p[0]) for p in path]
-    X = [p[2] for p in path]
-    Y = [p[3] for p in path]
-    rec["scale"] = round(path[-1][0], 3)
-    rec["shift"] = [round(X[-1], 4), round(Y[-1], 4)]
-    rec["turn"] = round(math.degrees(path[-1][1]), 2)
-    rec["range"] = {
-        "scale": [round(math.exp(min(lnS)), 3), round(math.exp(max(lnS)), 3)],
-        "x": [round(min(X), 4), round(max(X), 4)],
-        "y": [round(min(Y), 4), round(max(Y), 4)],
-    }
-    rec["moves"] = moves(path, known, pts, a, dt, aspect)
-    # shake: the path's wobble around a smooth course (a quadratic fitted over SMOOTH_S around each frame, which
-    # follows a move's easing, a frame up to LATE frames early or late along it counting as on it), taken as a
-    # robust spread (1.4826 x the median deviation) so a short burst (a whip, the start of a fast zoom) does not
-    # count as shake; only where every step around the frame is fitted
-    k = max(5, int(round(SMOOTH_S / dt)) | 1)
-    dev_t, dev_z = [], []
-    for m in range(k // 2, len(path) - k // 2):
-        if any(known[q] != "step" for q in range(m - k // 2, m + k // 2)):
-            continue
-        rx, ry, rz = wobble((X, Y, lnS), m, k // 2)
-        dev_t.append(math.hypot(rx, ry))
-        dev_z.append(abs(rz))
-    shake_t = 1.4826 * statistics.median(dev_t) if len(dev_t) >= 3 else None
-    shake_z = 1.4826 * statistics.median(dev_z) if len(dev_z) >= 3 else None
-    rec["shake"] = {
-        "place": round(shake_t, 5) if shake_t is not None else None,
-        "scale": round(shake_z, 5) if shake_z is not None else None,
-    }
-    spread = max(max(X) - min(X), max(Y) - min(Y), max(lnS) - min(lnS))
-    rec["drift"] = round(spread, 4)  # the most the picture's place (share) or size (log) ranges over the shot
-    shakes = shake_t is not None and max(shake_t, shake_z) >= SHAKE
-    moved = bool(rec["moves"]) or spread > MOVE_MIN or shakes
-    bg = background(F, a, path, aspect) if moved and F is not None and F.motion else None
-    if bg:
-        bg["at"] = [round(pts[f], 3) for f in bg.pop("frames")]  # the two checks' times
-    rec["background"] = bg
-    unknown = 1 - measured / steps
-    if unknown > UNRESOLVED_MOST or shake_t is None:
-        rec["steady"] = None
-        rec["steady_why"] = (
-            f"{round(100 * unknown)}% of the shot is unresolved"
-            if unknown > UNRESOLVED_MOST
-            else "too few fitted frames in a row to tell shake from moves"
-        )
-    elif bg and bg["holds"]:
-        # the background holds still where it was while the whole-picture path moves: the path follows something
-        # moving in front of a locked camera, and its moves are not the camera's
-        rec["steady"] = "locked"
-        rec["moves"] = []
-    elif bg and bg["unclear"]:
-        rec["steady"] = None
-        (h1, h2), (f1, f2), (t1, t2) = bg["held"], bg["follows"], bg["at"]
-        rec["steady_why"] = (
-            f"where the whole-picture fit moved it, {h1:.2f} and {h2:.2f} of the picture held still at {fmt_t(t1)} "
-            f"and {fmt_t(t2)} s, while {f1:.2f} and {f2:.2f} moved with the fit: a locked camera with something large "
-            f"moving in front of it, or a moving camera with large still parts over the picture; the moves listed are "
-            f"the whole picture's"
-        )
-    elif shakes:
-        rec["steady"] = "handheld"
-    elif not rec["moves"] and spread <= MOVE_MIN:
-        rec["steady"] = "locked"
-    else:
-        rec["steady"] = "smooth"
-    return rec
+    return path, known, unresolved
 
 
-def one_way(P, tol):
-    """A path (points, each a tuple) cut into pieces that each go one way: a piece runs from its start to the point
-    farthest from it, and ends there once the path has come back toward its start by more than tol. Returns the
-    pieces' (first, last) indices; what follows the last piece's farthest point belongs to none."""
-    out, s, f, fd = [], 0, 0, 0.0
-    for k in range(1, len(P)):
-        d = math.dist(P[k], P[s])
-        if d > fd:
-            f, fd = k, d
-        elif fd - d > tol:
+def runs_of(known, which=bool):
+    """The stretches of steps `which` accepts: (r0, r1), path indices, steps r0 .. r1-1."""
+    out, s = [], None
+    for m in range(len(known) + 1):
+        if m < len(known) and which(known[m]):
+            s = m if s is None else s
+        elif s is not None:
+            out.append((s, m))
+            s = None
+    return out
+
+
+def smooth(vals, k):
+    """Centered moving average over k values (fewer at the ends)."""
+    h = k // 2
+    out = []
+    for i in range(len(vals)):
+        seg = vals[max(0, i - h) : i + h + 1]
+        out.append(sum(seg) / len(seg))
+    return out
+
+
+# ----------------------------------------------------------------------------- moves
+def pieces(v, near, hold):
+    """The values v cut into pieces that each go one way: a piece takes its direction where the values leave its
+    start by more than `near`; its farthest point advances while they go on that way, and it ends there once they
+    come back from it by more than TURN (a turn back) or make no progress of more than `near` for `hold` values (a
+    hold); the next piece starts there. Returns the pieces' (start, farthest) indices."""
+    out, s = [], 0
+    while s < len(v) - 1:
+        d, f, g, nxt = 0, s, s, None
+        for k in range(s + 1, len(v)):
+            if d == 0:
+                if abs(v[k] - v[s]) > near:
+                    d = 1 if v[k] > v[s] else -1
+                    f = g = k
+                continue
+            p, pf = (v[k] - v[s]) * d, (v[f] - v[s]) * d
+            if p > pf:
+                f, pf = k, p
+                if p > (v[g] - v[s]) * d + near:
+                    g = k
+            if pf - p > TURN or k - g >= hold:
+                nxt = f
+                break
+        if d:
             out.append((s, f))
-            s = f
-            f, fd = max(((q, math.dist(P[q], P[s])) for q in range(s, k + 1)), key=lambda x: x[1])
-    if f > s:
-        out.append((s, f))
+        if nxt is None:
+            break
+        s = nxt
     return out
 
 
 def moves(path, known, pts, a, dt, aspect):
-    """The path cut into moves, the picture's size (zoom, as the log of its scale) and its place (pan and tilt
-    together, as shares of the frame) each on its own, in each stretch of measured steps: the path smoothed over
-    SMOOTH_S is cut where it comes back toward a move's start by more than TURN (one_way), at any speed; a piece is
-    a move when it goes at least MOVE_MIN, from the last frame the path is still at its start to the first it
-    reaches its end (to within the path's own noise: three times the robust spread of the path around its smoothed
-    course, and at least a tenth of MOVE_MIN). A place move that mostly lies inside a zoom about a point in the frame
-    is that zoom's own shift and is left out. Each move: kind, when, and how it changes the picture (change())."""
-    n = len(path) - 1
+    """The path cut into moves, in each stretch of measured steps, each of the picture's place across (X, a share of
+    the width), its place down (Y, of the height) and its size (the log of its scale) on its own: smoothed over
+    SMOOTH_S, cut into pieces that go one way (pieces(): ended by a turn back or a hold of HOLD_S), each piece timed
+    from the last frame the path is still at its start to the first it reaches its end (to within the path's own
+    noise: three times the robust spread of the path around its smoothed course, and at least a tenth of MOVE_MIN)
+    and a move when it goes at least MOVE_MIN, at any speed, over its piece and over those times. An across move and
+    a down move that each overlap the other by more than half of their own length are one place move (axes "xy")
+    over both; otherwise each is a place move of its own axis. A place move that mostly lies inside a zoom about a
+    point in the frame is that zoom's own shift and is left out. Each move: kind, axes (a place move), when, how it
+    changes the picture (change()), and `at`, its first and last path index."""
     k = max(3, int(round(SMOOTH_S / dt)) | 1)
-    runs, s = [], None  # stretches of measured steps: path indices r0..r1 with steps r0..r1-1 known
-    for m in range(n + 1):
-        if m < n and known[m]:
-            s = m if s is None else s
-        elif s is not None:
-            runs.append((s, m))
-            s = None
-    out = []
-    for r0, r1 in runs:
-        for kind in ("zoom", "place"):
-            raw = [(math.log(p[0]),) if kind == "zoom" else (p[2], p[3]) for p in path[r0 : r1 + 1]]
-            sm = list(zip(*(smooth(list(c), k) for c in zip(*raw))))
-            noise = 1.4826 * statistics.median(math.dist(p, q) for p, q in zip(raw, sm))
+    hold = max(1, int(round(HOLD_S / dt)))
+    found = []
+    for r0, r1 in runs_of(known):
+        for axis in ("x", "y", "z"):
+            raw = [p[2] if axis == "x" else p[3] if axis == "y" else math.log(p[0]) for p in path[r0 : r1 + 1]]
+            sm = smooth(raw, k)
+            noise = 1.4826 * statistics.median(abs(p - q) for p, q in zip(raw, sm))
             near = max(MOVE_MIN / 10, 3 * noise)
-            for i, j in one_way(sm, TURN):
-                d = [y - x for x, y in zip(raw[i], raw[j])]
-                L = math.hypot(*d)
-                if L < MOVE_MIN:
+            for i, j in pieces(sm, near, hold):
+                L = raw[j] - raw[i]
+                if abs(L) < MOVE_MIN:
                     continue
-                gone = [sum((v - x) * e / L for v, x, e in zip(raw[q], raw[i], d)) for q in range(i, j + 1)]
+                gone = [(raw[q] - raw[i]) * (1 if L > 0 else -1) for q in range(i, j + 1)]
                 st = max(q for q in range(len(gone)) if gone[q] <= near)
-                en = min(q for q in range(st, len(gone)) if gone[q] >= L - near or q == len(gone) - 1)
-                m0, m1 = r0 + i + st, r0 + i + en
-                if m1 <= m0:
-                    continue
-                mv = change(path[m0], path[m1], aspect)
-                big = abs(math.log(mv["scale"])) >= MOVE_MIN if kind == "zoom" else math.hypot(*mv["shift"]) >= MOVE_MIN
-                if not big:
-                    continue
-                mv = dict({"kind": kind, "from": round(pts[a + m0], 3), "to": round(pts[a + m1], 3)}, **mv)
-                mv["steps"] = [m0, m1 - 1]
-                if any(known[x] != "step" for x in range(m0, m1)):
-                    mv["partly_across"] = True
-                out.append(mv)
+                en = min(q for q in range(st, len(gone)) if gone[q] >= abs(L) - near or q == len(gone) - 1)
+                if en > st and gone[en] - gone[st] >= MOVE_MIN:  # over its own times, too
+                    found.append((axis, r0 + i + st, r0 + i + en))
+    xs = [f[1:] for f in found if f[0] == "x"]
+    ys = [f[1:] for f in found if f[0] == "y"]
+    spans = [("zoom", None) + f[1:] for f in found if f[0] == "z"]
+    paired = set()  # the down moves paired with an across move
+    for x0, x1 in xs:
+        for n, (y0, y1) in enumerate(ys):
+            ov = min(x1, y1) - max(x0, y0)
+            if n not in paired and 2 * ov > x1 - x0 and 2 * ov > y1 - y0:
+                paired.add(n)
+                spans.append(("place", "xy", min(x0, y0), max(x1, y1)))
+                break
+        else:
+            spans.append(("place", "x", x0, x1))
+    spans += [("place", "y", y0, y1) for n, (y0, y1) in enumerate(ys) if n not in paired]
+    out = []
+    for kind, axes, m0, m1 in spans:
+        mv = {
+            "kind": kind,
+            **({"axes": axes} if axes else {}),
+            "from": round(pts[a + m0], 3),
+            "to": round(pts[a + m1], 3),
+        }
+        mv.update(change(path[m0], path[m1], aspect))
+        mv["at"] = [m0, m1]
+        if any(known[x] != "step" for x in range(m0, m1)):
+            mv["partly_across"] = True
+        out.append(mv)
     zooms = [mv for mv in out if mv["kind"] == "zoom" and _about_inside(mv)]
 
     def inside_zoom(mv):
-        m, q = mv["steps"]
-        return any(
-            sum(1 for x in range(m, q + 1) if z["steps"][0] <= x <= z["steps"][1]) * 2 > q - m + 1 for z in zooms
-        )
+        m, q = mv["at"]
+        return any(sum(1 for x in range(m, q) if z["at"][0] <= x < z["at"][1]) * 2 > q - m for z in zooms)
 
     out = [mv for mv in out if mv["kind"] == "zoom" or not inside_zoom(mv)]
-    for mv in out:
-        del mv["steps"]
-    return sorted(out, key=lambda mv: (mv["from"], mv["kind"]))
+    return sorted(out, key=lambda mv: (mv["from"], mv["kind"], mv.get("axes", "")))
 
 
 def change(p0, p1, aspect):
@@ -1143,9 +1094,332 @@ def _about_inside(mv):
     return bool(ab) and all(0.0 <= v <= 1.0 for v in ab)
 
 
+# ----------------------------------------------------------------------------- shake
+def _quad_dev(v, m, h):
+    """How far v[m] lies from the quadratic fitted (least squares) to v[m-h .. m+h]: Savitzky-Golay's center
+    weights."""
+    den = (2 * h - 1) * (2 * h + 1) * (2 * h + 3)
+    fit = sum((3 * (3 * h * h + 3 * h - 1) - 15 * j * j) * v[m + j] for j in range(-h, h + 1)) / den
+    return v[m] - fit
+
+
+def wobble(chans, m, h):
+    """How far the path (X, Y, log of the scale) at m strays from its smooth course: the quadratic fitted over
+    m-h .. m+h in each. Returns the deviations (x, y, log of the scale)."""
+    return [_quad_dev(v, m, h) for v in chans]
+
+
+def step_ratios(path, r0, r1):
+    """Each step of a run of fitted steps (path r0 .. r1) against the typical step around it (the median of the 9
+    steps around it, across, down and EDGE times the scale's log, each on its own): {step: the step's length along
+    the typical step, in typical steps}, for the steps whose typical step moves the picture MEASURABLE_STEP or more."""
+    V = [
+        (path[i + 1][2] - path[i][2], path[i + 1][3] - path[i][3], EDGE * math.log(path[i + 1][0] / path[i][0]))
+        for i in range(r0, r1)
+    ]
+    out = {}
+    for k in range(len(V)):
+        typ = [statistics.median(c) for c in zip(*V[max(0, k - 4) : k + 5])]
+        LL = sum(c * c for c in typ)
+        if LL >= MEASURABLE_STEP**2:
+            out[r0 + k] = sum(x * t for x, t in zip(V[k], typ)) / LL
+    return out
+
+
+def cadence(path, runs):
+    """A frame-rate cadence in the runs of fitted steps: a picture made at one frame rate and shown at another moves
+    on unevenly but regularly, by a step about twice as long (a frame left out) or by none (a frame shown twice)
+    every few frames. Found when, of the measurable steps (step_ratios; at least CADENCE_STEPS), at least half are
+    normal (NORMAL_STEP), at least CADENCE_MIN and CADENCE_SHARE of them are long (LONG_STEP) or repeated (within
+    REPEATED_STEP of none), as many as CADENCE_RECUR of one every median gap would make or more, and CADENCE_REGULAR
+    of the gaps between successive ones lie within a frame of their median gap. Returns {kind: "long" or "repeated",
+    every: that gap in frames, steps: how many, measured: how many steps were measurable} with `at`, the steps' path
+    indices, or None."""
+    per_run = [step_ratios(path, r0, r1) for r0, r1 in runs]
+    ratios = {i: r for rr in per_run for i, r in rr.items()}
+    n = len(ratios)
+    if n < CADENCE_STEPS or sum(1 for r in ratios.values() if NORMAL_STEP[0] <= r <= NORMAL_STEP[1]) < n / 2:
+        return None
+    for kind, odd in (
+        ("long", lambda r: LONG_STEP[0] <= r <= LONG_STEP[1]),
+        ("repeated", lambda r: abs(r) <= REPEATED_STEP),
+    ):
+        at = sorted(i for i, r in ratios.items() if odd(r))
+        gaps = []
+        for rr in per_run:
+            mine = sorted(i for i, r in rr.items() if odd(r))
+            gaps += [y - x for x, y in zip(mine, mine[1:])]
+        if len(at) < max(CADENCE_MIN, CADENCE_SHARE * n) or not gaps:
+            continue
+        mid = statistics.median(gaps)
+        recurs = len(at) >= CADENCE_RECUR * n / mid
+        if recurs and sum(1 for g in gaps if abs(g - mid) <= 1) >= CADENCE_REGULAR * len(gaps):
+            return {"kind": kind, "every": int(mid + 0.5), "steps": len(at), "measured": n, "at": set(at)}
+    return None
+
+
+def retimed(path, r0, r1, cad):
+    """A run of the path (r0 .. r1) with its frame-rate cadence taken out: at each long step the frame left out put
+    back (halfway in place, the geometric mean in size), at each repeated step the second frame dropped. Returns
+    (state, put back) pairs."""
+    seq = [(path[r0], False)]
+    for i in range(r0, r1):
+        if cad and i in cad["at"]:
+            if cad["kind"] == "repeated":
+                continue
+            p, q = path[i], path[i + 1]
+            seq.append(((math.sqrt(p[0] * q[0]),) + tuple((p[c] + q[c]) / 2 for c in (1, 2, 3)), True))
+        seq.append((path[i + 1], False))
+    return seq
+
+
+def shake_of(path, known, dt):
+    """How far the path strays from its smooth course (a quadratic fitted over SMOOTH_S around each frame, which
+    follows a move's easing), only where every step around the frame is fitted, as a robust spread (1.4826 x the
+    median deviation, so a short burst such as a whip or the start of a fast zoom does not count): the place (a
+    share of the frame) and the size (the scale's log). A measured frame-rate cadence (cadence()) is taken out first
+    (retimed(), the frames put back not counted); nowhere else is any unevenness allowed for. Returns (shake,
+    cadence)."""
+    runs = runs_of(known, lambda k: k == "step")
+    cad = cadence(path, runs)
+    h = max(5, int(round(SMOOTH_S / dt)) | 1) // 2
+    dev_t, dev_z = [], []
+    for r0, r1 in runs:
+        seq = retimed(path, r0, r1, cad)
+        X = [p[2] for p, _ in seq]
+        Y = [p[3] for p, _ in seq]
+        Z = [math.log(p[0]) for p, _ in seq]
+        for m in range(h, len(seq) - h):
+            if seq[m][1]:
+                continue
+            rx, ry, rz = wobble((X, Y, Z), m, h)
+            dev_t.append(math.hypot(rx, ry))
+            dev_z.append(abs(rz))
+    enough = len(dev_t) >= 3
+    shake = {
+        "place": round(1.4826 * statistics.median(dev_t), 5) if enough else None,
+        "scale": round(1.4826 * statistics.median(dev_z), 5) if enough else None,
+    }
+    if cad:
+        cad = {k: v for k, v in cad.items() if k != "at"}
+    return shake, cad
+
+
+# ----------------------------------------------------------------------------- the picture's evidence
+def cell_points(img, w, h, anchor):
+    """The frame's pixels CELL_STEP apart, each with its cell (CELL_PX across), in the form block_sims takes."""
+    return [
+        (x - anchor[0], y - anchor[1], (y // CELL_PX) * w + x // CELL_PX, float(img[y * w + x]))
+        for y in range(CELL_STEP // 2, h - 1, CELL_STEP)
+        for x in range(CELL_STEP // 2, w - 1, CELL_STEP)
+    ]
+
+
+_TOUCHED = {}  # a mask's level-0 bytes -> the cells it touches
+
+
+def _touched(m, w):
+    """The cells (cell_points' numbering) a mask ([level 0, level 1] or None) touches."""
+    if m is None:
+        return set()
+    if m[0] not in _TOUCHED:
+        _TOUCHED[m[0]] = {(k // w // CELL_PX) * w + (k % w) // CELL_PX for k, v in enumerate(m[0]) if v}
+    return _TOUCHED[m[0]]
+
+
+def picture_checks(F, a, path, known, aspect, dt, mask=None):
+    """The picture checked along the path, in each stretch of measured steps (never across one the path holds still
+    over): a check starts at frame k and runs to the first frame j at which the path moves the frame's corners
+    SEPARATE_PX pixels from where it put them at k, the next check starting at j or CHECK_EVERY_S after k, whichever
+    is later. Each cell of frame k (cell_points) with detail and no part left out is compared, at the first frame
+    the path has moved that cell itself SEPARATE_PX (a cell near the point the path turns or grows about moves less
+    than the corners), or else at the frame of the stretch the path moves it farthest, with that frame where it was
+    (here) and where the path moved it (there): it holds still when it matches as well as CELL_MATCH here and
+    CELL_BETTER better than there, moves with the fit the other way round, and does neither when it matches as well
+    as CELL_MATCH in neither place. Returns (k, j, cells with detail, held, with the fit, neither) per check, path
+    indices and sets of cells."""
+    W0, H0 = F.msizes[0]
+    anchor = center(F.msizes[0])
+    still = (1.0, 0.0) + anchor
+    every = max(1, int(round(CHECK_EVERY_S / dt)))
+    half = CELL_PX / 2 - 0.5
+    out = []
+    for r0, r1 in runs_of(known):
+        k = r0
+        while k < r1:
+            j = next(
+                (
+                    m
+                    for m in range(k + 1, r1 + 1)
+                    if _reach(relative(path[k], path[m], aspect), aspect) * H0 >= SEPARATE_PX
+                ),
+                None,
+            )
+            if j is None:
+                break
+            img_k = F.motion[0][a + k]
+            P = cell_points(img_k, W0, H0, anchor)
+            cells = set(block_sims(img_k, W0, H0, P, still)) - _touched(mask and mask(a + k), W0)
+            # each cell's middle, from the anchor; then the first frame the path moves it SEPARATE_PX, or the frame
+            # it moves it farthest
+            mid = {c: ((c % W0) * CELL_PX + half - anchor[0], (c // W0) * CELL_PX + half - anchor[1]) for c in cells}
+            far = {c: (0.0, j) for c in cells}
+            at = {}
+            for m in range(k + 1, r1 + 1):
+                if not far:
+                    break
+                s, r, x, y = relative(path[k], path[m], aspect)
+                c, sn = s * math.cos(r), s * math.sin(r)
+                tx, ty = x * W0, y * H0
+                for q in list(far):
+                    d = math.hypot((c - 1) * mid[q][0] - sn * mid[q][1] + tx, sn * mid[q][0] + (c - 1) * mid[q][1] + ty)
+                    if d >= SEPARATE_PX:
+                        at.setdefault(m, set()).add(q)
+                        del far[q]
+                    elif d > far[q][0]:
+                        far[q] = (d, m)
+            for q, (_, m) in far.items():
+                at.setdefault(m, set()).add(q)
+            held, moved, neither = set(), set(), set()
+            for m, group in at.items():
+                mm = mask and mask(a + m)
+                group -= _touched(mm, W0)
+                if not group:
+                    continue
+                Pm = [p for p in P if p[2] in group]
+                img_m = F.motion[0][a + m]
+                s, r, x, y = relative(path[k], path[m], aspect)
+                here = block_sims(img_m, W0, H0, Pm, still)
+                there = block_sims(img_m, W0, H0, Pm, (s, r, anchor[0] + x * W0, anchor[1] + y * H0), mm and mm[0])
+                for q in group:
+                    h_, t_ = here.get(q, -1.0), there.get(q, -1.0)
+                    if h_ >= CELL_MATCH and h_ >= t_ + CELL_BETTER:
+                        held.add(q)
+                    elif t_ >= CELL_MATCH and t_ >= h_ + CELL_BETTER:
+                        moved.add(q)
+                    elif h_ < CELL_MATCH and t_ < CELL_MATCH:
+                        neither.add(q)
+            if cells:
+                out.append((k, j, cells, held, moved, neither))
+            k = max(j, k + every)
+    return out
+
+
+NO_CHECK = f"no check: the path moves the frame's corners less than {SEPARATE_PX:g} pixels"
+SHARES = (("held", 3), ("with", 4), ("neither", 5))  # the picture's shares, and where picture_checks holds each
+
+
+def _groups(cells, w, h):
+    """The 4-connected groups of cells (cell_points' numbering): how many, and the largest one's box (shares of
+    the frame)."""
+    left = {(c % w, c // w) for c in cells}  # (column in pixels / CELL_PX, row)
+    groups = []
+    while left:
+        stack = [left.pop()]
+        g = []
+        while stack:
+            x, y = stack.pop()
+            g.append((x, y))
+            for q in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if q in left:
+                    left.remove(q)
+                    stack.append(q)
+        groups.append(g)
+    if not groups:
+        return 0, None
+    g = max(groups, key=lambda g: (len(g), -min(g)[1], -min(g)[0]))
+    xs, ys = [x for x, _ in g], [y for _, y in g]
+    box = (
+        min(xs) * CELL_PX / w,
+        min(ys) * CELL_PX / h,
+        min(w, (max(xs) + 1) * CELL_PX) / w,
+        min(h, (max(ys) + 1) * CELL_PX) / h,
+    )
+    return len(groups), [round(v, 2) for v in box]
+
+
+def picture(checks, m0, m1, w, h):
+    """The picture's shares over the stretch of path indices m0 .. m1: the means over the checks inside it (the
+    checks it overlaps when none lies inside), of the cells that hold still, move with the fit and do neither, as
+    shares of the cells with detail; and where each lies: the cells in that share in at least half of the checks
+    where they had detail, as the box of their largest 4-connected group, and how many groups they make. None when
+    no check lies there."""
+    inside = [c for c in checks if m0 <= c[0] and c[1] <= m1] or [c for c in checks if c[0] < m1 and c[1] > m0]
+    if not inside:
+        return None
+    out = {"checks": len(inside)}
+    for name, at in SHARES:
+        out[name] = round(sum(len(c[at]) / len(c[2]) for c in inside) / len(inside), 2)
+    out["box"], out["groups"] = {}, {}
+    seen = {}
+    for c in inside:
+        for x in c[2]:
+            seen[x] = seen.get(x, 0) + 1
+    for name, at in SHARES:
+        hits = {}
+        for c in inside:
+            for x in c[at]:
+                hits[x] = hits.get(x, 0) + 1
+        out["groups"][name], out["box"][name] = _groups({x for x, n in hits.items() if 2 * n >= seen[x]}, w, h)
+    return out
+
+
+# ----------------------------------------------------------------------------- a shot's camera
+def shot_camera(rows, a, b, pts, info, F, mask=None):
+    """One shot's camera (frames a to b) from the frame-to-frame rows: its path, moves, shake and unresolved
+    stretches, and the picture's evidence along the path (picture()), for the shot and for each move; `mask` as
+    motion() takes it, the parts it leaves out not looked at. Steadiness from the path alone: locked with no move and
+    the path staying within MOVE_MIN, handheld with either shake at SHAKE or more, else smooth; not measured with
+    more than UNRESOLVED_MOST of the shot unresolved or too few fitted frames in a row."""
+    aspect = info["width"] / info["height"]
+    if b - a < 3:  # a path needs four frames to tell its course from its shake
+        n = b - a + 1
+        return {"measured": False, "why": f"too short to measure: it holds {n} frame{'s' * (n > 1)}", "frames": n}
+    dt = statistics.median(pts[k + 1] - pts[k] for k in range(a, b))
+    path, known, unresolved = chain(rows, a, b, pts, aspect)
+    measured = sum(1 for k in known if k)
+    rec = {"measured": True, "unresolved": unresolved}
+    if measured < 2:
+        return dict(rec, measured=False, why="the fit follows the picture nowhere in the shot")
+    lnS = [math.log(p[0]) for p in path]
+    X = [p[2] for p in path]
+    Y = [p[3] for p in path]
+    rec["scale"] = round(path[-1][0], 3)
+    rec["shift"] = [round(X[-1], 4), round(Y[-1], 4)]
+    rec["turn"] = round(math.degrees(path[-1][1]), 2)
+    rec["range"] = {
+        "scale": [round(math.exp(min(lnS)), 3), round(math.exp(max(lnS)), 3)],
+        "x": [round(min(X), 4), round(max(X), 4)],
+        "y": [round(min(Y), 4), round(max(Y), 4)],
+    }
+    rec["moves"] = moves(path, known, pts, a, dt, aspect)
+    rec["shake"], rec["cadence"] = shake_of(path, known, dt)
+    spread = max(max(X) - min(X), max(Y) - min(Y), max(lnS) - min(lnS))
+    rec["drift"] = round(spread, 4)  # the most the picture's place (share) or size (log) ranges over the shot
+    W0, H0 = F.msizes[0]
+    checks = picture_checks(F, a, path, known, aspect, dt, mask)
+    for x in [rec] + rec["moves"]:
+        m0, m1 = x.pop("at", (0, len(path) - 1))
+        x["picture"] = picture(checks, m0, m1, W0, H0)
+        if x["picture"] is None:
+            x["picture_why"] = NO_CHECK
+    rec["unresolved_share"] = round(1 - measured / len(known), 2)
+    shake = rec["shake"]
+    if rec["unresolved_share"] > UNRESOLVED_MOST or shake["place"] is None:
+        rec["steady"] = None
+    elif max(shake["place"], shake["scale"]) >= SHAKE:
+        rec["steady"] = "handheld"
+    elif not rec["moves"] and spread <= MOVE_MIN:
+        rec["steady"] = "locked"
+    else:
+        rec["steady"] = "smooth"
+    return rec
+
+
+# ----------------------------------------------------------------------------- in words
 def move_words(mv):
     """One move in words: a push in or pull out (how much, toward the point it grows about when that point is in
-    the frame), or the camera's pan and tilt (the picture moves the other way; how much of the frame)."""
+    the frame), or the camera's pan, tilt or both (the picture moves the other way; how much of the frame)."""
     if mv["kind"] == "zoom":
         s = mv["scale"]
         where = f" toward {mv['about'][0]:.2f},{mv['about'][1]:.2f}" if _about_inside(mv) else ""
@@ -1153,9 +1427,9 @@ def move_words(mv):
     else:
         dx, dy = mv["shift"]
         parts = []
-        if abs(dx) >= MOVE_MIN / 2:
+        if "x" in mv["axes"]:
             parts.append(f"pan {'right' if dx < 0 else 'left'} {abs(dx):.2f}")
-        if abs(dy) >= MOVE_MIN / 2:
+        if "y" in mv["axes"]:
             parts.append(f"tilt {'up' if dy > 0 else 'down'} {abs(dy):.2f}")
         what = " and ".join(parts)
     out = f"{what} {fmt_t(mv['from'])}-{fmt_t(mv['to'])} s"
@@ -1165,41 +1439,66 @@ def move_words(mv):
 
 
 def move_size(mv):
-    """How much a move changes the picture: the log of its scale change, or its shift as a share of the frame."""
-    return abs(math.log(mv["scale"])) if mv["kind"] == "zoom" else math.hypot(*mv["shift"])
+    """How much a move changes the picture: the log of its scale change, or its shift along its axes as a share of
+    the frame."""
+    if mv["kind"] == "zoom":
+        return abs(math.log(mv["scale"]))
+    return math.hypot(*(v for v, ax in zip(mv["shift"], "xy") if ax in mv["axes"]))
 
 
-def held_still(cam):
-    """Whether a shot reads locked because its background holds still while the whole-picture fit moves."""
-    return cam.get("steady") == "locked" and bool(cam.get("background")) and cam["background"]["holds"]
+def _box_words(b):
+    return ",".join(f"{v:.2f}" for v in b)
 
 
-def camera_words(cam, most=None):
-    """A shot's camera in a few words for the SHOTS line: steadiness, the moves in time order (the `most` largest,
-    the number of the others said), the unresolved stretches."""
+def picture_words(pic):
+    """The picture's shares, each with the box of its largest part."""
+    return ", ".join(
+        f"{label} {pic[name]:.2f}" + (f" ({_box_words(pic['box'][name])})" if pic["box"][name] else "")
+        for label, name in (("held", "held"), ("with the fit", "with"), ("neither", "neither"))
+    )
+
+
+def shake_words(cam):
+    sh, cad = cam["shake"], cam.get("cadence")
+    out = f"shake {sh['place']:.4f} place, {sh['scale']:.4f} size"
+    if cad:
+        what = "a step twice as long" if cad["kind"] == "long" else "a repeated frame"
+        out += f"; frame-rate cadence: {what} every {cad['every']} frames, {cad['steps']} of {cad['measured']} steps"
+    return out
+
+
+def camera_words(cam, most=None, what="camera (whole picture)"):
+    """A shot's camera in a few words (the SHOTS line, a ledger item's summary): `what` was measured, its
+    steadiness with both shakes, the moves in time order (the `most` largest), each with the shares of the
+    picture's detail that move with the fit and that hold still while it moves, the picture's shares over the shot,
+    the unresolved stretches."""
     if not cam or not cam.get("measured"):
-        return "camera not measured" + (f": {cam['why']}" if cam and cam.get("why") else "")
+        return f"{what} not measured" + (f": {cam['why']}" if cam and cam.get("why") else "")
     st = cam.get("steady")
-    shake = cam["shake"]["place"]
     if st is None:
-        head = f"steadiness not measured ({cam['steady_why']})"
-    elif held_still(cam):
-        bg = cam["background"]
-        head = (
-            f"locked (background holds still: {min(bg['held']):.2f} of the picture stays put, "
-            f"{max(bg['follows']):.2f} moves with the whole-picture fit, which drifts {cam['drift']:.2f})"
+        why = (
+            f"{cam['unresolved_share']:.2f} of the shot is unresolved"
+            if cam["unresolved_share"] > UNRESOLVED_MOST
+            else "too few fitted frames in a row to tell shake from moves"
         )
+        head = f"steadiness not measured ({why})"
     elif st == "smooth" and not cam["moves"]:
-        head = f"smooth (drift {cam['drift']:.2f} without a move, shake {shake:.4f})"
+        head = f"smooth (drift {cam['drift']:.2f} without a move; {shake_words(cam)})"
     else:
-        head = st + (f" (shake {shake:.4f})" if shake is not None else "")
+        head = f"{st} ({shake_words(cam)})"
     shown = cam["moves"]
     if most is not None and len(shown) > most:
         keep = set(id(mv) for mv in sorted(shown, key=move_size, reverse=True)[:most])
         shown = [mv for mv in shown if id(mv) in keep]
-    parts = [head] + [move_words(mv) for mv in shown]
+    parts = [head]
+    for mv in shown:
+        pic = mv.get("picture")
+        ev = f"with the fit {pic['with']:.2f}, held {pic['held']:.2f}" if pic else "not checked"
+        parts.append(f"{move_words(mv)} ({ev})")
     if len(shown) < len(cam["moves"]):
-        parts.append(f"{len(cam['moves']) - len(shown)} smaller move(s) in index.json")
+        parts.append("smaller moves in index.json")
+    if cam.get("picture"):
+        parts.append("picture " + picture_words(cam["picture"]))
     if cam["unresolved"]:
         parts.append(
             "unresolved "
@@ -1208,7 +1507,7 @@ def camera_words(cam, most=None):
                 for u in cam["unresolved"]
             )
         )
-    return "camera " + "; ".join(parts)
+    return f"{what} " + "; ".join(parts)
 
 
 # ----------------------------------------------------------------------------- the scan's camera
@@ -1276,30 +1575,32 @@ def zoom_values(name, s, words=("push in", "pull out")):
     return [("scale", f"{name}scale (over 1: larger)", s), ("scale", f"{name}{way}", round(max(s, 1 / s), 3))]
 
 
-def shift_values(name, dx, dy, camera=True):
+def shift_values(name, dx, dy, camera=True, axes="xy"):
     """The picture's shift as values: signed (right and down positive) and, as the words give it, each amount named
     by its direction: the camera's way (the picture moving left is a pan right, moving down a tilt up), or the
-    offset's own (right, left, down, up) when `camera` is False. Each carries its way (ledger.WAYS): a number
-    written with a sign is compared only with the signed ones, one without only with the named ones."""
+    offset's own (right, left, down, up) when `camera` is False; only along `axes` (x across, y down). Each carries
+    its way (ledger.WAYS): a number written with a sign is compared only with the signed ones, one without only
+    with the named ones."""
     if camera:
         side, vert = ("pan right" if dx < 0 else "pan left"), ("tilt up" if dy > 0 else "tilt down")
     else:
         side, vert = ("right" if dx >= 0 else "left"), ("down" if dy >= 0 else "up")
-    return [
+    signed = [
         ("share", f"{name}picture shift x (right +)" if camera else f"{name}x (right +)", dx, "signed"),
         ("share", f"{name}picture shift y (down +)" if camera else f"{name}y (down +)", dy, "signed"),
-        ("share", f"{name}{side}", abs(dx), "named"),
-        ("share", f"{name}{vert}", abs(dy), "named"),
     ]
+    named = [("share", f"{name}{side}", abs(dx), "named"), ("share", f"{name}{vert}", abs(dy), "named")]
+    return [v for v, ax in zip(signed + named, "xyxy") if ax in axes]
 
 
 def framing_values(rec):
     """A shot change's framing as (kind, name, value), for its ledger item: whether it is the same framing, the
     picture after's scale against the picture before's with how many times larger or smaller named by its
     direction (`pushed in` 1.56, `pulled out` 1.56, `same size` 1), the crop box and its offset from the frame's
-    middle (signed, and each amount named by its direction); found by the parts in place, how many blocks are."""
+    middle (signed, and each amount named by its direction); found by the parts in place, how many blocks are; not
+    measured for too few blocks with detail, how many there are."""
     if not rec or rec.get("same_framing") is None:
-        return []
+        return [("count", "blocks with detail", rec["blocks"])] if rec and "blocks" in rec else []
     out = [("count", "same framing", 1 if rec["same_framing"] else 0)]
     if rec["same_framing"] and rec.get("in_place"):
         out.append(("count", "blocks in place", rec["in_place"]["lined_up"]))
@@ -1312,30 +1613,44 @@ def framing_values(rec):
     return out
 
 
+def picture_values(pic):
+    """The picture's shares and the boxes of their largest parts, as the words print them."""
+    out = []
+    for label, name in (("held", "held"), ("with the fit", "with"), ("neither", "neither")):
+        out.append(("share", label, pic[name]))
+        for corner, v in zip(("x0", "y0", "x1", "y1"), pic["box"][name] or ()):
+            out.append(("share", f"{label} box {corner}", v))
+    return out
+
+
 def camera_values(cam):
     """A shot's camera as (kind, name, value), for its ledger item, each amount with its direction: over the
-    shot and for each move, the scale (over 1: larger) and the push in or pull out it makes, and the picture's
-    shift (signed, right and down positive) with the pan and tilt it makes, named the camera's way (zoom_values,
-    shift_values); drift, shake, each move's and each unresolved stretch's times. A shot locked because its
-    background holds still has, in place of the shot's scale and shift, the shares of the picture that stay put and
-    that move with the whole-picture fit; one whose steadiness is not measured for its background, both checks."""
+    shot, the scale (over 1: larger) and the push in or pull out it makes, and the picture's shift (signed, right
+    and down positive) with the pan and tilt it makes, named the camera's way (zoom_values, shift_values); the
+    drift, both shakes, the share unresolved when the steadiness is not measured for it, a frame-rate cadence's
+    counts, the picture's shares and boxes; each move's times, its scale or its shift along its axes, the point it
+    grows about, and the shares that move with the fit and that hold still while it moves; each unresolved
+    stretch's times. Every number camera_words prints is one of them."""
     if not cam or not cam.get("measured"):
-        return []
-    out = []
-    bg = cam.get("background")
-    if held_still(cam):  # the whole picture's scale and shift follow what moves in front, not the camera
-        out += [("share", "background stays put", min(bg["held"])), ("share", "moves with the fit", max(bg["follows"]))]
-    else:
-        out += zoom_values("", cam["scale"], ("pushed in over the shot", "pulled out over the shot"))
-        out += shift_values("", *cam["shift"])
-    if cam.get("steady") is None and bg and bg["unclear"]:  # the two checks the steadiness was left unmeasured on
-        for k in (0, 1):
-            out += [
-                ("time", f"check {k + 1}", bg["at"][k]),
-                ("share", f"held still at check {k + 1}", bg["held"][k]),
-                ("share", f"moved with the fit at check {k + 1}", bg["follows"][k]),
-            ]
-    out += [("share", "drift", cam["drift"]), ("share", "shake", cam["shake"]["place"])]
+        return [("count", "frames", cam["frames"])] if cam and "frames" in cam else []
+    out = zoom_values("", cam["scale"], ("pushed in over the shot", "pulled out over the shot"))
+    out += shift_values("", *cam["shift"])
+    out += [
+        ("share", "drift", cam["drift"]),
+        ("share", "shake (place)", cam["shake"]["place"]),
+        ("share", "shake (size)", cam["shake"]["scale"]),
+    ]
+    if cam.get("steady") is None and cam["unresolved_share"] > UNRESOLVED_MOST:
+        out.append(("share", "unresolved share", cam["unresolved_share"]))
+    cad = cam.get("cadence")
+    if cad:
+        out += [
+            ("count", f"cadence: frames between {cad['kind']} steps", cad["every"]),
+            ("count", f"{cad['kind']} steps", cad["steps"]),
+            ("count", "steps measured", cad["measured"]),
+        ]
+    if cam.get("picture"):
+        out += picture_values(cam["picture"])
     for k, mv in enumerate(cam["moves"], 1):
         out += [("time", f"move {k} from", mv["from"]), ("time", f"move {k} to", mv["to"])]
         if mv["kind"] == "zoom":
@@ -1346,7 +1661,12 @@ def camera_values(cam):
                     ("share", f"move {k} toward y", mv["about"][1]),
                 ]
         else:
-            out += shift_values(f"move {k} ", *mv["shift"])
+            out += shift_values(f"move {k} ", *mv["shift"], axes=mv["axes"])
+        if mv.get("picture"):
+            out += [
+                ("share", f"move {k} with the fit", mv["picture"]["with"]),
+                ("share", f"move {k} held", mv["picture"]["held"]),
+            ]
     for k, u in enumerate(cam["unresolved"], 1):
         out += [("time", f"unresolved {k} from", u["from"]), ("time", f"unresolved {k} to", u["to"])]
     return out

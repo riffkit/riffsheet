@@ -1761,14 +1761,14 @@ def changes_line(idx):
 
 
 def tracked(d, f):
-    """Whether look/f is a `track` record: the measure of a movement, not a region a caption or graphic reads (a
-    file that holds no JSON is someone else's, and is listed as before)."""
+    """Whether look/f is a `track` or `camera` record: the measure of a movement, not a region a caption or graphic
+    reads (a file that holds no JSON is someone else's, and is listed as before)."""
     try:
         with open(os.path.join(d, "look", f), encoding="utf-8") as fh:
             rec = json.load(fh)
     except (OSError, ValueError):
         return False
-    return isinstance(rec, dict) and rec.get("kind") == "track"
+    return isinstance(rec, dict) and rec.get("kind") in ("track", "camera")
 
 
 def build_sheet(d, idx, words, cuts):
@@ -1844,10 +1844,7 @@ def build_sheet(d, idx, words, cuts):
     print("TEXT REGIONS read so far (use the name in the judgment file): " + (", ".join(regs) or "none"))
     for sh in idx["shots"]:
         if sh.get("still_share") is not None:
-            print(
-                f"  {sh['id']} {fmt_t(sh['start'])}–{fmt_t(sh['end'])} s "
-                f"still {sh['still_share']} ({sh['camera_measure']})"
-            )
+            print(f"  {sh['id']} {fmt_t(sh['start'])}–{fmt_t(sh['end'])} s still {sh['still_share']}")
     for line in sheet_ledger_lines(d):
         print(line)
 

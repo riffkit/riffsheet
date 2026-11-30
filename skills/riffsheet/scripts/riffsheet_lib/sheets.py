@@ -103,7 +103,8 @@ def wrap(text, width_px, fs, max_lines):
 
 
 def compose(cells, cell_w, cell_h, n_lines, out_prefix, tmp, grid=False, cols_hint=None):
-    """cells: list of dict(path, lines[list], box(optional fractions), dim(bool)).
+    """cells: list of dict(path, lines[list], box(optional fractions), dim(bool), shade (boxes to darken), marks
+    (points to mark), both optional, as fractions of the cell).
     Writes sheet(s) <out_prefix>_NN.jpg (or <out_prefix>.jpg when one) within the caps."""
     font = font_path()
     fs = label_fs(cell_w)
@@ -133,6 +134,17 @@ def compose(cells, cell_w, cell_h, n_lines, out_prefix, tmp, grid=False, cols_hi
         if label_h:
             parts.append(f"pad=iw:ih+{label_h}:0:0:color=black")
         for k, c in enumerate(chunk):
+            for x0, y0, x1, y1 in c.get("shade") or ():
+                parts.append(
+                    f"drawbox=x={int(x0 * cell_w)}:y={int(y0 * cell_h)}:w={max(1, int((x1 - x0) * cell_w))}:"
+                    f"h={max(1, int((y1 - y0) * cell_h))}:color=black@0.5:t=fill:enable='eq(n\\,{k})'"
+                )
+            for x, y in c.get("marks") or ():
+                m = max(3, cell_w // 50)
+                parts.append(
+                    f"drawbox=x={int(x * cell_w) - m}:y={int(y * cell_h) - m}:w={2 * m + 1}:h={2 * m + 1}:"
+                    f"color=red@0.9:t=fill:enable='eq(n\\,{k})'"
+                )
             if c.get("box"):
                 x0, y0, x1, y1 = c["box"]
                 parts.append(

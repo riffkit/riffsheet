@@ -100,7 +100,7 @@ def scan_items(ix):
     for sh in ix["shots"]:
         if sh.get("camera"):
             cam = sh["camera"]
-            summary = f"camera of {sh['id']}: " + camera_words(cam).replace("camera ", "", 1)
+            summary = camera_words(cam, what=f"camera of {sh['id']} (whole picture):")
             item = _item(f"camera:{sh['id']}", "camera", sh["start"], sh["end"], summary, camera_values(cam))
             out.append((item, {"camera": cam, "shot": sh}))
     return out

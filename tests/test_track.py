@@ -1,7 +1,7 @@
-"""`track`: entrances, exits and camera moves drawn with known values over a moving, textured picture, measured
-back. Each clip records where it drew the element on every frame (its true scale, center and opacity), so
-every measured value is checked against the drawing: size within 0.02, place within 0.002 of the frame, length
-within one frame."""
+"""`track`: entrances, exits and movements drawn with known values over a moving, textured picture, measured
+back, and the camera's push-in and pan measured by `camera` over the same drawn camera. Each clip records where it
+drew the element on every frame (its true scale, center and opacity), so every measured value is checked against the
+drawing: size within 0.02, place within 0.002 of the frame, length within one frame."""
 
 import json
 import os
@@ -399,36 +399,47 @@ class ElementEntrances(unittest.TestCase):
 
 
 class CameraMoves(unittest.TestCase):
-    """The whole frame followed: a push-in and a pan over a still picture."""
+    """The camera, which `track` no longer follows: `camera` over a window of a push-in and of a pan over a still
+    picture, each in even steps, to the camera tests' place tolerance (a hundredth of the frame: the camera is measured
+    on a picture 96 pixels across)."""
 
-    def move(self, rec):
-        moves = [s for s in rec["segments"] if s["kind"] == "move"]
-        self.assertEqual(len(moves), 1, rec["segments"])
-        self.assertNotIn("enter", rec)
-        self.assertEqual(rec["unresolved"], [])
-        return moves[0]
+    PLACE = 0.01
+
+    def camera(self, clip, name):
+        d = scan(clip)
+        r = cs("camera", d, "--from", "0.2", "--to", "1.4", "--name", name)
+        ok(self, r)
+        with open(os.path.join(d, "look", name + ".json"), encoding="utf-8") as f:
+            cam = json.load(f)["camera"]
+        self.assertEqual(len(cam["moves"]), 1, cam["moves"])
+        return cam, cam["moves"][0]
 
     def test_push_in(self):
-        rec, out, d = track(self, "track_zoom", "push", "0.2", "1.4")
-        self.assertTrue(rec["whole_frame"])
-        m = self.move(rec)
+        # 1.0 to 1.2 in 12 even steps, frames 14 to 26
+        cam, m = self.camera("track_zoom", "push")
+        self.assertEqual(cam["unresolved"], [])
         truth = TRUTH["track_zoom"]
-        self.assertLessEqual(abs(m["end"]["scale"] / m["start"]["scale"] - truth[26]["zoom"] / truth[14]["zoom"]), SIZE)
-        self.assertLessEqual(abs(m["frames"] - 12), FRAME, m)
-        self.assertLessEqual(abs(m["end"]["dx"] - m["start"]["dx"]), PLACE, m)
-        self.assertEqual(m["ease"], [0.0, 0.0, 1.0, 1.0])
+        self.assertEqual(m["kind"], "zoom")
+        self.assertLessEqual(abs(m["scale"] - truth[26]["zoom"] / truth[14]["zoom"]), SIZE, m)
+        self.assertLessEqual(abs(m["to"] - m["from"] - 12 / FPS), 2 * FRAME / FPS, m)
 
     def test_pan(self):
-        rec, out, d = track(self, "track_pan", "pan", "0.2", "1.4")
-        m = self.move(rec)
+        # 108 px right and 40 up in 10 even steps from rest (frames 14 to 24): the frame-to-frame fit does not catch
+        # a move that starts at full speed, so its first frames are unresolved, with why; the rest is measured as
+        # drawn (a limit TOOL.md lists)
+        cam, m = self.camera("track_pan", "pan")
+        u = cam["unresolved"][0]
+        self.assertLessEqual(u["from"], 15 / FPS, cam["unresolved"])
+        self.assertIn("does not follow the picture", u["why"])
         truth = TRUTH["track_pan"]
-        # the picture moves against the camera: the camera goes 108 px right and 40 up, its content left and down
-        want_dx = -(truth[25]["cx"] - truth[14]["cx"]) / truth[14]["per"] / W
-        want_dy = -(truth[25]["cy"] - truth[14]["cy"]) / truth[14]["per"] / H
-        self.assertLessEqual(abs(m["end"]["dx"] - m["start"]["dx"] - want_dx), PLACE, m)
-        self.assertLessEqual(abs(m["end"]["dy"] - m["start"]["dy"] - want_dy), PLACE, m)
-        self.assertLessEqual(abs(m["end"]["scale"] / m["start"]["scale"] - 1), SIZE, m)
-        self.assertLessEqual(abs(m["frames"] - 10), FRAME, m)
+        f0, f1 = round(m["from"] * FPS), round(m["to"] * FPS)
+        self.assertGreaterEqual(f0, round(u["to"] * FPS), (u, m))
+        # the picture moves against the camera: the camera goes right and up, its content left and down
+        want_dx = -(truth[f1]["cx"] - truth[f0]["cx"]) / truth[f0]["per"] / W
+        want_dy = -(truth[f1]["cy"] - truth[f0]["cy"]) / truth[f0]["per"] / H
+        self.assertEqual((m["kind"], m["axes"]), ("place", "xy"))
+        self.assertLessEqual(abs(m["shift"][0] - want_dx), self.PLACE, m)
+        self.assertLessEqual(abs(m["shift"][1] - want_dy), self.PLACE, m)
 
 
 class TrackRecords(unittest.TestCase):
@@ -470,9 +481,9 @@ class TrackRecords(unittest.TestCase):
         """Each item's summary (the line `track` prints for it), written into a measured statement as printed, agrees
         number by number with the item's values: every entrance and exit by its start and end, also those after the
         first, which carry no enter_* or exit_* keys; an overshoot and a fitted ease by their own values; a run of
-        small movements by its count and its largest movement; the whole frame's movement by its opacity too."""
-        runs = (("track", "every", "0.2", "7.3", "--box", BOX), ("track_wobble", "every_wobble", "0", "3.95"),
-                ("track_pan", "every_pan", "0.2", "1.4"))  # fmt: skip
+        small movements by its count and its largest movement."""
+        runs = (("track", "every", "0.2", "7.3", "--box", BOX),
+                ("track_wobble", "every_wobble", "0", "3.95", "--box", "0.2,0.2,0.6,0.6"))  # fmt: skip
         seen = []
         for clip, name, start, end, *extra in runs:
             rec, out, d = track(self, clip, name, start, end, *extra)
@@ -558,7 +569,7 @@ class TrackRecords(unittest.TestCase):
     def test_small_movements_in_a_row_are_one_item(self):
         """A wobbling camera: each small movement (under 0.02 of the frame) is in the record, but the run of them is
         one ledger item, printed once; the pan after it is an item of its own."""
-        rec, out, d = track(self, "track_wobble", "wobble", "0", "3.95")
+        rec, out, d = track(self, "track_wobble", "wobble", "0", "3.95", "--box", "0.2,0.2,0.6,0.6")
         items = [it for it in riffsheet_lib.ledger.load(d) if it["id"].startswith("move:wobble:")]
         self.assertEqual([it["id"] for it in items], ["move:wobble:1", "move:wobble:2"])
         run = [s for s in rec["segments"] if s.get("id") == "move:wobble:1"]
@@ -614,7 +625,7 @@ class TrackRecords(unittest.TestCase):
 
     def test_which_movements_are_items(self):
         """A movement that changes nothing past the record's tolerance is no item; fewer than SMALL_RUN small ones
-        in a row stay items each; a change of the whole picture is the scan's to account for."""
+        in a row stay items each; a change is one."""
         held = {"dx": 0.0, "dy": 0.0, "scale": 1.0, "rot": 0.0, "opacity": 1.0}
 
         def move(t, dx):
@@ -623,9 +634,8 @@ class TrackRecords(unittest.TestCase):
         segs = [move(0.0, 0.001), {"kind": "hold", "from": 0.1, "to": 0.3}, move(0.3, 0.01), move(0.4, 0.01),
                 {"kind": "absent", "from": 0.5, "to": 0.6}, move(0.6, 0.01), move(0.7, 0.01), move(0.8, 0.01),
                 {"kind": "change", "from": 0.9, "to": 1.0}]  # fmt: skip
-        groups = riffsheet_lib.track.item_groups(segs, whole=True)
-        self.assertEqual([[s["from"] for s in g] for g in groups], [[0.3], [0.4], [0.6, 0.7, 0.8]])
-        self.assertEqual(len(riffsheet_lib.track.item_groups(segs, whole=False)), 4)  # a box's change is one
+        groups = riffsheet_lib.track.item_groups(segs)
+        self.assertEqual([[s["from"] for s in g] for g in groups], [[0.3], [0.4], [0.6, 0.7, 0.8], [0.9]])
 
     def test_reference_given(self):
         rec, out, d = track(
@@ -636,10 +646,13 @@ class TrackRecords(unittest.TestCase):
 
     def test_refusals(self):
         d = scan("track")
-        refused(self, cs("track", d, "--from", "2", "--to", "1"), "--to must be later than --from")
-        refused(self, cs("track", d, "--from", "1", "--to", "1.04"), "fewer than 3 frames")
-        refused(self, cs("track", d, "--from", "1", "--to", "2", "--ref", "3"), "--ref")
-        refused(self, cs("track", d, "--from", "1", "--to", "2", "--name", "a/b"), "--name")
+        refused(self, cs("track", d, "--from", "2", "--to", "1", "--box", BOX), "--to must be later than --from")
+        refused(self, cs("track", d, "--from", "1", "--to", "1.04", "--box", BOX), "fewer than 3 frames")
+        refused(self, cs("track", d, "--from", "1", "--to", "2", "--box", BOX, "--ref", "3"), "--ref")
+        refused(self, cs("track", d, "--from", "1", "--to", "2", "--box", BOX, "--name", "a/b"), "--name")
+        r = cs("track", d, "--from", "1", "--to", "2")  # the region is required: the camera is `camera`'s
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("--box", r.stderr)
 
     def test_ease_fit(self):
         fit = riffsheet_lib.track.fit_ease

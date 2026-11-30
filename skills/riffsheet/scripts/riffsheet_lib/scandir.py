@@ -183,13 +183,13 @@ def record_followup(d, entry):
         os.replace(tmp, p)
 
 
-def parse_box(s):
+def parse_box(s, what="--box"):
     try:
         b = [float(x) for x in s.split(",")]
     except ValueError:
         b = []
     if not (len(b) == 4 and 0 <= b[0] < b[2] <= 1 and 0 <= b[1] < b[3] <= 1):
-        die("--box must be x0,y0,x1,y1 as fractions with x0<x1, y0<y1 (e.g. 0.05,0.6,0.95,0.72)")
+        die(f"{what} must be x0,y0,x1,y1 as fractions with x0<x1, y0<y1 (e.g. 0.05,0.6,0.95,0.72)")
     return b
 
 

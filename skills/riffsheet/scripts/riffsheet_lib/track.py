@@ -1,12 +1,12 @@
-"""`track`: a region, or the whole picture, followed frame by frame against a reference frame.
+"""`track`: a region followed frame by frame against a reference frame.
 
 For every frame of a window: whether the region's own pixels are there (`present`, their similarity to the
 reference once placed), where they are, how large and how turned (`dx`, `dy`, `scale`, `rot`, a similarity fit
 of those pixels against the reference, so the picture behind may move), how visible (`opacity`, how strongly
 the frame's pixels follow the reference's contrast), their mean color, and what the fit leaves unexplained
 (`residual`). The frames are then cut into absent / enter / hold / move / change / exit; each move gets its
-length, start and end, overshoot and, over 4 frames or more, a CSS cubic-bezier ease. Without a box the whole
-picture is followed: a camera push-in, push-out or pan.
+length, start and end, overshoot and, over 4 frames or more, a CSS cubic-bezier ease. The camera is measured by
+`camera` (camerafollow.py), on what the agent leaves in as the background.
 
 Everything runs on small pictures: ffmpeg crops and scales the window once (an analysis size, its half and its
 quarter), and the fit uses a few hundred of the region's own pixels, chosen where they have edges.
@@ -37,7 +37,6 @@ from .util import _box_px, _hex, at_most, die, even, fmt_t, write_json, write_te
 # ----------------------------------------------------------------------------- sizes
 TRACK_PX = 288  # a box's longer side at the analysis size: 0.002 of a 1080 px frame is still half a pixel
 # there for a box up to 0.9 of the frame, and the fit places a sharp region to about a tenth of a pixel
-WHOLE_PX = 192  # the frame's shorter side at the analysis size when the whole picture is followed
 MARGIN = 1.0  # the area searched reaches this many box widths (heights) past each side of the box
 LEVEL_MIN_PX = 20  # a coarser level is used only while the box's shorter side keeps this many pixels in it
 COARSE_BLUR = 1.0  # the coarsest level is blurred this much (its pixels): an edge then steers the fit from
@@ -102,10 +101,7 @@ class Window:
 
 
 def _area(box, W, H):
-    """The area searched, in native pixels (x, y, w, h, even): the box widened by MARGIN of its size each side,
-    or the whole frame."""
-    if box is None:
-        return 0, 0, even(W), even(H)
+    """The area searched, in native pixels (x, y, w, h, even): the box widened by MARGIN of its size each side."""
     bw, bh = (box[2] - box[0]) * W, (box[3] - box[1]) * H
     x0 = even(max(0, int(box[0] * W - MARGIN * bw)))
     y0 = even(max(0, int(box[1] * H - MARGIN * bh)))
@@ -118,13 +114,9 @@ def _sizes(box, area, W, H):
     """The analysis size of the area (a multiple of 4, so each coarser level is exactly half) and the number
     of levels."""
     _, _, aw, ah = area
-    if box is None:
-        k = min(1.0, WHOLE_PX / min(aw, ah))
-        short = min(aw, ah) * k
-    else:
-        bw, bh = (box[2] - box[0]) * W, (box[3] - box[1]) * H
-        k = min(1.0, TRACK_PX / max(bw, bh))
-        short = min(bw, bh) * k
+    bw, bh = (box[2] - box[0]) * W, (box[3] - box[1]) * H
+    k = min(1.0, TRACK_PX / max(bw, bh))
+    short = min(bw, bh) * k
     w0 = max(8, int(round(aw * k / 4)) * 4)
     h0 = max(8, int(round(ah * k / 4)) * 4)
     levels = 1
@@ -920,7 +912,7 @@ class Track:
 
 
 def measure_track(video, info, pts, frames, box, ref_given, tmp):
-    """Follow the region (box, or the whole frame when None) over the window `frames` (frame numbers);
+    """Follow the region (box) over the window `frames` (frame numbers);
     `ref_given` is a window index or None. Returns a Track, or the reason nothing could be followed."""
     W, H = info["width"], info["height"]
     area = _area(box, W, H)
@@ -928,18 +920,15 @@ def measure_track(video, info, pts, frames, box, ref_given, tmp):
     win = _decode(video, frames, area, w0, h0, levels, tmp)
     kx, ky = w0 / area[2], h0 / area[3]  # analysis pixels per native pixel
     hw, hh = win.sizes[win.half]
-    if box is None:
-        rect = (0, 0, hw, hh)
-    else:
-        fx, fy = hw / area[2], hh / area[3]
-        rect = (
-            max(0, int(math.floor((box[0] * W - area[0]) * fx))),
-            max(0, int(math.floor((box[1] * H - area[1]) * fy))),
-            min(hw, int(math.ceil((box[2] * W - area[0]) * fx))),
-            min(hh, int(math.ceil((box[3] * H - area[1]) * fy))),
-        )
+    fx, fy = hw / area[2], hh / area[3]
+    rect = (
+        max(0, int(math.floor((box[0] * W - area[0]) * fx))),
+        max(0, int(math.floor((box[1] * H - area[1]) * fy))),
+        min(hw, int(math.ceil((box[2] * W - area[0]) * fx))),
+        min(hh, int(math.ceil((box[3] * H - area[1]) * fy))),
+    )
     ref = pick_reference(win, rect, ref_given)
-    got = follow(win, rect, ref, box is None)
+    got = follow(win, rect, ref)
     if isinstance(got, str):
         return got
     if ref_given is None:
@@ -954,7 +943,7 @@ def measure_track(video, info, pts, frames, box, ref_given, tmp):
             a, b = max(hl, key=lambda r: (r[1] - r[0], -r[0]))
             if not a <= ref <= b:
                 ref = (a + b) // 2
-                got = follow(win, rect, ref, box is None)
+                got = follow(win, rect, ref)
                 if isinstance(got, str):
                     return got
     fits, mask, eb0 = got
@@ -962,12 +951,11 @@ def measure_track(video, info, pts, frames, box, ref_given, tmp):
     return Track(info, pts, frames, box, area, kx, ky, ref, fits, colors, eb0, fits[ref].sd)
 
 
-def follow(win, rect, ref, whole):
+def follow(win, rect, ref):
     """The region's own pixels against the reference frame, then every frame's fit: (fits, mask, the region's
     box at level 0), or why nothing can be followed."""
-    hw, hh = win.sizes[win.half]
     levels = len(win.levels)
-    mask = {(x, y) for x in range(hw) for y in range(hh)} if whole else element_mask(win, rect, ref)
+    mask = element_mask(win, rect, ref)
     f = 2**win.half
     bx0, by0, bx1, by1 = supported_box(mask)
     # the region's box in level-0 coordinates (pixel centers at integers): a half-level pixel x covers
@@ -1051,10 +1039,6 @@ class Cut:
         self.vis = [f.visible for f in fits]
         self.Q = [{"scale": f.s, "rot": math.degrees(f.r), "x": f.x, "y": f.y, "opacity": f.gain} for f in fits]
         self.tol = tolerances(self.Q, self.vis)
-        if tr.box is None:
-            # the whole picture's contrast against the reference changes with what it shows; a held camera
-            # stays held through that
-            self.tol["opacity"] = math.inf
         same = {
             "scale": max(self.tol["scale"], MOVE_TOL["scale"]),
             "rot": max(self.tol["rot"], MOVE_TOL["rot"]),
@@ -1164,31 +1148,10 @@ class Cut:
                 if why:
                     self.unresolved.append({"from": s["from"], "to": s["to"], "why": why})
         self.segs.sort(key=lambda s: (s["from"], s["to"]))
-        if self.tr.box is None:
-            self.as_camera()
         for u in self.unresolved:
             u.pop("edge", None)
             u.pop("window", None)
         self.unresolved.sort(key=lambda u: (u["from"], u["to"]))
-
-    def as_camera(self):
-        """The whole picture does not enter or leave: where its reference picture is not found, the picture
-        shows something else (another shot, or content that changed); the rest is the camera holding or
-        moving. Only a movement cut off by the window stays unresolved at its edge."""
-        out = []
-        for s in self.segs:
-            kind = {"absent": "change", "enter": "move", "exit": "move"}.get(s["kind"], s["kind"])
-            if kind == "change" and out and out[-1]["kind"] == "change":
-                out[-1]["to"] = s["to"]
-                out[-1]["frames"] += s["frames"]
-                continue
-            if kind == "change":
-                s.update(start=None, end=None, overshoot=None, ease=None)
-            s["kind"] = kind
-            out.append(s)
-        self.segs = out
-        self.edge_unknown = {}
-        self.unresolved = [u for u in self.unresolved if not u.get("edge") or u.get("window")]
 
     def hold(self, a, b, hs):
         """A hold, split where it shows something else (a share of its pixels unexplained while it stays put)."""
@@ -1435,26 +1398,24 @@ def changed(s):
     return bool(s.get("overshoot")) or any(abs(b[k] - a[k]) > MOVE_TOL[k] for k in STATE_KEYS)
 
 
-def movement_size(s, whole):
+def movement_size(s):
     """How much a movement changes the region at most: its place (shares of the frame), its size (the log of its
-    scale), its turn (the share of the region's half-width its corners move) and, for a box, its opacity, each
-    from its start to its end with any overshoot past it."""
+    scale), its turn (the share of the region's half-width its corners move) and its opacity, each from its start
+    to its end with any overshoot past it."""
     a, b, over = s["start"], s["end"], s.get("overshoot") or {}
     sizes = [
         abs(b["dx"] - a["dx"]) + over.get("dx", 0),
         abs(b["dy"] - a["dy"]) + over.get("dy", 0),
         abs(math.log(max(1e-6, b["scale"]) / max(1e-6, a["scale"]))) + over.get("scale", 0),
         (abs(b["rot"] - a["rot"]) + over.get("rot", 0)) * math.pi / 180 * 0.5,
+        abs(b["opacity"] - a["opacity"]) + over.get("opacity", 0),
     ]
-    if not whole:  # the whole picture's contrast against its reference changes with what it shows
-        sizes.append(abs(b["opacity"] - a["opacity"]) + over.get("opacity", 0))
     return max(sizes)
 
 
-def item_groups(segs, whole):
+def item_groups(segs):
     """The segments that are ledger items, grouped one list per item, in time order: each entrance, exit and
-    change (of a box: the whole picture showing something else is a shot change or its content changing, which
-    the scan's own items already account for) and each movement that changes something (changed()); a run of
+    change and each movement that changes something (changed()); a run of
     SMALL_RUN movements or more in a row, each under SMALL_MOVE (handheld wobble, a busy picture), with only holds
     between them, is one item."""
     groups, run = [], []
@@ -1466,11 +1427,11 @@ def item_groups(segs, whole):
     for s in segs:
         if s["kind"] == "hold" or s["kind"] == "move" and not changed(s):
             continue
-        if s["kind"] == "move" and movement_size(s, whole) < SMALL_MOVE:
+        if s["kind"] == "move" and movement_size(s) < SMALL_MOVE:
             run.append(s)
             continue
         flush()
-        if s["kind"] in MOVES and not (whole and s["kind"] == "change"):
+        if s["kind"] in MOVES:
             groups.append([s])
     flush()
     return groups
@@ -1480,15 +1441,14 @@ def track_record(tr, name):
     """The record `look/<name>.json` holds."""
     rows = frame_rows(tr)
     cut = Cut(tr, rows)
-    for k, group in enumerate(item_groups(cut.segs, tr.box is None), 1):
+    for k, group in enumerate(item_groups(cut.segs), 1):
         for s in group:
             s["id"] = f"move:{name}:{k}"
     fr = [tr.pts[tr.frames[i + 1]] - tr.pts[tr.frames[i]] for i in range(tr.n - 1)]
     rec = {
         "kind": "track",
         "name": name,
-        "box": [round(v, 4) for v in tr.box] if tr.box else [0.0, 0.0, 1.0, 1.0],
-        "whole_frame": tr.box is None,
+        "box": [round(v, 4) for v in tr.box],
         "window": [tr.t(0), tr.t(tr.n - 1)],
         "ref_frame": tr.frames[tr.ref],
         "ref_t": tr.t(tr.ref),
@@ -1500,7 +1460,7 @@ def track_record(tr, name):
             "dy": round(cut.tol["xy"] / tr.ky / tr.H, 4),
             "scale": round(cut.tol["scale"], 4),
             "rot": round(cut.tol["rot"], 2),
-            "opacity": round(cut.tol["opacity"], 3) if cut.tol["opacity"] != math.inf else None,
+            "opacity": round(cut.tol["opacity"], 3),
         },
         "frames": rows,
         "segments": cut.segs,
@@ -1581,13 +1541,11 @@ def draw_sheet(video, info, rec, tr, d, name, tmp):
         for i, r in enumerate(rows):
             if s["from"] <= r["t"] <= s["to"] and (i not in kind_at or s["kind"] != "hold"):
                 kind_at[i] = s["kind"]
-    crop = None
-    if tr.box is not None:
-        boxes = [tr.box_at(i) for i in idx if tr.fits[i].visible] + [list(tr.box)]
-        x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
-        x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
-        mx, my = 0.25 * (x1 - x0), 0.25 * (y1 - y0)
-        crop = [max(0.0, x0 - mx), max(0.0, y0 - my), min(1.0, x1 + mx), min(1.0, y1 + my)]
+    boxes = [tr.box_at(i) for i in idx if tr.fits[i].visible] + [list(tr.box)]
+    x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
+    mx, my = 0.25 * (x1 - x0), 0.25 * (y1 - y0)
+    crop = [max(0.0, x0 - mx), max(0.0, y0 - my), min(1.0, x1 + mx), min(1.0, y1 + my)]
     cw, ch, _ = cell_dims(info, crop, CELL_LONG)
     lines = 3  # the labels under each cell, as compose lays them: the cap is SHEET_MAX_PAGES pages of these cells
     cols, rows_ = plan_grid(cw, ch + lines * round(label_fs(cw) * 1.25) + 6, 10**6)
@@ -1596,7 +1554,7 @@ def draw_sheet(video, info, rec, tr, d, name, tmp):
         rec["sheet_note"] = note
     cellmap = extract_cells(video, [tr.frames[i] for i in idx], crop, cw, ch, tmp, "tk", info)
     W, H = info["width"], info["height"]
-    cx, cy, cpw, cph = _box_px(crop, W, H) if crop else (0, 0, W, H)  # the crop as extracted
+    cx, cy, cpw, cph = _box_px(crop, W, H)  # the crop as extracted
     cells = []
     for i in idx:
         r = rows[i]
@@ -1614,7 +1572,7 @@ def draw_sheet(video, info, rec, tr, d, name, tmp):
 
 
 # ----------------------------------------------------------------------------- the command
-def seg_line(s, whole=False):
+def seg_line(s):
     """One segment, in a line of the printout and the summary of its ledger item."""
     span = f"{fmt_t(s['from'])}-{fmt_t(s['to'])} s"
     if s["kind"] in ("absent", "hold"):
@@ -1623,8 +1581,6 @@ def seg_line(s, whole=False):
             st = s["start"]
             extra = f": scale {st['scale']:.3f}x, dx {st['dx']:+.4f}, dy {st['dy']:+.4f}, opacity {st['opacity']:.2f}"
         return f"{span} {s['kind']}{extra}"
-    if s["kind"] == "change" and whole:
-        return f"{span} change: the reference's picture is not found (another shot, or what it shows changed)"
     if s["kind"] == "change":
         return f"{span} change: it stays in place and shows something else"
     a, b = s["start"], s["end"]
@@ -1656,23 +1612,23 @@ def ease_told(s):
     return s["ease"] if s.get("ease") and s["frames"] >= EASE_MIN else None
 
 
-def run_line(g, whole):
+def run_line(g):
     """A run of small movements that is one ledger item, in a line of the printout and its item's summary."""
-    sizes = [movement_size(s, whole) for s in g]
+    sizes = [movement_size(s) for s in g]
     return (
         f"{fmt_t(g[0]['from'])}-{fmt_t(g[-1]['to'])} s: {len(g)} small movements in a row, with holds between, the "
         f"largest {max(sizes):.4f} of the frame or of its size; each is in the record"
     )
 
 
-def run_values(g, whole):
+def run_values(g):
     """The numbers of a run of small movements as (kind, name, value): how many, their frames, the run's duration
     and the largest movement's size."""
     return [
         ("count", "movements", len(g)),
         ("count", "frames", sum(s["frames"] for s in g)),
         ("time", "duration", round(g[-1]["to"] - g[0]["from"], 3)),
-        ("share", "largest movement", round(max(movement_size(s, whole) for s in g), 4)),
+        ("share", "largest movement", round(max(movement_size(s) for s in g), 4)),
     ]
 
 
@@ -1688,16 +1644,12 @@ def item_segments(rec):
 KEY_KINDS = {"dx": "share", "dy": "share", "scale": "scale", "opacity": "share", "dur": "time"}  # an enter_* key's
 
 
-def change_values(a, b, whole):
+def change_values(a, b):
     """A movement from state a to state b as (kind, name, value[, way]), each amount with a direction kept signed
     and named by its direction (ledger.WAYS): its place at its start and end (signed, right and down positive, as
-    the summary prints it) and its shift, for the whole frame the camera's way (camera.shift_values: the picture
-    moving left is a pan right); its size at its start and end and the change, a scale (over 1: larger) with how
-    many times larger or smaller named by its direction; its turn in degrees at its start and end and the change
-    (clockwise positive); its opacity at its start and end (for the whole frame, how strongly it follows the
-    reference's contrast: a fade, or a dip to black)."""
-    from .camera import shift_values  # camera imports this module
-
+    the summary prints it) and its shift; its size at its start and end and the change, a scale (over 1: larger)
+    with how many times larger or smaller named by its direction; its turn in degrees at its start and end and the
+    change (clockwise positive); its opacity at its start and end."""
     out = []
     for k, plus in (("dx", "right"), ("dy", "down")):
         out += [
@@ -1705,22 +1657,18 @@ def change_values(a, b, whole):
             ("share", f"{k} at end ({plus} +)", b[k], "signed"),
         ]
     dx, dy = rnd(b["dx"] - a["dx"], 4), rnd(b["dy"] - a["dy"], 4)
-    if whole:
-        out += shift_values("", dx, dy)
-    else:
-        out += [
-            ("share", "x change (right +)", dx, "signed"),
-            ("share", "y change (down +)", dy, "signed"),
-            ("share", "moves right" if dx >= 0 else "moves left", abs(dx), "named"),
-            ("share", "moves down" if dy >= 0 else "moves up", abs(dy), "named"),
-        ]
+    out += [
+        ("share", "x change (right +)", dx, "signed"),
+        ("share", "y change (down +)", dy, "signed"),
+        ("share", "moves right" if dx >= 0 else "moves left", abs(dx), "named"),
+        ("share", "moves down" if dy >= 0 else "moves up", abs(dy), "named"),
+    ]
     out += [("scale", "scale at start", a["scale"]), ("scale", "scale at end", b["scale"])]
     if a["scale"] > 0 and b["scale"] > 0:
         sc = rnd(b["scale"] / a["scale"], 4)
-        larger, smaller = ("push in", "pull out") if whole else ("grows", "shrinks")
         out += [
             ("scale", "scale change (over 1: larger)", sc),
-            ("scale", larger if sc > 1 else smaller, rnd(max(sc, 1 / sc), 3)),
+            ("scale", "grows" if sc > 1 else "shrinks", rnd(max(sc, 1 / sc), 3)),
         ]
     turn = rnd(b["rot"] - a["rot"], 2)
     out += [
@@ -1746,7 +1694,7 @@ def move_values(rec, s):
     direction is told by its name."""
     out = [("count", "frames", s.get("frames")), ("time", "duration", round(s["to"] - s["from"], 3))]
     if s["kind"] in ("enter", "move", "exit") and s.get("start") and s.get("end"):
-        out += change_values(s["start"], s["end"], rec.get("whole_frame", False))
+        out += change_values(s["start"], s["end"])
     for k, v in (s.get("overshoot") or {}).items():
         out.append(("angle" if k == "rot" else "share", f"overshoot {k}", v))
     ease = ease_told(s)
@@ -1772,7 +1720,7 @@ def cmd_track(a):
     d = os.path.abspath(a.dir)
     idx, pts, _ = load_dir(d)
     info = idx["facts"]
-    box = parse_box(a.box) if a.box else None
+    box = parse_box(a.box)
     if a.end <= a.start:
         die("--to must be later than --from")
     frames = frames_between(pts, a.start, a.end)
@@ -1787,15 +1735,14 @@ def cmd_track(a):
             die("--ref must be a moment inside the window")
         ref = frames.index(r)
     name = a.name or (
-        f"track_{pts[frames[0]]:.2f}_{pts[frames[-1]]:.2f}"
-        + ("_" + "-".join(f"{round(x * 100):02d}" for x in box) if box else "")
+        f"track_{pts[frames[0]]:.2f}_{pts[frames[-1]]:.2f}_" + "-".join(f"{round(x * 100):02d}" for x in box)
     )
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
         die("--name may hold only letters, digits, '_', '.' and '-'")
     claim_name(idx, name, "track")
     tmp = scratch_dir(d, "track")
     tr = measure_track(idx["video"], info, pts, frames, box, ref, tmp)
-    where = "the whole frame" if box is None else "box " + ",".join(f"{x:.3f}" for x in box)
+    where = "box " + ",".join(f"{x:.3f}" for x in box)
     if isinstance(tr, str):
         shutil.rmtree(tmp, ignore_errors=True)
         die(f"track {name}: {where} not followed: {tr}")
@@ -1810,7 +1757,7 @@ def cmd_track(a):
         if len(g) == 1:
             summary, values = f"{name}: " + seg_line(g[0]), move_values(rec, g[0])
         else:
-            summary, values = f"{name}: " + run_line(g, rec["whole_frame"]), run_values(g, rec["whole_frame"])
+            summary, values = f"{name}: " + run_line(g), run_values(g)
         if any(u["from"] <= t1 and t0 <= u["to"] for u in rec["unresolved"]):
             summary += f"; partly unresolved (look/{name}.json says why)"
         items.append(ledger.item(iid, "move", (t0, t1), summary, values))
@@ -1830,7 +1777,7 @@ def cmd_track(a):
 
 
 def print_track(rec, imgs, d, ref_given):
-    where = "the whole frame" if rec["whole_frame"] else "box " + ",".join(f"{x:.3f}" for x in rec["box"])
+    where = "box " + ",".join(f"{x:.3f}" for x in rec["box"])
     w0, w1 = rec["window"]
     print(
         f"track {rec['name']}: {where}, {fmt_t(w0)}-{fmt_t(w1)} s ({len(rec['frames'])} frames at {rec['fps']:g} fps)"
@@ -1846,11 +1793,11 @@ def print_track(rec, imgs, d, ref_given):
     for s in rec["segments"]:
         if s.get("id") in runs:  # a run of small movements, one item: one line, its holds and movements inside
             if s is runs[s["id"]][0]:
-                print(f"  {s['id']} {run_line(runs[s['id']], rec['whole_frame'])}")
+                print(f"  {s['id']} {run_line(runs[s['id']])}")
             continue
         if s["kind"] == "hold" and any(g[0]["from"] <= s["from"] and s["to"] <= g[-1]["to"] for g in runs.values()):
             continue
-        print(f"  {s.get('id', '') + ' ' if s.get('id') else ''}{seg_line(s, rec['whole_frame'])}")
+        print(f"  {s.get('id', '') + ' ' if s.get('id') else ''}{seg_line(s)}")
     for u in rec["unresolved"]:
         print(f"  UNRESOLVED {fmt_t(u['from'])}-{fmt_t(u['to'])} s: {u['why']}")
     for side in ("enter", "exit"):

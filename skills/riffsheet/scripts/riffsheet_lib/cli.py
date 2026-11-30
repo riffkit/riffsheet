@@ -10,9 +10,11 @@ says whether they are here and what getting them costs.
   scan   VIDEO --out DIR [--transcript T.json]   everything up front (run first)
   text   DIR --box x0,y0,x1,y1 [--from S --to E] each distinct state of a region, once, with on/off times
   element DIR --box ROUGH --at T                 measured box and on/off times of a drawn element or pane
-  track  DIR --from S --to E [--box ...] [--ref T]
-                                                 a region (or the whole frame) frame by frame: place, size,
-                                                 turn and opacity; its entrance, holds, moves and exit
+  track  DIR --from S --to E --box ... [--ref T] a region frame by frame: place, size, turn and opacity;
+                                                 its entrance, holds, moves and exit
+  camera DIR (--shot SN | --from S --to E) [--leave-out x0,y0,x1,y1[@S-E] ...]
+                                                 a shot's camera on its background: the picture fitted
+                                                 frame to frame with the boxes left out
   zoom   DIR --at T [--at T ...] [--box ...]     sharp, large view of moments / a region
   frames DIR --from S --to E [--box ...] [--every K]   every real frame of a window, tiled
   mouth  DIR --box ... (--words A-B | --line N | --from S --to E)
@@ -42,6 +44,7 @@ import sys
 
 from . import FORMAT_VERSION, VERSION
 from .build import cmd_build
+from .camerafollow import cmd_camera
 from .capabilities import cmd_check
 from .compare import PAIR_WITHIN_S, cmd_compare
 from .elements import cmd_element
@@ -107,14 +110,27 @@ def main(argv=None, entry=None):
     p.add_argument("--at", type=float, required=True, help="a moment when it is on screen")
     p.add_argument("--name")
     p.set_defaults(fn=cmd_element)
-    p = sub.add_parser("track", help="a region or the whole frame frame by frame: place, size, turn, opacity")
+    p = sub.add_parser("track", help="a region frame by frame: place, size, turn, opacity")
     p.add_argument("dir")
-    p.add_argument("--box", help="the region, as fractions; omit to follow the whole frame (a camera move)")
+    p.add_argument("--box", required=True, help="the region, as fractions; the camera: `camera`")
     p.add_argument("--from", dest="start", type=float, required=True)
     p.add_argument("--to", dest="end", type=float, required=True)
     p.add_argument("--ref", type=float, help="a moment the region holds fully on (default: the longest hold)")
     p.add_argument("--name")
     p.set_defaults(fn=cmd_track)
+    p = sub.add_parser("camera", help="a shot's camera measured on its background: what is not background left out")
+    p.add_argument("dir")
+    p.add_argument("--shot", help="the shot, as SHOTS names it (S2): its frames after any gradual change into it")
+    p.add_argument("--from", dest="start", type=float, help="a window inside one shot: its start")
+    p.add_argument("--to", dest="end", type=float, help="... and its end")
+    p.add_argument(
+        "--leave-out",
+        action="append",
+        help="a box to leave out, as fractions (captions, a person, a pane), with @S-E for the frames from S to E s "
+        "only; give one per box",
+    )
+    p.add_argument("--name")
+    p.set_defaults(fn=cmd_camera)
     p = sub.add_parser("zoom", help="large sharp view of moments (optionally a region)")
     p.add_argument("dir")
     p.add_argument("--at", type=float, action="append")

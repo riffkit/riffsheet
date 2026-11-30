@@ -164,7 +164,7 @@ def track_doc(name, segments, enter=None, exit_=None, unresolved=()):
             k += 1
             seg["id"] = f"move:{name}:{k}"
         segs.append(seg)
-    rec = {"kind": "track", "name": name, "box": [0.1, 0.15, 0.34, 0.26], "whole_frame": False,
+    rec = {"kind": "track", "name": name, "box": [0.1, 0.15, 0.34, 0.26],
            "window": [t(segments[0][1]), t(segments[-1][2])], "ref_frame": 150, "ref_t": t(150), "fps": float(FPS),
            "anchor": [0.22, 0.2], "element_box": [0.11, 0.16, 0.33, 0.25],
            "tolerance": {"dx": 0.001, "dy": 0.001, "scale": 0.005, "rot": 0.2, "opacity": 0.02}, "frames": [],

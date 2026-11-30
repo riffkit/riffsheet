@@ -19,17 +19,20 @@ from .audio import (
     sound_at_summary,
 )
 from .camera import (
+    HOLD_S,
     LINE_MARGIN,
     LINE_MIN,
+    MOVE_MIN,
     PLACE_ROWS,
     SHAKE,
+    TURN,
     Background,
     camera_words,
     framing_words,
     measure_camera,
 )
 from .capabilities import STAGE_RECORDS, stage_lines, stages_of, untested_lines
-from .constants import LONG_VIDEO_S, REGION_SETTLE_MIN, STILL_LOCKED, STILL_MOVING
+from .constants import LONG_VIDEO_S, REGION_SETTLE_MIN
 from .coverage import scan_items
 from .elements import element_candidates, element_line, element_record, find_panes
 from .hearing import forget
@@ -548,9 +551,8 @@ def summary_text(ix, out):
         "frame of one level or a frame lighter or darker than both pictures; or a dissolve, each frame inside a "
         "mix of the two; or at a jump cut: in one frame a tenth of the picture or more changes while the rest "
         "holds, and its colors stay alike. A flash or dip after which the same framing comes back starts none: it "
-        "is listed with the changes below). still = share of the picture whose pixels hold "
-        f"through the shot: >= {STILL_LOCKED} locked camera or frozen picture, <= {STILL_MOVING} the whole "
-        "picture moves every frame (handheld or a camera move), between = mixed: look. At each shot change the frame "
+        "is listed with the changes below). still = share of the picture whose pixels hold through the shot, and "
+        "per second. At each shot change the frame "
         "after is fitted to the frame before as a crop of it, and the other way round (a similarity of the whole "
         "picture): 'same framing pushed in 1.56x' = the picture after is the part of the picture before in the box "
         "given (pulled out: the picture before is that part of the picture after; boxes are shares of the wider "
@@ -558,13 +560,17 @@ def summary_text(ix, out):
         f"{LINE_MIN} blocks with sharp detail line up to a third of a pixel, {LINE_MARGIN} more than against the "
         "frame turned upside down; 'same framing, same size, N blocks in place' = the parts of the picture that "
         f"stay where they were line up so, in {PLACE_ROWS} rows of blocks or more, while much of the rest changed; "
-        "'another picture' = neither. camera = the whole picture fitted from frame to frame: locked (or its "
-        "background holds still while the whole-picture fit follows something in front), smooth (moves without "
-        "shake) or handheld (shake = how far the picture strays from its smoothed path, share of the frame; "
-        f"{SHAKE} or more is shake), then its moves, each a steady change one way at any speed: push in / pull out "
-        "(how much, toward the point it grows about when in the frame), pan / tilt (the camera's way: the picture "
-        "moves the other way; share of the frame); unresolved = stretches where the fit does not follow the "
-        "picture (its content changes everywhere), with the reason in index.json"
+        "'another picture' = neither. camera = the whole picture fitted from frame to frame (not necessarily the "
+        "camera: anything large moving in front, or a caption held over a moving picture, pulls it): locked (no "
+        f"move, stays within {MOVE_MIN}), smooth, or handheld (shake: how far the picture strays from its smoothed "
+        "path, place as a share of the frame and size as the scale's log, "
+        f"{SHAKE} or more in either; a measured frame-rate cadence is taken out first). Then its moves, each a "
+        f"steady change one way at any speed, ended by a hold of {HOLD_S:g} s or a turn back of more than {TURN:g}: "
+        "push in / pull out (how much, toward the point it grows about when in the frame), pan / tilt (the camera's "
+        "way: the picture moves the other way; share of the frame). After each move, the shares of the picture's "
+        "detail that move with the fit and that hold still while it moves. picture = over the shot, the shares that "
+        "hold still where they were, move with the fit, or neither, each with the box of its largest part (shares "
+        "of the frame). unresolved = where the fit does not follow the picture, with the reason in index.json"
     )
     evid = {e["id"]: e for e in ix["events"]}
     for k, sh in enumerate(ix["shots"]):
@@ -605,7 +611,7 @@ def summary_text(ix, out):
             )
         cam = ""
         if sh.get("still_share") is not None:
-            cam = f"  still {sh['still_share']:.2f} ({sh['camera_measure']})"
+            cam = f"  still {sh['still_share']:.2f}"
             if len(sh["still_per_s"]) > 1:
                 cam += " per s: " + " ".join(f"{x:.2f}" for x in sh["still_per_s"])
         if sh.get("camera"):
@@ -838,8 +844,12 @@ def summary_text(ix, out):
     L.append(f"  {CMD} text {q} --box x0,y0,x1,y1          each caption/region state once, with on/off times")
     L.append(f"  {CMD} element {q} --box x0,y0,x1,y1 --at T  measured box and times of a card, icon, logo, pane")
     L.append(
-        f"  {CMD} track {q} --from S --to E [--box ...]   how a caption, card or sticker comes in, moves and goes "
-        "(no box: the camera's push-in, pull-out or pan), frame by frame"
+        f"  {CMD} track {q} --from S --to E --box ...   how a caption, card or sticker comes in, moves and goes, "
+        "frame by frame"
+    )
+    L.append(
+        f"  {CMD} camera {q} --shot SN [--leave-out x0,y0,x1,y1[@S-E]]   the camera of one shot measured on its "
+        "background: leave out captions, a person, a pane"
     )
     L.append(f"  {CMD} zoom {q} --at T [--at T] [--box ...]  sharp large view (clothes, shoes, objects, colors)")
     L.append(f"  {CMD} mouth {q} --box ... --words A-B       the mouth at each word and pause of words A-B (one line)")

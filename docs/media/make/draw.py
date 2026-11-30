@@ -34,8 +34,7 @@ GRAIN = 3
 
 class Example:
     """One example: what its committed riffsheet says, and from a scan of its video only what the riffsheet
-    does not hold: the loudness curve, its peaks and rises, and each shot's times, how it comes in and
-    whether its camera is locked, mixed or moving."""
+    does not hold: the loudness curve, its peaks and rises, and each shot's times and how it comes in."""
 
     def __init__(self, folder, scan):
         with open(os.path.join(folder, "riffsheet.json"), encoding="utf-8") as f:
@@ -286,7 +285,7 @@ def hero(ex, t, frame, scale=1.0):
         how = f"{kind} at {clock(a, 3)}" if a == b else f"{kind} {clock(a, 3)}–{clock(b, 3)}"
     p.text(440, 342, f"SHOT {k + 1}  ·  {clock(shot['start'])}–{clock(shot['end'])}", 13.5, GRAY, BOLD)
     still = ex.still_share[f"S{k + 1}"]
-    p.text(440, 368, f"{how}  ·  camera {shot['camera_measure']}, still share {still:.2f}", 19, TEAL)
+    p.text(440, 368, f"{how}  ·  still share {still:.2f}", 19, TEAL)
     words = RED_CARPET[current(RED_CARPET, t, lambda s: s[0])][1]
     for k, row in enumerate(p.rows(words, 19, REGULAR, 800)):  # room for two rows, so nothing under them moves
         p.text(440, 397 + 25 * k, row, 19, INK)

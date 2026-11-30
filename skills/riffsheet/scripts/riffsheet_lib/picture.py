@@ -20,8 +20,6 @@ from .constants import (
     SPIKE_NEIGHBOR_X,
     SPIKE_WINDOW_S,
     STILL_CELL,
-    STILL_LOCKED,
-    STILL_MOVING,
 )
 from .media import decode_rgb, run, select_graph
 from .util import _box_px, _pc, above, die, even, fmt_t, write_text
@@ -613,12 +611,13 @@ def still_share(grid, frames):
 
 def still_of_shot(M, a, b):
     """Share of the picture whose pixels stay still through the shot (whole shot, and per
-    1-second block). Locked camera: the background holds, so a large share is still. Handheld
-    or moving camera: every part of the picture changes every frame, so almost none is."""
+    1-second block). A locked camera leaves its background holding, so a large share is still; a
+    handheld or moving camera changes every part of the picture every frame, so almost none is; what
+    held is the agent's to read."""
     pts, grid = M["pts"], M["grid"]
     fr = list(range(max(1, a), b + 1))
     if len(fr) < 4:
-        return {"still_share": None, "still_per_s": [], "camera_measure": "too short to measure"}
+        return {"still_share": None, "still_per_s": []}
     blocks, k = [], 0
     while k < len(fr):
         j = k
@@ -627,9 +626,7 @@ def still_of_shot(M, a, b):
         if j - k + 1 >= 4:
             blocks.append(still_share(grid, fr[k : j + 1]))
         k = j + 1
-    sh = still_share(grid, fr)
-    word = "locked" if sh >= STILL_LOCKED else "moving" if sh <= STILL_MOVING else "mixed"
-    return {"still_share": sh, "still_per_s": blocks, "camera_measure": word}
+    return {"still_share": still_share(grid, fr), "still_per_s": blocks}
 
 
 def text_regions(M, events, base, info):

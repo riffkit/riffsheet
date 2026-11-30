@@ -201,11 +201,11 @@ class MoveValues(unittest.TestCase):
     START = {"dx": 0.0, "dy": 0.02, "scale": 1.0, "rot": 0.0, "opacity": 1.0}
     END = {"dx": 0.12, "dy": 0.02, "scale": 1.25, "rot": -12.0, "opacity": 0.4}
 
-    def check(self, text, whole=False, seg=None):
+    def check(self, text, seg=None):
         """The number check of `text` citing a movement (`seg`, by default a move with START and END) that follows a
         first exit, which holds the exit_* keys."""
         seg = seg or {"kind": "move", "from": 1.0, "to": 1.5, "frames": 15, "start": self.START, "end": self.END}
-        rec = {"whole_frame": whole, "segments": [
+        rec = {"segments": [
             {"kind": "exit", "from": 0.2, "to": 0.3, "frames": 3, "start": self.START, "end": self.START,
              "id": "move:card:1"}, dict(seg, id="move:card:2")],
             "exit": {"exit_style": "pop", "exit_dx": 0.0, "exit_dy": 0.0, "exit_scale": 1.0}}  # fmt: skip
@@ -232,13 +232,6 @@ class MoveValues(unittest.TestCase):
         )
         self.assertEqual(self.check("{it fades to 0.4|measured:move:card:2}")[0], "passed")
         self.assertEqual(self.check("{it slides right 0.2|measured:move:card:2}")[0], "failed")
-        # the whole frame: named the camera's way (the picture moving right is a pan left)
-        self.assertEqual(
-            self.check("{the camera pans left 0.12|measured:move:card:2}", whole=True)[1], ["0.12 = pan left"]
-        )
-        self.assertEqual(
-            self.check("{it pushes in 1.25x|measured:move:card:2}", whole=True)[1], ["1.25x = scale at end"]
-        )
 
     def test_the_printed_line_agrees(self):
         """The line `track` prints (and the item's summary), written into a measured statement as printed."""
@@ -289,16 +282,21 @@ class Directions(unittest.TestCase):
 
     CAM = {
         "measured": True,
+        "steady": "smooth",
         "scale": 0.8,
         "shift": [0.1, -0.05],  # the picture moves right and up: the camera pans left and tilts down
         "drift": 0.25,
-        "shake": {"place": 0.001},
+        "shake": {"place": 0.001, "scale": 0.0005},
+        "cadence": None,
         "moves": [
-            {"kind": "zoom", "from": 1.0, "to": 2.0, "scale": 0.8, "shift": [0.0, 0.0]},
-            {"kind": "place", "from": 2.0, "to": 3.0, "scale": 1.0, "shift": [0.1, -0.05]},
+            {"kind": "zoom", "from": 1.0, "to": 2.0, "scale": 0.8, "shift": [0.0, 0.0], "picture": None},
+            {"kind": "place", "axes": "xy", "from": 2.0, "to": 3.0, "scale": 1.0, "shift": [0.1, -0.05],
+             "picture": None},
         ],
+        "picture": None,
         "unresolved": [],
-    }
+        "unresolved_share": 0.0,
+    }  # fmt: skip
 
     def test_the_tool_s_own_words_agree_with_its_values(self):
         """A move as the scan prints it, with its times' unit, written into a measured statement as printed: each
