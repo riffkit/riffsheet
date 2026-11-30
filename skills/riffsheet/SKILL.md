@@ -1,14 +1,14 @@
 ---
 name: riffsheet
-description: "Analyze a short video shot by shot on this machine and write a riffsheet: every cut, the camera, the people, objects and place, the on-screen text, the spoken lines with their timing, and why the video holds a viewer, beat by beat, with what to keep when making your own version. Use when the user gives a short video file (a TikTok, Reel, Short, ad or clip up to about a minute) and asks to break it down, analyze it, explain why it works or went viral, describe it shot by shot, write a video breakdown, list its cuts or captions, or plan a remake of it. Typical requests: 'break down this video', 'analyze this TikTok', 'why does this ad work', 'go through it shot by shot', 'what makes this go viral', 'I want to make my own version of this'."
+description: "Analyze a short video shot by shot on this machine and write a riffsheet: every cut, the camera, the people, objects and place, the on-screen text, the spoken lines with their timing, and why the video holds a viewer, beat by beat, with what to keep when making your own version. Use when the user gives a short video file (a TikTok, Reel, Short, ad or clip up to about a minute) and asks to break it down, analyze it, explain why it works or went viral, describe it shot by shot, write a video breakdown, list its cuts or captions, plan a remake of it, or check a remake against it. Typical requests: 'break down this video', 'analyze this TikTok', 'why does this ad work', 'go through it shot by shot', 'what makes this go viral', 'I want to make my own version of this'."
 ---
 
 # riffsheet
 
-You cannot watch a video; you can read stills and text. This skill gives you a local tool that measures the video (cuts, stillness, captions, graphics, loudness, word timing) and lays out exactly the pictures you need, and a procedure for reading them. You write judgment; the tool merges both into a riffsheet and checks it.
+You cannot watch a video; you can read stills, text and numbers. This skill gives you a local tool that measures a video (cuts, stillness, captions and graphics and how they move, the camera's moves, loudness and the sound under the voice, word timing) and lays out the pictures you ask for. You recognize and judge, by the tool's views or your own means, and mark what each checkable statement rests on. The tool checks every mark it can against its measurements, lists the measured items you have not accounted for, and gathers the evidence an independent verifier checks the rest against. Then it writes the riffsheet.
 
 Output, in the folder `build --out` names (without `--out`, in `out/` inside the scan folder):
-- `riffsheet.md`: the account a person reads, beat by beat.
+- `riffsheet.md`: the account a person reads, beat by beat, with what was verified on its first line.
 - `riffsheet.json`: the complete data (format in `schema/riffsheet.schema.json`).
 
 ## When to use it
@@ -25,20 +25,24 @@ Change into this skill's folder (the folder that holds this SKILL.md) and run fr
 # rs = python3 -I scripts/riffsheet.py (or /path/to/venv/bin/python -I scripts/riffsheet.py), written out in each command
 rs check VIDEO                              # facts: what this machine has for an analysis (no network)
 rs transcribe VIDEO --out T.json            # word-timed transcript (optional; needs faster-whisper)
-rs scan VIDEO --out DIR --transcript T.json # measure everything; read DIR/summary.txt first
+rs scan VIDEO --out DIR --transcript T.json # measure everything; its summary prints it all
+rs build DIR                                # the sheet: words, pace, stillness, and the ledger to account for
 rs text DIR --box x0,y0,x1,y1 --name NAME   # each state of a caption or text region, with times
 rs element DIR --box ROUGH --at T --name N  # measured box and times of a card, logo, sticker or pane
+rs track DIR --from S --to E [--box B] --name N  # how a caption or graphic comes in, moves and leaves; no box: the camera
 rs zoom DIR --at T [--box B]                # large sharp view, for clothing, products, small print
 rs frames DIR --from S --to E [--box B]     # every frame of a window, for motion and order
 rs mouth DIR --box B --words A-B            # is this person saying this line (its word range)
 rs color DIR --at T --box B [--ref R]       # measured colors with plain names
 rs hear-check DIR                           # whether you can hear: a test the tool sets and marks
 rs listen DIR                               # once hear-check succeeds: the sound, cut into files to open
-rs build DIR                                # the sheet your judgment is written against
-rs build DIR --judgment J.json --out OUT   # write and check the riffsheet into OUT
+rs build DIR --judgment J.json --out OUT    # write the riffsheet, checking every source mark and the ledger
+rs verify DIR --judgment J.json --out V     # each statement with its evidence, for an independent verifier
+rs build DIR --judgment J.json --verified V --out OUT   # the same, with the verifier's answers
+rs compare OUT REMAKE_DIR [--read R.json]   # a remake's scan against the riffsheet: structure and times
 ```
 
-One folder per video keeps things apart. For `~/Downloads/ad.mp4`, a folder such as `~/riffsheet/ad/` holds `T.json` (the transcript), `scan/` (DIR: the tool's pictures and measurements; follow-up pictures land in `scan/look/`), `J.json` (your judgment) and `result/` (from `build ~/riffsheet/ad/scan --judgment ~/riffsheet/ad/J.json --out ~/riffsheet/ad/result`). Keep your own files out of the scan folder. A new `scan` into a scan folder (to add a transcript later, say) starts its analysis over: it removes what the follow-up commands wrote there and the hearing check, so run them again after it.
+One folder per video keeps things apart. For `~/Downloads/ad.mp4`, a folder such as `~/riffsheet/ad/` holds `T.json` (the transcript), `scan/` (DIR: the tool's pictures and measurements; follow-up pictures land in `scan/look/`), `J.json` (your judgment), `verify/` (V: what the verifier is given and answers) and `result/` (from `build ~/riffsheet/ad/scan --judgment ~/riffsheet/ad/J.json --out ~/riffsheet/ad/result`). Keep your own files, the images and sound you make yourself among them, out of the scan folder. A new `scan` into a scan folder (to add a transcript later, say) starts its analysis over: it removes what the follow-up commands wrote there and the hearing check, so run them again after it.
 
 Boxes are fractions of the frame, `x0,y0,x1,y1`, `0,0` at the top left. Every time shown is the true time of that frame.
 
@@ -56,30 +60,32 @@ The tool reports facts and measures. You judge what this analysis needs and choo
   - **Yes** to the tool's own path: run the commands `check` printed under "prepare it", in order (the model comes only with `transcribe --download`); from then on start every command with what it printed after "then run every riffsheet command with", run `check VIDEO` that way again to see it ready, and go on.
   - **No**: go on without it, and tell the person once what the result will lack. Run `scan` without `--transcript`: the riffsheet then says the speech was not transcribed and why, and never that nobody speaks.
 - **Which speech recognizer is your choice.** `scan` needs a word-timed transcript in the format `transcribe` writes (`references/TOOL.md`). The tool offers one tested path, `transcribe` (faster-whisper with the `small` model), and `references/TOOL.md` gives what its measurements found for it. You may use another recognizer, another model size or a transcript the person supplies; give `scan` `--transcript-by "what made it"` (a transcript `transcribe` made needs nothing). The riffsheet records what made the transcript, and says plainly when it was not the tool's tested path.
-- **Means outside the tool.** When you establish a fact with anything the tool does not provide (another program, a service, a source you looked up), list it in the judgment file under `own_means` with what you used: the riffsheet marks it as established by your own means. When you need something and find no way to get it, record the gap under `tool_gaps`. `riffsheet.md` shows both.
+- **Your own means.** Besides the tool's views you may use your own (frames you extract yourself, your own analysis of the sound, a source you looked up; anything that costs the person something, they agree to first). Mark each statement that rests on them where you write it, `{words|own:what you used}`, or cite an image you made by its path, `{words|seen:PATH@T}`; a fact with no place in the prose goes under `own_means` in the judgment file, with what you used. When you need something and find no way to get it, record the gap under `tool_gaps`. `riffsheet.md` shows both lists.
 
-## Sound: describe it only if you passed the hearing check
+## Sound: inferred from the measurements, or heard after the hearing check
 
-The tool cannot hear: it measures loudness and when sound events fall, not what a sound is. Some agents run on a model that takes sound as input; most do not, and what you believe about your own abilities is not evidence. So whether you can hear is settled for this analysis by a test the tool sets and marks:
+The tool cannot hear. It measures loudness, when sound events fall, and numbers over each stretch of the sound (SOUND WINDOWS in the summary: how low the sound falls in each pause between words, how steady its pitch holds, how still its spectrum holds, and sharp hits). What a sound is reaches the riffsheet in one of two ways:
 
-1. After `scan`, when the video has an audio track: `rs hear-check DIR`. It writes a short sound file in which a voice says six digits.
-2. Open `DIR/hearing/check_1.wav` (the file it names) the way you open the pictures: with the tool that reads a file into your input, the one that shows you an image. If your model takes sound as input, the file reaches you as sound: listen to it, then answer with the six digits you heard, in order, and nothing else: `rs hear-check DIR --answer DIGITS`. Answer `rs hear-check DIR --cannot-hear` only after trying, when opening the file gives you nothing to listen to (an error that the file type is not supported, raw bytes, or a description of the file in place of its sound). Not knowing whether you can hear is no reason to answer it: open the file first. For most agents `--cannot-hear` is the honest answer, and it costs the analysis nothing.
-3. Never work the digits out by measuring the file (decoding it, a speech recognizer, a script, its waveform or spectrum): a check passed that way would make everything you later say about the sound an invention.
-4. Once the check succeeds, `rs listen DIR` cuts the video's sound around each measured sound event, and the whole track when the video is short, into files: open them as sound, and write what you hear, not what the pictures make you expect, under `heard` in the judgment file (`references/METHOD.md`, section 6). Each statement goes out marked heard by the agent. The sound then reaches your model provider as the pictures do. Until the check succeeds, `build` refuses `heard` statements and lists as a problem any other sentence that says what the sound is (music, a song, a sound effect, a tone of voice), wherever you wrote it, `own_means` and `tool_gaps` included; what the sound is stays under `cannot_judge`.
+- **Inferred** from those numbers and the other measurements, citing what it rests on: `{only the voice, with near silence under it|inferred:sound:1-9}` (`references/METHOD.md`, section 6). This needs no hearing check, and it is never written as heard.
+- **Heard**, only by an agent that took the hearing check and got it right. Some agents run on a model that takes sound as input; most do not, and what you believe about your own abilities is not evidence. So whether you can hear is settled for this analysis by a test the tool sets and marks:
+  1. After `scan`, when the video has an audio track: `rs hear-check DIR`. It writes a short sound file in which a voice says six digits.
+  2. Open `DIR/hearing/check_1.wav` (the file it names) the way you open the pictures: with the tool that reads a file into your input, the one that shows you an image. If your model takes sound as input, the file reaches you as sound: listen to it, then answer with the six digits you heard, in order, and nothing else: `rs hear-check DIR --answer DIGITS`. Answer `rs hear-check DIR --cannot-hear` only after trying, when opening the file gives you nothing to listen to (an error that the file type is not supported, raw bytes, or a description of the file in place of its sound). Not knowing whether you can hear is no reason to answer it: open the file first. For most agents `--cannot-hear` is the honest answer, and it costs the analysis little: what the sound is can still be inferred.
+  3. Never work the digits out by measuring the file (decoding it, a speech recognizer, a script, its waveform or spectrum): a check passed that way would make everything you later say you heard an invention.
+  4. Once the check succeeds, `rs listen DIR` cuts the video's sound into files: open them as sound, and write what you hear, not what the pictures make you expect, under `heard` in the judgment file or in a `heard:CLIP` mark (`references/METHOD.md`, section 6). Each such statement goes out marked heard by the agent, and the sound then reaches your model provider as the pictures do. Without a passed check, `build` refuses every statement given as heard and writes nothing (exit status 3).
 
 ## How to do it
 
-Follow `references/METHOD.md` from start to finish; read `references/TOOL.md` once for what each command prints and its limits. In short:
+Follow `references/METHOD.md` from start to finish; `references/TOOL.md` says what each command prints and its limits. In short, a loop:
 
-1. With the tool's speech recognition: `rs transcribe VIDEO --out T.json; rs scan VIDEO --out DIR --transcript T.json && rs build DIR` (a `;` after `transcribe`: if it fails, it leaves in T.json why, and `scan` records it, so the riffsheet says the speech recognition failed and why; tell the person). Without speech recognition: `rs scan VIDEO --out DIR && rs build DIR`. With a transcript made another way: `rs scan VIDEO --out DIR --transcript T.json --transcript-by "what made it"`.
-2. Read the summary `scan` printed (no need to open `summary.txt` again), then open the overview sheets and any jump-cut sheet in one step. With an audio track, take the hearing check in the same step (above).
-3. In one step, read every caption region with `text`, measure every graphic with `element`, and take the `zoom`, `frames`, `mouth` and `color` views the overview calls for, with `mouth` on any words the summary flags POSSIBLY NOT SPEECH. A full-frame end card over a still picture gets its times from `element` but no box: give that box by eye.
-4. Where a caption transcribes a line that the transcript spells differently, first run `transcribe --hint` with the words of every caption that transcribes a line word for word (`references/METHOD.md`, section 5). Write the judgment file, taking pace words from the PACE block of the step 1 sheet and wrapping every statement that uses a word from its DETAIL WORDS list, and run `build DIR --judgment J.json --out OUT`.
-5. For every statement it lists, open a large view of that moment, compare your words with it, and name the view in the statement's mark; rebuild until it prints `CHECKS: all passed`, whatever its exit status. A statement without a confirming view (UNCONFIRMED), or a `heard` statement without a passed hearing check (NOT HEARD), stops it writing the riffsheet; any other problem is written into `riffsheet.md` as an open check. `build` checks that each statement names a close view of its moment; whether the words match the picture is yours to check.
+1. **Measure.** With the tool's speech recognition: `rs transcribe VIDEO --out T.json; rs scan VIDEO --out DIR --transcript T.json && rs build DIR` (a `;` after `transcribe`: if it fails, it leaves in T.json why, and `scan` records it, so the riffsheet says the speech recognition failed and why; tell the person). Without speech recognition: `rs scan VIDEO --out DIR && rs build DIR`. With a transcript made another way: `rs scan VIDEO --out DIR --transcript T.json --transcript-by "what made it"`.
+2. **Read the ledger, and look.** The summary prints every measurement, and the build sheet ends with the ledger: each measured item your analysis has to account for, by id (`cut:2`, `line:L3`, `loud:4`, `sound:5`). In one step, open the overview sheets (and `jumps.jpg` when listed) and, with an audio track, take the hearing check.
+3. **Analyze freely.** In one step, point the tool at what matters: `text` on each caption region, `element` on each card, logo, sticker or pane, `track` on what comes in or moves with an animation and on camera moves, and only the views your questions need (`zoom`, `frames`, `mouth`, `color`); use your own means where they serve better. Open an image only when it answers a question you have.
+4. **Write, mark and build.** Write the judgment file (`references/METHOD.md`, section 9), marking the source of every checkable statement: `measured:ID`, `seen:VIEW`, `inferred:ID,…`, `heard:CLIP`, `own:WHAT`, or `?` when you are not sure. Run `rs build DIR --judgment J.json --out OUT` and fix what it lists (failed marks under SOURCES; ledger items under LEDGER: cite each, use it, or list it under `skip` with why) until it prints `CHECKS: all passed`.
+5. **Verify.** `rs verify DIR --judgment J.json --out V`. Where your host can start a subagent with a fresh context, start one and tell it only to read `V/README.md` and do what it says; give it nothing else. Where it cannot, do the verifying as a step of its own that looks only at `V/README.md`, `V/claims.json` and the files in `V/packs/`. Either way it writes `V/answers.json`. Then `rs build DIR --judgment J.json --verified V --out OUT`. Rewrite or remove each statement listed as REFUTED, run `verify` into the same V and build again, until nothing is refuted.
 
 Batch independent commands and images into one step: each step costs a full re-read of the conversation.
 
-Then report to the person (below), and say what the analysis lacks: anything that did not run or ran by other means, and whether the sound was heard (the paragraphs under the line under the title of `riffsheet.md`), and what it could not judge.
+Then report to the person (below), and say what the analysis lacks: anything that did not run or ran by other means, whether the sound was heard, how many statements the verifier confirmed (the paragraphs at the top of `riffsheet.md`), and what it could not judge.
 
 ## Telling the person
 
@@ -94,10 +100,10 @@ Spoken lines and on-screen words stay in the video's own language, exactly as `r
 Only when the person asks for the whole riffsheet in their language, write `riffsheet.<code>.md` beside the English files, where `<code>` is the two-letter code of their language (`riffsheet.zh.md`, `riffsheet.es.md`, `riffsheet.ja.md`). Rewrite it whenever `riffsheet.md` is rebuilt. It is your own writing: the tool neither writes nor checks it.
 
 - The first line, in their language, says that it renders the checked English `riffsheet.md` beside it, which wins wherever the two differ (in Chinese, for example: 本文是同一文件夹里经过检查的英文版 riffsheet.md 的中文译本；两者不一致时，以 riffsheet.md 为准。).
-- Everything in `riffsheet.md` is there, in the same order, in their language: the title line, the line under it, every paragraph, every heading, every beat and every list item. Nothing is summarized, added or left out.
+- Everything in `riffsheet.md` is there, in the same order, in their language: the title, every line and paragraph under it, every heading, every beat and every list item. Nothing is summarized, added or left out.
 - Unchanged, character for character: every time and time range (`00:02.4–00:04.1`, `2.375 s`), every number with its unit (`-10 dB`, `0 of 3 cuts`, `8.042 s`, `0.052 s`), and every spoken line and on-screen word in quotation marks, which stay in the video's own language exactly as `riffsheet.md` gives them (spelling, case, punctuation). You may follow a quote with its meaning in their language in parentheses.
 - Names of files, commands and fields (`riffsheet.json`, `zoom`) stay as they are; ordinary English words, the pace and measure words among them (`measured`, `brisk`, `locked`), are translated.
 
 ## Making their own version
 
-Section 11 of `references/METHOD.md` says what can be rebuilt with code or an editor, and where footage of people, places and products comes from: a camera or a video model. Riffkit (https://riffkit.ai/?utm_source=riffsheet&utm_medium=skill&utm_campaign=riffsheet&utm_content=skill_md) makes that footage from the original video.
+Section 11 of `references/METHOD.md` says what can be rebuilt with code or an editor, where footage of people, places and products comes from (a camera or a video model), and how `compare` checks a remake against the riffsheet. Riffkit (https://riffkit.ai/?utm_source=riffsheet&utm_medium=skill&utm_campaign=riffsheet&utm_content=skill_md) makes that footage from the original video.
