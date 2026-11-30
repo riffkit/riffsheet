@@ -9,6 +9,7 @@ from .constants import MAX_PIXELS, MAX_SIDE, PAD
 from .details import view_name
 from .media import decode_rgb, extract_cells
 from .scandir import (
+    claim_name,
     frames_between,
     label_word,
     load_dir,
@@ -53,17 +54,18 @@ def cmd_zoom(a):
             best = (w, cols)
     cw = min(best[0], even(int(W * a.max_upscale)))
     ch = round(cw * H / W / 2) * 2
+    tag = a.name or (
+        "zoom_"
+        + "_".join(f"{pts[i]:.2f}" for i in frames[:4])
+        + ("_" + "-".join(f"{round(x * 100):02d}" for x in box) if box else "")
+    )
+    claim_name(idx, tag, "zoom")
     tmp = scratch_dir(d, "zoom")
     cellmap = extract_cells(idx["video"], frames, box, cw, ch, tmp, "zm", info)
     cells = []
     for i in frames:
         said = label_word(words, pts[i]) if words else ""
         cells.append({"path": cellmap[i], "lines": [f"{fmt_t(pts[i])}  #{i}  {said}"]})
-    tag = a.name or (
-        "zoom_"
-        + "_".join(f"{pts[i]:.2f}" for i in frames[:4])
-        + ("_" + "-".join(f"{round(x * 100):02d}" for x in box) if box else "")
-    )
     imgs = compose(cells, cw, ch, 1, os.path.join(d, "look", tag), tmp, cols_hint=best[1])
     shutil.rmtree(tmp, ignore_errors=True)
     print(
@@ -318,6 +320,12 @@ def dense(a, mouth):
         W, H = (box[2] - box[0]) * info["width"], (box[3] - box[1]) * info["height"]
         if cw > 2 * W:
             cw, ch, _ = cell_dims(info, box, int(2 * max(W, H)))
+    tag = a.name or (
+        ("mouth_" if mouth else "frames_")
+        + f"{a.start:.2f}_{a.end:.2f}"
+        + ("_" + "-".join(f"{round(x * 100):02d}" for x in box) if box else "")
+    )
+    claim_name(idx, tag, "mouth" if mouth else "frames")
     tmp = scratch_dir(d, "dense")
     cellmap = extract_cells(idx["video"], sel, box, cw, ch, tmp, "dn", info)
     cells = []
@@ -328,11 +336,6 @@ def dense(a, mouth):
         new = bool(cur) and cur != prev
         prev = cur
         cells.append({"path": cellmap[i], "lines": [f"{fmt_t(pts[i])} #{i}", wtxt], "hi": new})
-    tag = a.name or (
-        ("mouth_" if mouth else "frames_")
-        + f"{a.start:.2f}_{a.end:.2f}"
-        + ("_" + "-".join(f"{round(x * 100):02d}" for x in box) if box else "")
-    )
     imgs = compose(cells, cw, ch, 2 if words else 1, os.path.join(d, "look", tag), tmp)
     shutil.rmtree(tmp, ignore_errors=True)
     print(

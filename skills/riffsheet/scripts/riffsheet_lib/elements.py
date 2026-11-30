@@ -10,7 +10,7 @@ from .coverage import element_item
 from .layers import state_samples
 from .media import _bbox, _grow, _open, decode_gray_all, decode_rgb, run
 from .picture import FLASHES, components
-from .scandir import load_dir, nearest_frame, parse_box, record_followup, scratch_dir
+from .scandir import claim_name, load_dir, nearest_frame, parse_box, record_followup, scratch_dir
 from .util import _box_px, _overlap, _pc, above, at_most, even, write_json
 
 # ----------------------------------------------------------------------------- drawn elements and panes
@@ -728,8 +728,9 @@ def cmd_element(a):
     idx, pts, _ = load_dir(d)
     info = idx["facts"]
     box = parse_box(a.box)
-    tmp = scratch_dir(d, "element")
     name = a.name or f"element_{a.at:.2f}_" + "-".join(f"{round(x * 100):02d}" for x in box)
+    claim_name(idx, name, "element")
+    tmp = scratch_dir(d, "element")
     # a box that mostly covers a measured pane at this moment is that pane
     i = nearest_frame(pts, a.at)
     for P in idx.get("panes") or []:

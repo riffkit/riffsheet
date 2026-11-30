@@ -11,7 +11,7 @@ from .details import view_name
 from .layers import LAYER_MAX_W, layer_frames, layer_line, layer_style, style_not_measured, trust_styles
 from .media import decode_rgb, extract_cells, run
 from .picture import picture_change_frames
-from .scandir import frames_between, load_dir, parse_box, record_followup, scratch_dir
+from .scandir import claim_name, frames_between, load_dir, parse_box, record_followup, scratch_dir
 from .sheets import cell_dims, compose, label_fs, report_images, wrap
 from .transcript import join_words, words_in
 from .util import _box_px, _pc, above, die, even, fmt_t, write_json
@@ -578,6 +578,8 @@ def cmd_text(a):
     sel = frames_between(pts, a0, a1)
     if len(sel) < 2:
         die("window holds fewer than 2 frames")
+    tag = a.name or f"text_{int(box[1] * 100):02d}_{int(box[3] * 100):02d}"
+    claim_name(idx, tag, "text")
     tmp = scratch_dir(d, "text")
     merged = region_states(
         video,
@@ -597,7 +599,6 @@ def cmd_text(a):
     long_side = min(int(max(bw, bh)), 320)
     cwr, chr_, _ = cell_dims(info, box, max(64, long_side))
     rows, need = [], set()
-    tag = a.name or f"text_{int(box[1] * 100):02d}_{int(box[3] * 100):02d}"
     for si, (s, e, tr, unsure, inner, empty) in enumerate(merged, 1):
         rep = (s + e) // 2
         off = pts[e + 1] if e + 1 < len(pts) else idx["facts"]["duration_video_s"]

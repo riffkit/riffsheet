@@ -144,6 +144,33 @@ def forget_followups(d, keep=()):
                 os.remove(p)
 
 
+def name_owner(idx, name):
+    """The command whose files in look/ go by this name (look/NAME.json, look/NAME.jpg or its pages
+    look/NAME_01.jpg, ...), from the follow-up records of the scan index, or None when none does."""
+    mine = re.compile(re.escape(name) + r"(?:\.json|\.jpg|_\d\d\.jpg)")
+    owner = None
+    for f in idx.get("followups") or []:
+        paths = [f.get("json")] + [im.get("path") for im in f.get("images") or [] if isinstance(im, dict)]
+        for p in paths:
+            if isinstance(p, str):
+                head, tail = os.path.split(p.replace("\\", "/"))
+                if head == "look" and mine.fullmatch(tail):
+                    owner = f.get("cmd")
+    return owner
+
+
+def claim_name(idx, name, cmd):
+    """Refuse a name another command's files in look/ already go by: `cmd` would replace them (a text region or
+    element record build reads, a sheet a mark cites). Running the same command again under its name replaces
+    what it wrote, as documented."""
+    owner = name_owner(idx, name)
+    if owner is not None and owner != cmd:
+        die(
+            f"--name {name}: `{owner}` already wrote look/{name} in this scan folder, and `{cmd}` under the same "
+            f"name would replace it; give another name"
+        )
+
+
 def record_followup(d, entry):
     """Add a command's record to index.json: read, add and write under a lock, so records added at the
     same time are all kept, and the new file replaces the old in one step, so a reader never sees half."""

@@ -22,7 +22,15 @@ from . import ledger
 from .constants import HOLD_T
 from .details import view_name
 from .media import extract_cells, run, select_graph
-from .scandir import frames_between, load_dir, nearest_frame, parse_box, record_followup, scratch_dir
+from .scandir import (
+    claim_name,
+    frames_between,
+    load_dir,
+    nearest_frame,
+    parse_box,
+    record_followup,
+    scratch_dir,
+)
 from .sheets import cell_dims, compose, report_images
 from .util import _box_px, _hex, at_most, die, even, fmt_t, write_json, write_text
 
@@ -1588,6 +1596,7 @@ def cmd_track(a):
     )
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
         die("--name may hold only letters, digits, '_', '.' and '-'")
+    claim_name(idx, name, "track")
     tmp = scratch_dir(d, "track")
     tr = measure_track(idx["video"], info, pts, frames, box, ref, tmp)
     where = "the whole frame" if box is None else "box " + ",".join(f"{x:.3f}" for x in box)

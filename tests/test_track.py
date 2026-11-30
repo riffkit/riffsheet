@@ -460,6 +460,28 @@ class TrackRecords(unittest.TestCase):
         regions = cs("build", d).stdout.split("TEXT REGIONS read so far (use the name in the judgment file): ")[1]
         self.assertNotIn("evidence", regions.splitlines()[0])
 
+    def test_a_name_another_command_wrote_under_is_refused(self):
+        """A name is one command's: `track` under a text region's name would replace the region file `build` reads
+        (and `text` under a track's name its record), so each refuses it and writes nothing; the same command
+        again under its own name replaces its own files."""
+        d = scan("track")
+        r = cs("text", d, "--box", LOGO, "--from", "0.5", "--to", "1.5", "--name", "logo_text")
+        ok(self, r)
+        with open(os.path.join(d, "look", "logo_text.json"), encoding="utf-8") as fh:
+            region = fh.read()
+        r = cs("track", d, "--box", LOGO, "--from", "0.5", "--to", "1.5", "--name", "logo_text")
+        refused(self, r, "--name logo_text: `text` already wrote look/logo_text")
+        with open(os.path.join(d, "look", "logo_text.json"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), region)
+        self.assertFalse(any(it["id"].startswith("move:logo_text:") for it in riffsheet_lib.ledger.load(d)))
+        track(self, "track", "logo_track", "1.0", "1.5", "--box", LOGO)
+        for cmd, extra in (("text", ("--box", LOGO)), ("element", ("--box", LOGO, "--at", "1.2"))):
+            r = cs(cmd, d, *extra, "--name", "logo_track")
+            refused(self, r, "--name logo_track: `track` already wrote look/logo_track")
+        refused(self, cs("zoom", d, "--at", "1.0", "--name", "logo_track"), "`track` already wrote")
+        refused(self, cs("frames", d, "--from", "1", "--to", "1.2", "--name", "logo_text"), "`text` already wrote")
+        track(self, "track", "logo_track", "1.0", "1.5", "--box", LOGO)  # its own name: replaced
+
     def test_reference_given(self):
         rec, out, d = track(
             self, "track", "given", f"{POP1 / FPS - 0.15}", f"{30 / FPS - 0.05}", "--box", BOX, "--ref", "0.5"
