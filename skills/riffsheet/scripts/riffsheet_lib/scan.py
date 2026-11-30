@@ -18,7 +18,16 @@ from .audio import (
     sound_at_picture,
     sound_at_summary,
 )
-from .camera import LINE_MARGIN, LINE_MIN, SHAKE, Background, camera_words, framing_words, measure_camera
+from .camera import (
+    LINE_MARGIN,
+    LINE_MIN,
+    PLACE_ROWS,
+    SHAKE,
+    Background,
+    camera_words,
+    framing_words,
+    measure_camera,
+)
 from .capabilities import STAGE_RECORDS, stage_lines, stages_of, untested_lines
 from .constants import LONG_VIDEO_S, REGION_SETTLE_MIN, STILL_LOCKED, STILL_MOVING
 from .coverage import scan_items
@@ -547,9 +556,12 @@ def summary_text(ix, out):
         "given (pulled out: the picture before is that part of the picture after; boxes are shares of the wider "
         "frame and may reach past its edge), measured when at least "
         f"{LINE_MIN} blocks with sharp detail line up to a third of a pixel, {LINE_MARGIN} more than against the "
-        "frame turned upside down; 'another picture' = it does not. camera = the whole picture fitted from frame "
-        "to frame: locked, smooth (moves without shake) or handheld (shake = how far the picture wobbles around "
-        f"its smoothed path, share of the frame; {SHAKE} or more is shake), then its moves: push in / pull out "
+        "frame turned upside down; 'same framing, same size, N blocks in place' = the parts of the picture that "
+        f"stay where they were line up so, in {PLACE_ROWS} rows of blocks or more, while much of the rest changed; "
+        "'another picture' = neither. camera = the whole picture fitted from frame to frame: locked (or its "
+        "background holds still while the whole-picture fit follows something in front), smooth (moves without "
+        "shake) or handheld (shake = how far the picture strays from its smoothed path, share of the frame; "
+        f"{SHAKE} or more is shake), then its moves, each a steady change one way at any speed: push in / pull out "
         "(how much, toward the point it grows about when in the frame), pan / tilt (the camera's way: the picture "
         "moves the other way; share of the frame); unresolved = stretches where the fit does not follow the "
         "picture (its content changes everywhere), with the reason in index.json"
