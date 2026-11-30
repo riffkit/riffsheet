@@ -1,8 +1,8 @@
 """The camera `scan` measures: at each shot change, whether the picture after is the picture before pushed in or
 pulled out (a crop of it) or another picture; within each shot, the whole picture's path, its moves and its shake.
 
-One drawn clip, six parts of still textures (four, each in its own colors) seen through a drawn camera (each frame
-a crop of a texture scaled to the frame), so every value is known from how it was drawn:
+Two drawn clips of still textures (each in its own colors) seen through a drawn camera (each frame a crop of a
+texture scaled to the frame), so every value is known from how it was drawn. The first:
 
   P1  0-44    texture A, the wide picture panning: the crop moves 1.2 texture pixels right a frame;
   P2  45-89   texture A, the same moving picture pushed in 1.5x (a crop of it, off center), still panning;
@@ -11,10 +11,15 @@ a crop of a texture scaled to the frame), so every value is known from how it wa
   P5  195-239 texture C, a pan: the crop moves 108 texture pixels right over frames 205-225;
   P6  240-284 texture D, held by a shaking hand: up to 3 texture pixels and 1% of size of random jitter a frame.
 
-The thresholds these clips check (camera.LINE_MIN, SHAKE, MOVE_SPEED, MOVE_MIN) also hold on real clips: on a
-talking-head video cut from one wide take, every punch-in and punch-out lines up 6 to 15 blocks against 0 for the
-picture turned upside down, while the cuts between handheld takes of one object line up 3 at most; locked shots
-shake under 0.0003 and hand-held running or walking shots 0.0015 to 0.007."""
+The second (states2, subject_box, make_camera2_clip): an eased push-in shown with a frame dropped in every five, a
+slow push-in, a slow pan, a locked camera with something large stepping toward it, the same framing with another
+subject and brighter light, two other pictures under one caption, and a split screen with a still pane (what stays
+in place is tested in later commits' tests).
+
+The thresholds these clips check (camera.LINE_MIN, SHAKE, MOVE_MIN) also hold on real clips: on a talking-head video
+cut from one wide take, every punch-in and punch-out lines up 6 to 15 blocks against 0 for the picture turned upside
+down, while the cuts between handheld takes of one object line up 3 at most; locked shots shake under 0.0003 and
+hand-held shots 0.0016 to 0.006."""
 
 import json
 import math
@@ -40,6 +45,8 @@ def setUpModule():
     clips.setUpModule()
     if "camera" not in CLIPS:
         make_camera_clip()
+    if "camera2" not in CLIPS:
+        make_camera2_clip()
 
 
 COLORS = (("#5080E0", "#203040"), ("#E08050", "#402010"), ("#60C060", "#103010"), ("#D0D040", "#303010"))
@@ -123,6 +130,121 @@ def make_camera_clip():
         "-pix_fmt",
         "yuv420p",
         CLIPS["camera"],
+    )
+
+
+TRUTH2 = {}  # frame -> the second clip's drawn crop (its camera parts): center, width and height in texture pixels
+SUBJECT = (60, 190, 180, 330)  # the box (x, y, width, height, frame pixels) something stands in, in front of a still
+# picture, in the second clip's P10 and P11
+
+
+def states2():
+    """frame -> (texture, zoom, x offset, y offset) of the second clip's parts seen through a drawn camera:
+
+    P7   0-89     texture 0, an eased push-in from 1.0 to 2.0, shown with a frame dropped in every five (a 30-fps
+                  picture shown at 24 fps and back): the picture moves on by one step, one, one, then two;
+    P8   90-179   texture 1, a slow push-in, 1.0 to 1.08 at an even pace over 3 s (0.026 a second, as a log);
+    P9   180-269  texture 2, a slow pan: the crop moves half a texture pixel a frame (0.03 of the frame a second);
+    P12  450-479  texture 6, held;
+    P13  480-509  texture 7, held.
+    (P10, P11 and P14 are drawn by make_camera2_clip.)"""
+    S = {}
+    last = 89 * 5 // 4
+    for f in range(0, 90):
+        S[f] = (0, 1.0 + smoothstep((f * 5 // 4) / last), 0, 0)
+    for f in range(90, 180):
+        S[f] = (1, 1.08 ** ((f - 90) / 89), 0, 0)
+    for f in range(180, 270):
+        S[f] = (2, 1.0, -22 + 0.5 * (f - 180), 0)
+    for f in range(450, 510):
+        S[f] = (6 if f < 480 else 7, 1.0, 0, 0)
+    return S
+
+
+def subject_box(f):
+    """Where the second clip's subject stands at frame f (x, y, width, height): in P10 (270-359) it steps toward the
+    camera on an eased course, growing 1.4 times up and to the right from its left foot, which moves 30 pixels right
+    (each edge moves one way only); in P11 (360-449) another one stands still in the first box."""
+    if f >= 360:
+        return SUBJECT
+    u = smoothstep((f - 270) / 89)
+    x, y, w, h = SUBJECT
+    g = 1 + 0.4 * u
+    w2, h2 = round(w * g / 2) * 2, round(h * g / 2) * 2
+    return x + round(30 * u), y + h - h2, w2, h2
+
+
+def make_camera2_clip():
+    """The second camera clip, 19 s: the parts of states2, and a locked camera on a picture (texture 3) with
+    something large in front of it (texture 4) stepping toward the camera (P10, 270-359), then at 360 the same framing
+    with the light 16 levels brighter and another subject (texture 5) in the first box (P11, 360-449). Two lines of
+    words on a white band (y 50-170) stand over P12 and P13, so the cut at 480 joins two other pictures under one
+    caption. P14 (510-569) is a split screen: its top 256 rows a still picture (texture 1), the rest a picture
+    (texture 2) whose crop moves 2 texture pixels left a frame."""
+    work = os.path.join(clips.WORK, "camera2")
+    os.makedirs(work)
+    texs = []
+    for k, seed in enumerate((41, 43, 47, 53, 59, 61, 67, 71)):
+        texs.append(os.path.join(work, f"texture{k}.png"))
+        texture_png(texs[-1], seed, COLORS[(k + k // 4) % 4])
+    S = states2()
+    for k in sorted({st[0] for st in S.values()}):
+        frames = sorted(f for f, st in S.items() if st[0] == k)
+        g = [f"[0:v]split={len(frames)}" + "".join(f"[u{j}]" for j in range(len(frames)))]
+        outs = []
+        for j, f in enumerate(frames):
+            cw, ch, x, y = crop_of(*S[f][1:])
+            TRUTH2[f] = {"cx": x + cw / 2, "cy": y + ch / 2, "cw": cw, "ch": ch}
+            g.append(f"[u{j}]crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos,setsar=1[o{j}]")
+            outs += ["-map", f"[o{j}]", "-frames:v", "1", os.path.join(work, f"f{f:04d}.png")]
+        ff("-i", texs[k], "-filter_complex", ";".join(g), *outs)
+    cw, ch, x, y = crop_of(1.0, 0, 0)
+    for frames, subj, light in ((range(270, 360), texs[4], ""), (range(360, 450), texs[5], ",eq=brightness=0.0627")):
+        n = len(frames)
+        g = [
+            f"[0:v]crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos,setsar=1{light},split={n}"
+            + "".join(f"[b{j}]" for j in range(n)),
+            f"[1:v]crop={W}:{H}:{W // 2}:{H // 2},split={n}" + "".join(f"[s{j}]" for j in range(n)),
+        ]
+        outs = []
+        for j, f in enumerate(frames):
+            bx, by, bw, bh = subject_box(f)
+            g.append(f"[s{j}]scale={bw}:{bh}:flags=lanczos[t{j}];[b{j}][t{j}]overlay={bx}:{by},format=rgb24[o{j}]")
+            outs += ["-map", f"[o{j}]", "-frames:v", "1", os.path.join(work, f"f{f:04d}.png")]
+        ff("-i", texs[3], "-i", subj, "-filter_complex", ";".join(g), *outs)
+    frames = range(510, 570)
+    g = [
+        f"[0:v]crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos,setsar=1,crop={W}:256:0:0,split={len(frames)}"
+        + "".join(f"[a{j}]" for j in range(len(frames))),
+        f"[1:v]split={len(frames)}" + "".join(f"[u{j}]" for j in range(len(frames))),
+    ]
+    outs = []
+    for j, f in enumerate(frames):
+        cw2, ch2, x2, y2 = crop_of(1.0, 60 - 2 * (f - 510), 0)
+        g.append(
+            f"[u{j}]crop={cw2}:{ch2}:{x2}:{y2},scale={W}:{H}:flags=lanczos,setsar=1,crop={W}:{H - 256}:0:256[d{j}];"
+            f"[a{j}][d{j}]vstack,format=rgb24[o{j}]"
+        )
+        outs += ["-map", f"[o{j}]", "-frames:v", "1", os.path.join(work, f"f{f:04d}.png")]
+    ff("-i", texs[1], "-i", texs[2], "-filter_complex", ";".join(g), *outs)
+    CLIPS["camera2"] = os.path.join(work, "camera clip 2.mp4")
+    ff(
+        "-framerate",
+        str(FPS),
+        "-i",
+        os.path.join(work, "f%04d.png"),
+        "-vf",
+        "drawbox=x=0:y=50:w=iw:h=120:color=white:t=fill:enable='between(n,450,509)',"
+        + clips.text_filter("SAME WORDS", 450, 509, 60)
+        + ","
+        + clips.text_filter("OVER BOTH", 450, 509, 116),
+        "-c:v",
+        "libx264",
+        "-crf",
+        "18",
+        "-pix_fmt",
+        "yuv420p",
+        CLIPS["camera2"],
     )
 
 
@@ -270,6 +392,63 @@ class Moves(unittest.TestCase):
         self.assertIn("camera handheld", shots[5])
 
 
+def scale2(f0, f1):
+    """How much larger the second clip's picture is shown at frame f1 than at frame f0."""
+    return TRUTH2[f0]["cw"] / TRUTH2[f1]["cw"]
+
+
+class AnySpeed(unittest.TestCase):
+    """A move is a steady change one way, whatever its speed: an eased push-in is one move however unevenly its
+    frames come, and a slow push-in or pan is a move."""
+
+    ENDS = 0.2  # s: an eased move's first and last frames move it by less than the path's own noise
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ix = index(scan("camera2"))
+
+    def cam(self, frame):
+        return shot_at(self.ix, frame)["camera"]
+
+    def test_eased_push_in_with_dropped_frames(self):
+        # the picture moves on 1, 1, 1, then 2 steps a frame: uneven, but always on its path, so no shake; one move
+        # from the first frames to the last
+        cam = self.cam(45)
+        self.assertEqual(cam["steady"], "smooth", cam)
+        self.assertLess(max(cam["shake"]["place"], cam["shake"]["scale"]), riffsheet_lib.camera.SHAKE, cam["shake"])
+        self.assertEqual(len(cam["moves"]), 1, cam["moves"])
+        mv = cam["moves"][0]
+        self.assertEqual(mv["kind"], "zoom")
+        self.assertLessEqual(abs(mv["scale"] - scale2(0, 89)), SCALE, mv)
+        self.assertLessEqual(mv["from"], self.ENDS, mv)
+        self.assertGreaterEqual(mv["to"], 89 / FPS - self.ENDS, mv)
+
+    def test_slow_push_in(self):
+        # 0.026 a second (as a log of the scale): under a tenth of the frame a second, at an even pace
+        cam = self.cam(135)
+        self.assertEqual(cam["steady"], "smooth", cam)
+        self.assertEqual(len(cam["moves"]), 1, cam["moves"])
+        mv = cam["moves"][0]
+        self.assertEqual(mv["kind"], "zoom")
+        self.assertLessEqual(abs(mv["scale"] - scale2(90, 179)), SCALE, mv)
+        self.assertLessEqual(abs(mv["from"] - 90 / FPS), self.ENDS, mv)
+        self.assertLessEqual(abs(mv["to"] - 179 / FPS), self.ENDS, mv)
+        self.assertIn("push in 1.08x", riffsheet_lib.camera.move_words(mv))
+
+    def test_slow_pan(self):
+        cam = self.cam(225)
+        self.assertEqual(cam["steady"], "smooth", cam)
+        self.assertEqual(len(cam["moves"]), 1, cam["moves"])
+        mv = cam["moves"][0]
+        self.assertEqual(mv["kind"], "place")
+        want = -(TRUTH2[269]["cx"] - TRUTH2[180]["cx"]) / TRUTH2[180]["cw"]
+        self.assertLessEqual(abs(mv["shift"][0] - want), PLACE, mv)
+        self.assertLessEqual(abs(mv["shift"][1]), PLACE, mv)
+        self.assertLessEqual(abs(mv["from"] - 180 / FPS), self.ENDS, mv)
+        self.assertLessEqual(abs(mv["to"] - 269 / FPS), self.ENDS, mv)
+        self.assertIn("pan right", riffsheet_lib.camera.move_words(mv))
+
+
 class Cited(unittest.TestCase):
     """A statement citing a shot change or a shot's camera as measured is checked against the numbers as the words
     give them."""
@@ -330,3 +509,25 @@ class Unresolved(unittest.TestCase):
         self.assertAlmostEqual(mv["about"][0], 1.0)
         self.assertAlmostEqual(mv["about"][1], 0.5)
         self.assertTrue(math.isclose(mv["scale"], 2.0))
+
+    def test_one_way_and_wobble(self):
+        C = riffsheet_lib.camera
+        # a path that goes out 0.5, back 0.3, then a step out of less than the turn's size: two one-way pieces, each
+        # ending at its farthest point
+        P = [(v,) for v in (0.0, 0.1, 0.3, 0.5, 0.45, 0.2, 0.25)]
+        self.assertEqual(C.one_way(P, 0.1), [(0, 3), (3, 5)])
+        self.assertEqual(C.one_way([(v,) for v in (0.0, 0.2, 0.15, 0.4)], 0.1), [(0, 3)])  # a step back under 0.1
+        # in two dimensions a turn to the side is no step back: one piece
+        self.assertEqual(C.one_way([(0.0, 0.0), (0.2, 0.0), (0.3, 0.1), (0.3, 0.3)], 0.05), [(0, 3)])
+        # a frame dropped in every five: steps of 1, 1, 1, 2 along the path leave it no shake ...
+        pos = [0.0]
+        for k in range(40):
+            pos.append(pos[-1] + (0.002 if k % 4 == 3 else 0.001))
+        flat = [0.0] * len(pos)
+        for m in range(3, len(pos) - 3):
+            for got, want in zip(C.wobble((flat, flat, pos), m, 3), (0.0, 0.0, 0.0)):
+                self.assertAlmostEqual(got, want, places=9)
+        # ... and a hand's jitter across it does: as far as it strays from the smooth course
+        jitter = [0.002 * (-1) ** k for k in range(len(pos))]
+        devs = [abs(C.wobble((jitter, flat, pos), m, 3)[0]) for m in range(3, len(pos) - 3)]
+        self.assertGreater(min(devs), 0.001)

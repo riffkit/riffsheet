@@ -63,11 +63,16 @@ LINE_MARGIN = 3  # ... and this many more than the same test lines up against th
 FOLLOWS = 0.6  # agreement from which a frame-to-frame fit follows the picture ...
 BLOCKS_MIN = 6  # ... over at least this many blocks with detail
 BRIDGE_MAX_S = 1.0  # an unresolved stretch up to this long is measured across, frame before to frame after
-SMOOTH_S = 0.25  # the path is smoothed over this long to tell moves from shake
-MOVE_SPEED = 0.06  # a move goes at least this fast: share of the frame per second, or log of the scale ...
-MOVE_MIN = 0.02  # ... and at least this far
-SHAKE = 0.0015  # the path's wobble around its smoothed course (root mean square, share of the frame) from
-# which the camera shakes
+SMOOTH_S = 0.25  # the path is smoothed over this long to find where it turns back and to tell shake from moves
+MOVE_MIN = 0.02  # a move goes at least this far, at any speed: share of the frame, or log of the scale ...
+TURN = MOVE_MIN / 2  # ... one way: it ends where the path comes back toward where the move started by more than
+# half the least move (the size, and the place across and down taken together, each on its own)
+SHAKE = 0.0015  # the path's wobble around its smoothed course (robust spread, share of the frame) from which the
+# camera shakes
+EDGE = 0.5  # a change of the scale's log by z moves the frame's edges by z / 2 of the frame: the size's wobble is
+# weighed against the place's by it where the two are taken together
+LATE = 0.5  # frames: a frame shown up to half a frame early or late on its path is on it (a frame-rate change
+# drops or repeats frames, so the picture moves on unevenly from frame to frame without leaving its path)
 UNRESOLVED_MOST = 0.5  # with more than this share of a shot unresolved, its steadiness is not measured
 HOLDS = 0.95  # a block of a shot's first frame this alike to its farthest-moved frame where it was, and more
 # alike there than where the path moved it (HOLDS_BETTER), holds still ...
@@ -749,6 +754,24 @@ def _quad_dev(v, m, h):
     return v[m] - fit
 
 
+def _slope(v, m, h):
+    """The slope (per value) of the quadratic, or the line, fitted to v[m-h .. m+h] at its middle."""
+    return sum(j * v[m + j] for j in range(-h, h + 1)) / (h * (h + 1) * (2 * h + 1) / 3)
+
+
+def wobble(chans, m, h):
+    """How far the path (X, Y, log of the scale) at m strays from its smooth course: the quadratic fitted over
+    m-h .. m+h in each, less what the path's own motion along the course explains in a frame up to LATE frames
+    early or late (a frame-rate change moves the picture on unevenly without shaking it). The size's wobble is
+    weighed by EDGE against the place's. Returns the deviations (x, y, log of the scale)."""
+    r = [_quad_dev(v, m, h) for v in chans]
+    v = [_slope(c, m, h) for c in chans]
+    w = (1.0, 1.0, EDGE * EDGE)
+    vv = sum(wi * x * x for wi, x in zip(w, v))
+    t = max(-LATE, min(LATE, sum(wi * a * b for wi, a, b in zip(w, r, v)) / vv)) if vv > 1e-18 else 0.0
+    return [a - t * b for a, b in zip(r, v)]
+
+
 def _why(r):
     if r is None:
         return "not fitted"
@@ -858,14 +881,15 @@ def shot_camera(rows, a, b, pts, info, F=None):
     }
     rec["moves"] = moves(path, known, pts, a, dt, aspect)
     # shake: the path's wobble around a smooth course (a quadratic fitted over SMOOTH_S around each frame, which
-    # follows a move's easing), taken as a robust spread (1.4826 x the median deviation) so a short burst (a whip,
-    # the start of a fast zoom) does not count as shake; only where every step around the frame is fitted
+    # follows a move's easing, a frame up to LATE frames early or late along it counting as on it), taken as a
+    # robust spread (1.4826 x the median deviation) so a short burst (a whip, the start of a fast zoom) does not
+    # count as shake; only where every step around the frame is fitted
     k = max(5, int(round(SMOOTH_S / dt)) | 1)
     dev_t, dev_z = [], []
     for m in range(k // 2, len(path) - k // 2):
         if any(known[q] != "step" for q in range(m - k // 2, m + k // 2)):
             continue
-        rx, ry, rz = (_quad_dev(v, m, k // 2) for v in (X, Y, lnS))
+        rx, ry, rz = wobble((X, Y, lnS), m, k // 2)
         dev_t.append(math.hypot(rx, ry))
         dev_z.append(abs(rz))
     shake_t = 1.4826 * statistics.median(dev_t) if len(dev_t) >= 3 else None
@@ -903,47 +927,68 @@ def shot_camera(rows, a, b, pts, info, F=None):
     return rec
 
 
+def one_way(P, tol):
+    """A path (points, each a tuple) cut into pieces that each go one way: a piece runs from its start to the point
+    farthest from it, and ends there once the path has come back toward its start by more than tol. Returns the
+    pieces' (first, last) indices; what follows the last piece's farthest point belongs to none."""
+    out, s, f, fd = [], 0, 0, 0.0
+    for k in range(1, len(P)):
+        d = math.dist(P[k], P[s])
+        if d > fd:
+            f, fd = k, d
+        elif fd - d > tol:
+            out.append((s, f))
+            s = f
+            f, fd = max(((q, math.dist(P[q], P[s])) for q in range(s, k + 1)), key=lambda x: x[1])
+    if f > s:
+        out.append((s, f))
+    return out
+
+
 def moves(path, known, pts, a, dt, aspect):
-    """The path cut into moves, the picture's size (zoom) and its place (pan, tilt) each on its own: around each
-    peak of the smoothed speed (scale as a log, place as a share of the frame, per second) that reaches
-    MOVE_SPEED, the stretch where the speed stays at least a third of that peak (and MOVE_SPEED); kept when it
-    goes at least MOVE_MIN. A place move that mostly lies inside a zoom about a point in the frame is that zoom's
-    own shift and is left out. Each move: kind, when, and how it changes the picture (change())."""
+    """The path cut into moves, the picture's size (zoom, as the log of its scale) and its place (pan and tilt
+    together, as shares of the frame) each on its own, in each stretch of measured steps: the path smoothed over
+    SMOOTH_S is cut where it comes back toward a move's start by more than TURN (one_way), at any speed; a piece is
+    a move when it goes at least MOVE_MIN, from the last frame the path is still at its start to the first it
+    reaches its end (to within the path's own noise: three times the robust spread of the path around its smoothed
+    course, and at least a tenth of MOVE_MIN). A place move that mostly lies inside a zoom about a point in the frame
+    is that zoom's own shift and is left out. Each move: kind, when, and how it changes the picture (change())."""
     n = len(path) - 1
     k = max(3, int(round(SMOOTH_S / dt)) | 1)
-    vz = [math.log(path[m + 1][0] / path[m][0]) / dt for m in range(n)]
-    vx = [(path[m + 1][2] - path[m][2]) / dt for m in range(n)]
-    vy = [(path[m + 1][3] - path[m][3]) / dt for m in range(n)]
-    sz, sx, sy = smooth(vz, k), smooth(vx, k), smooth(vy, k)
-    speeds = {
-        "zoom": [abs(sz[m]) if known[m] else 0.0 for m in range(n)],
-        "place": [math.hypot(sx[m], sy[m]) if known[m] else 0.0 for m in range(n)],
-    }
+    runs, s = [], None  # stretches of measured steps: path indices r0..r1 with steps r0..r1-1 known
+    for m in range(n + 1):
+        if m < n and known[m]:
+            s = m if s is None else s
+        elif s is not None:
+            runs.append((s, m))
+            s = None
     out = []
-    for kind, v in speeds.items():
-        taken = [False] * n
-        for peak in sorted(range(n), key=lambda m: -v[m]):
-            if v[peak] < MOVE_SPEED:
-                break
-            if taken[peak]:
-                continue
-            floor = max(MOVE_SPEED, v[peak] / 3)
-            m, q = peak, peak
-            while m - 1 >= 0 and not taken[m - 1] and v[m - 1] >= floor:
-                m -= 1
-            while q + 1 < n and not taken[q + 1] and v[q + 1] >= floor:
-                q += 1
-            for x in range(m, q + 1):
-                taken[x] = True
-            mv = change(path[m], path[q + 1], aspect)
-            big = abs(math.log(mv["scale"])) >= MOVE_MIN if kind == "zoom" else math.hypot(*mv["shift"]) >= MOVE_MIN
-            if not big:
-                continue
-            mv = dict({"kind": kind, "from": round(pts[a + m], 3), "to": round(pts[a + q + 1], 3)}, **mv)
-            mv["steps"] = [m, q]
-            if any(known[x] != "step" for x in range(m, q + 1)):
-                mv["partly_across"] = True
-            out.append(mv)
+    for r0, r1 in runs:
+        for kind in ("zoom", "place"):
+            raw = [(math.log(p[0]),) if kind == "zoom" else (p[2], p[3]) for p in path[r0 : r1 + 1]]
+            sm = list(zip(*(smooth(list(c), k) for c in zip(*raw))))
+            noise = 1.4826 * statistics.median(math.dist(p, q) for p, q in zip(raw, sm))
+            near = max(MOVE_MIN / 10, 3 * noise)
+            for i, j in one_way(sm, TURN):
+                d = [y - x for x, y in zip(raw[i], raw[j])]
+                L = math.hypot(*d)
+                if L < MOVE_MIN:
+                    continue
+                gone = [sum((v - x) * e / L for v, x, e in zip(raw[q], raw[i], d)) for q in range(i, j + 1)]
+                st = max(q for q in range(len(gone)) if gone[q] <= near)
+                en = min(q for q in range(st, len(gone)) if gone[q] >= L - near or q == len(gone) - 1)
+                m0, m1 = r0 + i + st, r0 + i + en
+                if m1 <= m0:
+                    continue
+                mv = change(path[m0], path[m1], aspect)
+                big = abs(math.log(mv["scale"])) >= MOVE_MIN if kind == "zoom" else math.hypot(*mv["shift"]) >= MOVE_MIN
+                if not big:
+                    continue
+                mv = dict({"kind": kind, "from": round(pts[a + m0], 3), "to": round(pts[a + m1], 3)}, **mv)
+                mv["steps"] = [m0, m1 - 1]
+                if any(known[x] != "step" for x in range(m0, m1)):
+                    mv["partly_across"] = True
+                out.append(mv)
     zooms = [mv for mv in out if mv["kind"] == "zoom" and _about_inside(mv)]
 
     def inside_zoom(mv):
