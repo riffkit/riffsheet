@@ -468,6 +468,9 @@ class Numbers(unittest.TestCase):
         summary = "track_0.20_7.30_25-40-75-54: 1.000-1.500 s move, 15 frames"
         self.assertEqual([t for t, *_ in sources.numbers(summary)], ["1.000", "1.500 s", "15 frames"])
         self.assertEqual(sources.numbers("move:track_0.20_7.30_25-40-75-54:1, loud:3-9, color_5.00_13-17-31-24"), [])
+        # a date is a name too; a number next to it is read
+        self.assertEqual([t for t, *_ in sources.numbers("posted 2026-11-30, at 1.5 s")], ["1.5 s"])
+        self.assertEqual(sources.numbers("(2026-11-30)"), [])
         self.assertEqual(
             [t for t, *_ in sources.numbers("frames 10-12, 00:02.0-00:03.0")], ["10", "12", "00:02.0", "00:03.0"]
         )

@@ -51,7 +51,8 @@ COLOR_TOL = 40  # a written #RRGGBB agrees with a measured color within this man
 # a share, x a scale (times as large, as the scan prints a zoom: `pushed in 1.56x`), ° or degrees an angle (a turn,
 # as `track` prints it), fr, frames or px or no unit and no decimal point a count, words/s or per second a rate; a
 # range's unit is both its ends' (numbers()). A number that is part of a name (S2, vs1, L3, T4, 2nd, 4K, 4x4, 16:9,
-# and the box in a default name such as track_1.00_2.00_25-40-75-54, numbers()) is no number of a measurement
+# the box in a default name such as track_1.00_2.00_25-40-75-54, and a date such as 2026-11-30, numbers()) is no
+# number of a measurement
 NUMBER_RE = re.compile(
     r"(?P<hex>#[0-9A-Fa-f]{6})(?![0-9A-Za-z])"
     r"|(?<![\w.:#])(?P<mm>\d{1,2}):(?P<ss>\d{2}(?:\.\d+)?)(?![\w:])"
@@ -59,6 +60,7 @@ NUMBER_RE = re.compile(
     r"(?:\s?(?P<unit>ms|seconds?|secs?|s|dB|db|%|frames?|fr|px|fps|x|°|deg(?:rees?)?"
     r"|(?:(?:words?|characters?)\s?)?(?:/\s?s|per\s+second)))?(?![\w.:]?\w)"
 )
+DATE_RE = re.compile(r"(?<![\w.])\d{4}-\d{2}-\d{2}(?![\w.]?\d)")  # a date (2026-11-30): a name, read as no number
 SIGNS = ("+", "-", "−")  # a number written with one of these is signed (comparable())
 # what joins the two ends of a range: a dash (a hyphen, an en or em dash, or a minus sign), with or without white
 # space either side, or `to`: 1.0–2.0 s, 1.0 - 2.0 s, 1.0−2.0 s, 1.0 to 2.0 s
@@ -206,10 +208,13 @@ def numbers(words):
     number with a unit takes that unit (`1.0–2.0 s`, `1.0−2.0 s`, `1.0 to 2.0 s`: both times). A minus written on a
     number of a kind that is never below zero (NEVER_NEGATIVE), straight after another number with only white space
     between, is that dash, not a sign (`4.0 -4.4 s`: 4.0 s to 4.4 s); on a level, a share or an angle it is a sign
-    (`-12 -6 dB`, `dx +0.12 -0.05`)."""
+    (`-12 -6 dB`, `dx +0.12 -0.05`). A date (2026-11-30) is a name: none of its numbers is read."""
     found = []
+    dates = [d.span() for d in DATE_RE.finditer(words)]
     for m in NUMBER_RE.finditer(words):
         a = m.start()
+        if any(x <= a < y for x, y in dates):
+            continue  # a date is a name
         if a >= 2 and words[a - 1] in "-–—−" and words[a - 2].isdigit() and not (found and found[-1].end() == a - 1):
             continue  # joined by a dash to digits that are no number: part of the same name (loud:3-9, 25-40-75-54)
         found.append(m)
