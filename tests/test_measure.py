@@ -447,6 +447,7 @@ class FlashesAndFades(unittest.TestCase):
         formula = {k: "x" for k in riffsheet_lib.constants.FORMULA_KEYS}
         for k, first in enumerate(("S2", 1.0)):
             j = {
+                "skip": [clips.CAMERA_SKIP],
                 "video_format": "single_shot",
                 "language": "en",
                 "segments": [
@@ -466,6 +467,7 @@ class FlashesAndFades(unittest.TestCase):
             j["skip"] = [
                 {"id": "loud:1-99", "why": "the beats of the sound track; not about the pictures here"},
                 {"id": "sound:1-99", "why": "the sound track's windows; not about the pictures here"},
+                clips.CAMERA_SKIP,
             ]
             with open(p, "w", encoding="utf-8") as f:
                 json.dump(j, f)
@@ -517,6 +519,7 @@ class CaptionGapAndEndCard(unittest.TestCase):
         self.assertNotIn("takes its box", r.stdout)
         formula = {k: "x" for k in riffsheet_lib.constants.FORMULA_KEYS}
         j = {
+            "skip": [clips.CAMERA_SKIP],
             "video_format": "single_shot",
             "language": "en",
             "graphics": [{"id": "end_card", "region": "card", "semantic": "an end card", "description": "a card"}],

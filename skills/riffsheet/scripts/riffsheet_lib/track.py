@@ -421,14 +421,15 @@ def _solve4(H, g):
     return x
 
 
-def fit(img, w, h, P, lv, state, iters=FIT_ITERS, tlv=None):
+def fit(img, w, h, P, lv, state, iters=FIT_ITERS, tlv=None, skip=None):
     """Fit the region's edge points P to one frame (level lv) by inverse compositional Gauss-Newton on a
     similarity, starting from `state` (level 0): each step places the points, takes the frame's gain and
     offset against the reference by least squares, and moves the fit by the robustly weighted residuals.
     The points come from the reference at level `tlv` (default lv): a region shown at half size is fitted
     with the reference's half-size level, which holds the detail the frame still shows. Returns (state at
     level 0, whether it could steer, the edge points' similarity where it ended): a fit started too far off
-    finds the points' gain under GAIN_MIN and does not move."""
+    finds the points' gain under GAIN_MIN and does not move. `skip` (the frame's size, nonzero where the frame
+    shows something else, such as a caption drawn over the picture) leaves out the points that land there."""
     s, r, x0, y0 = state
     per = 2 ** ((lv if tlv is None else tlv) - lv)  # frame pixels per reference-level pixel at scale 1
     c, sn = s * per * math.cos(r), s * per * math.sin(r)
@@ -446,6 +447,8 @@ def fit(img, w, h, P, lv, state, iters=FIT_ITERS, tlv=None):
                 xi, yi = int(qx), int(qy)
                 fx, fy = qx - xi, qy - yi
                 k = yi * w + xi
+                if skip is not None and skip[k]:
+                    continue
                 a = img[k]
                 top = a + (img[k + 1] - a) * fx
                 b = img[k + w]
@@ -501,12 +504,12 @@ def fit(img, w, h, P, lv, state, iters=FIT_ITERS, tlv=None):
     return _state0(c / per, sn / per, cx, cy, lv), steered, 0.0
 
 
-def measure(img, w, h, PH, state, levels):
+def measure(img, w, h, PH, state, levels, skip=None):
     """What one placed region shows, over its evenly spread pixels PH (level 0): similarity to the reference,
     gain and offset (least squares), the share inside the frame, the share unexplained, the spread of the
     frame's values. A region shown smaller is softer than its reference by 1/scale, so it is compared with
     the reference softened as much (the reference's pyramid levels blended at log2(1/scale)): without that,
-    a pop from 0.7 reads as 10% fainter than it is."""
+    a pop from 0.7 reads as 10% fainter than it is. `skip` as in fit(): those pixels are not compared."""
     s, r, x0, y0 = state
     c, sn = s * math.cos(r), s * math.sin(r)
     blur = min(levels - 1.0, max(0.0, math.log2(1.0 / s))) if s > 0 else 0.0
@@ -522,6 +525,8 @@ def measure(img, w, h, PH, state, levels):
             xi, yi = int(qx), int(qy)
             fx, fy = qx - xi, qy - yi
             k = yi * w + xi
+            if skip is not None and skip[k]:
+                continue
             a = img[k]
             top = a + (img[k + 1] - a) * fx
             b = img[k + w]

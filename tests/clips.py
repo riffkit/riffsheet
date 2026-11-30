@@ -562,12 +562,15 @@ def sound_windows():
     return [{"id": f"sound:1-{n}", "why": "a drawn test tone under the voice: nothing in it for the account"}]
 
 
+CAMERA_SKIP = {"id": "camera:S1-99", "why": "drawn test pictures: the camera of each shot is not the point here"}
+
+
 def judgment(detail, hello, world):
     """A small judgment for the main clip. `detail` is the second segment's text; `hello` and `world`
     are the ids of the caption states that show those words."""
     formula = {k: "x" for k in riffsheet_lib.constants.FORMULA_KEYS}
     return {
-        "skip": other_states(hello, world) + sound_windows(),
+        "skip": other_states(hello, world) + sound_windows() + [CAMERA_SKIP],
         "video_format": "single_shot",
         "language": "en",
         "lines": [{"words": "0-1", "mode": "voiceover", "speaker": "narrator"}],

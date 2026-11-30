@@ -6,7 +6,7 @@ account for: an item is accounted for when a source mark cites its id, or the ju
 with a reason.
 
 Ids name the kind and the item: `cut:3`, `flash:1`, `state:<region>:T4`, `line:L7`, `graphic:<name>`,
-`loud:12`, `move:<name>:2`, `split:1`, `sound:5`.
+`loud:12`, `move:<name>:2`, `split:1`, `sound:5`, `camera:S2` (a shot's camera).
 """
 
 import os

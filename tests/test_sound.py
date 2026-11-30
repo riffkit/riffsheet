@@ -254,9 +254,10 @@ class Scan(unittest.TestCase):
         )
         # scan starts the ledger over before it adds them: its own items stay, the sound windows after them
         ids = [it["id"] for it in ledger.load(d)]
-        self.assertEqual(ids, ["cut:1", "cut:2", "line:L0"] + list(items))
+        cams = [f"camera:S{k}" for k in range(1, 4)]
+        self.assertEqual(ids, ["cut:1", "cut:2", "line:L0"] + cams + list(items))
         self.assertIn(f"LEDGER (ledger.json): {len(ids)} measured item(s) the analysis accounts for (2 cut, 1 line, "
-                      f"{len(ws)} sound); `text`, `element` and `track` add theirs", r.stdout)  # fmt: skip
+                      f"3 camera, {len(ws)} sound); `text`, `element` and `track` add theirs", r.stdout)  # fmt: skip
         self.assertIn("track ", r.stdout.split("NEXT")[1])  # the follow-up commands it names include `track`
         block = r.stdout.split("SOUND WINDOWS")[1].split("\n\n")[0]
         for w in ws:

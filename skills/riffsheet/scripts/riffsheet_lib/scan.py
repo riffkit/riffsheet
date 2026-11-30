@@ -18,6 +18,7 @@ from .audio import (
     sound_at_picture,
     sound_at_summary,
 )
+from .camera import LINE_MARGIN, LINE_MIN, SHAKE, Background, camera_words, framing_words, measure_camera
 from .capabilities import STAGE_RECORDS, stage_lines, stages_of, untested_lines
 from .constants import LONG_VIDEO_S, REGION_SETTLE_MIN, STILL_LOCKED, STILL_MOVING
 from .coverage import scan_items
@@ -83,6 +84,21 @@ def frame_facts(info, pts):
     info["frame_interval_s"] = {"min": min(ints), "max": max(ints)} if ints else None
     info["variable_frame_rate"] = bool(ints) and (max(ints) - min(ints) > 0.002)
     info["duration_video_s"] = round(pts[-1] + (statistics.median(ints) if ints else 0), 3)
+
+
+MOVES_SHOWN = 4  # moves per shot on the SHOTS line (the largest; all of them are in index.json)
+
+
+def framing_line(rec):
+    """A shot change's framing on the SHOTS line."""
+    words = framing_words(rec)
+    if rec.get("same_framing") and rec["change"] != "same size":
+        box = ",".join(f"{v:.2f}" for v in rec["crop"])
+        whose = "before" if rec["change"] == "pushed in" else "after"
+        words += f" (box {box} of the frame {whose})"
+    elif rec.get("same_framing"):
+        words += f" (moved {rec['offset'][0]:+.3f},{rec['offset'][1]:+.3f})"
+    return words
 
 
 def find_shots(M, events, info):
@@ -406,11 +422,14 @@ def cmd_scan(a):
     F = inside_frames(video, info, events, tmp)
     between_frames(M, events, F)
     name_changes(video, info, M, events, F, tmp)
+    shots = find_shots(M, events, info)
+    # the camera (at each shot change, the same framing shown larger or smaller, or another picture; within each
+    # shot, the whole picture's path from frame to frame), measured while the rest waits on ffmpeg
+    camera = Background(measure_camera, video, info, pts, events, shots, os.path.join(tmp, "camera"))
     regions = region_settles(video, info, text_regions(M, events, base, info), N)
     fixed = fixed_layers(video, info, M["pts"], tmp)
     audio = measure_audio(video, words) if info["has_audio"] else None
     sound = measure_sound(video, words, audio["silences"]) if audio else None
-    shots = find_shots(M, events, info)
     # ---- split layouts and drawn elements, measured (offered to the agent as ready regions)
     panes = find_panes(video, info, pts, events, shots, tmp)
     elements = element_candidates(video, info, pts, shots, events, fixed, tmp, regions=regions, panes=panes)
@@ -422,6 +441,12 @@ def cmd_scan(a):
     images += jump_sheets(video, info, pts, events, words, out, tmp)
     for im in images:
         im["path"] = os.path.relpath(im["path"], out)
+    framings, cams = camera.result()
+    for e in events:
+        if e["kind"] == "cut" and e["frame"] in framings:
+            e["framing"] = framings[e["frame"]]
+    for sh, cam in zip(shots, cams):
+        sh["camera"] = cam
     tmeta_out = {"language": tmeta["language"], "words": len(words), "lines": tmeta["lines"]} if tmeta else None
     if tmeta and "language_probability" in tmeta:
         tmeta_out["language_probability"] = tmeta["language_probability"]
@@ -512,7 +537,18 @@ def summary_text(ix, out):
         "holds, and its colors stay alike. A flash or dip after which the same framing comes back starts none: it "
         "is listed with the changes below). still = share of the picture whose pixels hold "
         f"through the shot: >= {STILL_LOCKED} locked camera or frozen picture, <= {STILL_MOVING} the whole "
-        "picture moves every frame (handheld or a camera move), between = mixed: look"
+        "picture moves every frame (handheld or a camera move), between = mixed: look. At each shot change the frame "
+        "after is fitted to the frame before as a crop of it, and the other way round (a similarity of the whole "
+        "picture): 'same framing pushed in 1.56x' = the picture after is the part of the picture before in the box "
+        "given (pulled out: the picture before is that part of the picture after; boxes are shares of the wider "
+        "frame and may reach past its edge), measured when at least "
+        f"{LINE_MIN} blocks with sharp detail line up to a third of a pixel, {LINE_MARGIN} more than against the "
+        "frame turned upside down; 'another picture' = it does not. camera = the whole picture fitted from frame "
+        "to frame: locked, smooth (moves without shake) or handheld (shake = how far the picture wobbles around "
+        f"its smoothed path, share of the frame; {SHAKE} or more is shake), then its moves: push in / pull out "
+        "(how much, toward the point it grows about when in the frame), pan / tilt (the camera's way: the picture "
+        "moves the other way; share of the frame); unresolved = stretches where the fit does not follow the "
+        "picture (its content changes everywhere), with the reason in index.json"
     )
     evid = {e["id"]: e for e in ix["events"]}
     for k, sh in enumerate(ix["shots"]):
@@ -544,6 +580,8 @@ def summary_text(ix, out):
                         "; every frame inside is a mix of the frames either side, residual "
                         f"{e['mix_residual_max']:.2f} at most (measured)"
                     )
+                if e.get("framing"):
+                    how += "; " + framing_line(e["framing"])
         inner = ""
         if sh["inner_events"]:
             inner = "  inner: " + ", ".join(f"{x} {evid[x]['kind']}@{fmt_t(evid[x]['t'])}" for x in sh["inner_events"])
@@ -552,6 +590,8 @@ def summary_text(ix, out):
             cam = f"  still {sh['still_share']:.2f} ({sh['camera_measure']})"
             if len(sh["still_per_s"]) > 1:
                 cam += " per s: " + " ".join(f"{x:.2f}" for x in sh["still_per_s"])
+        if sh.get("camera"):
+            cam += "  " + camera_words(sh["camera"], MOVES_SHOWN)
         L.append(
             f" {sh['id']:>3} {fmt_t(sh['start'])}–{fmt_t(sh['end'])} ({sh['end'] - sh['start']:.2f}s)"
             f"  {sh['image']}{how}{inner}{cam}"
