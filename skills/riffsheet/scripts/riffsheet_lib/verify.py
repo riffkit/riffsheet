@@ -64,8 +64,10 @@ COUNTED_AS = {"cannot_tell": "uncertain"}  # a statement the verifier could not 
 
 
 def _key(c):
-    """What a claim says, where, on what source, over what time: an answer counts for a claim only while it is so."""
-    return (c.get("where"), c.get("text"), c.get("source"), tuple(c.get("time") or ()))
+    """What a claim says, where, on what source, over what time, and, for a sentence that says more than its marks,
+    each marked part with its source (its evidence): an answer counts for a claim only while all of it is so."""
+    marked = tuple((m.get("text"), m.get("source")) for m in c.get("marked") or () if isinstance(m, dict))
+    return (c.get("where"), c.get("text"), c.get("source"), tuple(c.get("time") or ()), marked)
 
 
 # ----------------------------------------------------------------------------- the evidence packs
@@ -501,8 +503,9 @@ def cmd_verify(a):
 # ----------------------------------------------------------------------------- build --verified
 class Answers:
     """A verifier's answers (V/answers.json) to the claims `verify` gave it (V/claims.json). An answer counts for a
-    claim of this judgment only while the claim reads as it did when V was written (where, words, source, time);
-    one changed since is unchecked. `msgs` says which answers do not count, and why."""
+    claim of this judgment only while the claim reads as it did when V was written (where, words, source, time, and
+    a sentence's marked parts with their sources); one changed since is unchecked. `msgs` says which answers do not
+    count, and why."""
 
     def __init__(self, vdir):
         v = os.path.abspath(vdir)

@@ -131,6 +131,27 @@ class Answers(unittest.TestCase):
         self.assertTrue(any("'probably'" in m for m in A.msgs), A.msgs)
         self.assertTrue(any(m.startswith("2 answer(s) name no claim") for m in A.msgs), A.msgs)
 
+    def test_a_sentence_whose_marks_changed_is_unchecked(self):
+        """A sentence that says more than its marks is answered with its marks' evidence: when only a source inside
+        it changes, its evidence changed, so its old answer no longer counts."""
+        v = tempfile.mkdtemp(prefix="riffsheet-verify-")
+        self.addCleanup(shutil.rmtree, v, True)
+        given = {
+            "claim": "c1",
+            "where": "segment 1",
+            "text": "She smiles while the crowd behind her cheers.",
+            "source": None,
+            "marked": [{"text": "She smiles", "source": "seen:shot_01"}],
+            "time": [0, 2],
+        }
+        with open(os.path.join(v, "claims.json"), "w", encoding="utf-8") as f:
+            json.dump([given], f)
+        with open(os.path.join(v, "answers.json"), "w", encoding="utf-8") as f:
+            json.dump([{"claim": "c1", "verdict": "confirmed", "saw": ""}], f)
+        moved = dict(given, marked=[{"text": "She smiles", "source": "seen:shot_02"}])
+        self.assertEqual(verify.Answers(v).verdict(moved), ("unchecked", "", verify.CHANGED))
+        self.assertEqual(verify.Answers(v).verdict(dict(given)), ("confirmed", "", ""))
+
     def test_first_line_of_the_account(self):
         line = report.verification_line
 
