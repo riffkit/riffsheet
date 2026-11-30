@@ -274,7 +274,7 @@ class BuildState:
         self.slots = []
         self.meta = None
         self.own_means, self.tool_gaps = [], []
-        self.heard, self.unheard = [], []  # unheard: statements given as heard without a pass
+        self.heard, self.unheard = [], []  # unheard: statements given as heard without a passed hearing check
         self.hearing = self.hearing_now()
         # the ledger: what the analysis has to account for (coverage.py), and the source marks (sources.py)
         self.ledger = ledger.load(self.d) if self.d else []
@@ -1455,8 +1455,8 @@ def write_outputs(s, analysis, out_dir):
         print(
             f"build: REFUSED, nothing written to {out_dir}: {len(unheard)} statement(s) given as heard, and this "
             f"agent has not passed the hearing check for this analysis. Take it ({util.CMD} hear-check DIR), or "
-            f"give what they rest on instead (a sound measurement, as inferred:ID): without a pass, nothing is "
-            f"heard."
+            f"give what they rest on instead (a sound measurement, as inferred:ID): without a passed check, nothing "
+            f"is heard."
         )
         return
     # files meant to be shared: no home folder in them (it names the person)
