@@ -39,13 +39,14 @@ MAX_MARK_WORDS = 40  # a mark wraps one statement, not a paragraph
 EDGE_TOL_S = 0.05  # a moment this close outside a statement's stretch still counts as inside it
 IMAGE_TYPES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
 COLOR_TOL = 40  # a written #RRGGBB agrees with a measured color within this many levels in each channel
-# a number in a measured statement: a color, a time written mm:ss(.s), or a number with an optional unit. A
-# number that is part of a name (S2, vs1, L3, T4, 2nd, 4K) is no number of a measurement
+# a number in a measured statement: a color, a time written mm:ss(.s), or a number with an optional unit (`x`:
+# times as large, as the scan prints a zoom, `pushed in 1.56x`, compared like a number with no unit). A number that
+# is part of a name (S2, vs1, L3, T4, 2nd, 4K, 4x4) is no number of a measurement
 NUMBER_RE = re.compile(
     r"(?P<hex>#[0-9A-Fa-f]{6})(?![0-9A-Za-z])"
     r"|(?<![\w.:#])(?P<mm>\d{1,2}):(?P<ss>\d{2}(?:\.\d+)?)(?![\w:])"
     r"|(?<![\w.:#])(?P<neg>(?<![\w.])[-−])?(?P<num>\d+(?:\.\d+)?)"
-    r"(?:\s?(?P<unit>ms|seconds?|secs?|s|dB|db|%|frames?|fr|px|fps))?(?![\w.]?\w)"
+    r"(?:\s?(?P<unit>ms|seconds?|secs?|s|dB|db|%|frames?|fr|px|fps|x))?(?![\w.]?\w)"
 )
 UNIT_KIND = {
     "ms": "time",

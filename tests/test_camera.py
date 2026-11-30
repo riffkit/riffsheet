@@ -281,6 +281,7 @@ class Cited(unittest.TestCase):
         pan = riffsheet_lib.camera.move_words(cam["moves"][0]).split()[2]  # "pan right 0.21 ..."
         cases = [
             ("cut:1", f"pushed in {cut_at(ix, 45)['framing']['scale']:.2f}x", True),
+            ("cut:1", "pushed in 2.20x", False),
             ("cut:2", f"pulled out {1 / cut_at(ix, 90)['framing']['scale']:.2f}x", True),
             ("camera:S5", f"the camera pans right {pan}", True),
             ("camera:S5", "the camera pans right 0.45", False),
@@ -288,6 +289,7 @@ class Cited(unittest.TestCase):
         for iid, words, agree in cases:
             values = riffsheet_lib.coverage.item_values(d, items[iid], None, pts)
             got = [riffsheet_lib.sources.agrees(n, values, 1 / FPS) for n in riffsheet_lib.sources.numbers(words)]
+            self.assertTrue(got, (iid, words))  # the number is read: a zoom written 1.56x as the scan prints it
             self.assertEqual(all(got), agree, (iid, words, got))
 
 

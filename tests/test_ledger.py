@@ -233,6 +233,11 @@ class Numbers(unittest.TestCase):
         self.assertEqual(
             [t for t, *_ in sources.numbers("from 2.3–3.0 s, 2.3-3.0 s")], ["2.3", "3.0 s", "2.3", "3.0 s"]
         )
+        # a zoom as the scan prints it (pushed in 1.56x) is a number with no unit; a size such as 4x4 is a name
+        self.assertEqual(
+            [(t, k, v) for t, k, v, _ in sources.numbers("pushed in 1.56x, a 4x4 grid, 1080x1920")],
+            [("1.56x", "any", 1.56)],
+        )
 
     def test_agrees_within_a_frame_and_the_precision_written(self):
         values = [("time", "on", 2.333), ("db", "level", -12.4), ("count", "frames", 21), ("color", "fill", "#FF0000")]
