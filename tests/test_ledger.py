@@ -459,6 +459,15 @@ class Marks(unittest.TestCase):
         self.assertEqual(m["checks"]["cited ids exist"]["state"], "failed")
         _, m, _ = self.take("{only a voice|inferred:cut:1,moves}")
         self.assertEqual(self.states(m), {"cited ids exist": "passed", "inside the statement": "passed"})
+        # an image of the agent's own cited without @T: which moment it shows is not known, so that check did not
+        # run (as for a seen mark), with why; never passed
+        _, m, _ = self.take("{a wave|inferred:cut:1,%s}" % self.own)
+        why = "an image of the agent's own: the tool does not know which moment it shows"
+        self.assertEqual(m["checks"]["inside the statement"], {"state": "not_run", "why": why})
+        _, m, _ = self.take("{a wave|inferred:%s@3.0}" % self.own)
+        self.assertEqual(self.states(m), {"cited ids exist": "passed", "inside the statement": "passed"})
+        _, m, _ = self.take("{a wave|inferred:%s,%s@5.0}" % (self.own, self.own))  # a failure outweighs it
+        self.assertEqual(m["checks"]["inside the statement"]["state"], "failed")
         _, m, _ = self.take("{only a voice|inferred:sound:4}")
         self.assertEqual(m["checks"]["cited ids exist"]["state"], "failed")
         _, m, _ = self.take("{a hum|own:a spectrum}")
@@ -467,7 +476,7 @@ class Marks(unittest.TestCase):
         self.assertEqual(self.src.unheard, ["here: {a click|heard:whole}"])
         out, m, unc = self.take("A {maybe red|?} mug.")
         self.assertEqual((out, m["source"], unc), ("A maybe red mug.", "uncertain", ["marked uncertain: maybe red"]))
-        self.assertEqual(self.src.cited(), {"cut:1": ["here"] * 5})
+        self.assertEqual(self.src.cited(), {"cut:1": ["here"] * 6})
 
     def test_a_mark_is_one_statement(self):
         _, m, _ = self.take("{" + " ".join(["word"] * 41) + "|shot_02}")

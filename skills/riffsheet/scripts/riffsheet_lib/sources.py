@@ -460,14 +460,17 @@ class Sources:
 
     def _cited(self, rec, window, views_too):
         """Check that every cited id exists and lies inside the stretch; return the measured values of the cited
-        items and color measurements."""
-        missing, outside, values = [], [], []
+        items and color measurements. A cited view whose moment cannot be checked (an image of the agent's own
+        without @T) leaves that check not run, with why, as for a seen mark: never passed."""
+        missing, outside, unknown, values = [], [], [], []
         for ref in rec["refs"]:
             kind, x = self._resolve(ref)
             if kind == "view" and views_too:
                 mc, _ = self.view_moment(x[0], x[1], window)
                 if mc["state"] == "failed":
                     outside.append(mc["why"])
+                elif mc["state"] == "not_run":
+                    unknown.append(mc["why"])
                 continue
             if kind == "item":
                 a, b = min(it["time"][0] for it in x), max(it["time"][1] for it in x)
@@ -492,7 +495,13 @@ class Sources:
         else:
             rec["checks"]["cited ids exist"] = check("passed")
         if rec["refs"] and not missing:
-            rec["checks"]["inside the statement"] = check("failed", "; ".join(outside)) if outside else check("passed")
+            rec["checks"]["inside the statement"] = (
+                check("failed", "; ".join(outside))
+                if outside
+                else check("not_run", "; ".join(dict.fromkeys(unknown)))
+                if unknown
+                else check("passed")
+            )
         return values, not missing and bool(rec["refs"])
 
     def _measured(self, rec, window):
