@@ -55,7 +55,7 @@ PUBLIC_TEXT = tuple(
 W, H, FPS = 360, 640, 30
 WORK = None  # temporary folder, made in setUpModule
 CLIPS = {}  # name -> path
-SCANS = {}  # name -> scan folder (made on first use)
+SCANS = {}  # (clip name, scan arguments...) -> scan folder (made on first use)
 
 
 def ff(*args):
@@ -88,13 +88,21 @@ def refused(test, r, *needles):
 
 
 def scan(name, *extra):
-    if name not in SCANS:
-        d = os.path.join(WORK, "scan " + name)
+    """The scan folder of clip `name` scanned with the arguments `extra`, made on first use. Kept by the clip and its
+    arguments, so a scan made without a transcript is never handed to a test that asks for one with it."""
+    key = (name,) + tuple(str(a) for a in extra)
+    if key not in SCANS:
+        d = os.path.join(WORK, "scan " + name + (f" {len(SCANS)}" if extra else ""))
         r = cs("scan", CLIPS[name], "--out", d, *extra)
         if r.returncode:
             raise RuntimeError(f"scan of {name} failed:\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}")
-        SCANS[name] = d
-    return SCANS[name]
+        SCANS[key] = d
+    return SCANS[key]
+
+
+def main_key():
+    """The main clip's scan with its transcript, the one the tests of a judgment build on, as SCANS keeps it."""
+    return ("main", "--transcript", CLIPS["main_transcript"])
 
 
 def read(path):
@@ -536,7 +544,7 @@ def setUpModule():
 def other_states(hello, world):
     """Skip entries for the states of the main clip's `cap` region that show no caption (the picture behind its
     box), so a judgment accounts for every ledger item: read from the main scan, when it has been made."""
-    d = SCANS.get("main")
+    d = SCANS.get(main_key())
     p = os.path.join(d, "look", "cap.json") if d else None
     if not p or not os.path.exists(p):
         return []
@@ -553,7 +561,7 @@ def other_states(hello, world):
 def sound_windows():
     """A skip entry for the main clip's sound windows (`sound:N`, one per pause and stretch of words), so a judgment
     accounts for every ledger item: read from the main scan, when it has been made."""
-    d = SCANS.get("main")
+    d = SCANS.get(main_key())
     p = os.path.join(d, "sound.json") if d else None
     if not p or not os.path.exists(p):
         return []

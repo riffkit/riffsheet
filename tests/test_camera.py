@@ -310,8 +310,9 @@ class Unresolved(unittest.TestCase):
     """Where the whole picture's content changes everywhere, the fit says nothing: the stretch is unresolved."""
 
     def test_changing_picture_is_unresolved(self):
-        # the game of life: every cell changes every frame, no motion of the whole picture explains it
-        d = scan("main")
+        # the game of life: every cell changes every frame, no motion of the whole picture explains it (the scan the
+        # judgment tests use, with its transcript: one scan of the clip for both)
+        d = scan(*clips.main_key())
         cam = index(d)["shots"][2]["camera"]
         self.assertTrue(cam["unresolved"] or not cam.get("measured"), cam)
         for u in cam["unresolved"]:

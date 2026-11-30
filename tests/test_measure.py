@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 from tests import clips
 from tests.clips import CLIPS, FPS, SCANS, TOOL, H, W, cs, ff, index, jpeg_size, ok, read, scan
@@ -23,6 +24,26 @@ import riffsheet_lib.util  # noqa: E402
 
 def setUpModule():
     clips.setUpModule()
+
+
+class ScanFolders(unittest.TestCase):
+    """The tests' scan folders are kept by the clip and the scan's arguments: a scan made without a transcript is
+    never handed to a test that asks for one with it, whichever test runs first."""
+
+    def test_kept_by_the_clip_and_the_arguments(self):
+        calls = []
+
+        def run(*args, env=None):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        stub = mock.patch.object(clips, "cs", run)
+        with stub, mock.patch.dict(SCANS, clear=True), mock.patch.dict(CLIPS, {"probe": "probe.mp4"}):
+            plain = scan("probe")
+            told = scan("probe", "--transcript", "probe.json")
+            self.assertNotEqual(plain, told)
+            self.assertEqual((scan("probe"), scan("probe", "--transcript", "probe.json")), (plain, told))
+        self.assertEqual([c[4:] for c in calls], [(), ("--transcript", "probe.json")])  # each scanned once
 
 
 class Measurements(unittest.TestCase):
