@@ -195,7 +195,7 @@ def cmd_camera(a):
             for i, role in shown
         ]
         # the frames from its first up to the next one (the next shot's first, or the video's end), as SHOTS prints a
-        # shot's span and a box's @S-E covers frames: a span copied from this line covers exactly these frames
+        # shot's span and a box's @S-E covers frames: a span taken from this line covers exactly these frames
         nxt = f0 + e + 1
         shots.append(
             {
