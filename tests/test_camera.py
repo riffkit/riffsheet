@@ -265,6 +265,15 @@ TRUTH3 = {}  # frame -> the third clip's drawn crop: center, width and height in
 BAND = (64, 141)  # the caption band over the third clip's first shot: its rows (0.10 to 0.22 of the frame)
 RECT = (72, 192, 216, 448)  # the still rectangle in front of its second and third shots: x, y, width, height
 GRAY_ROWS = 128  # the uniform band over the top of its fourth shot (0.2 of the frame)
+LINES = (61, 290, 519)  # the top rows of the three caption lines held over C5 to C7: words on a white box 60 rows
+# tall from x 40 to 320
+MARK = (250, 596, 356, 636)  # the corner mark held over C5 to C7: x0, y0, x1, y1
+SUBJ5, SUBJ6 = (90, 220, 150, 250), (150, 240, 150, 250)  # what stands in front in C5 and in C6: x, y, w, h
+SEAM = 400  # C8 and C9 are a split screen: rows above SEAM one picture (another one in C9), below it the same
+PANE_SUBJ8, PANE_SUBJ9 = (0, 470, 360, 70), (0, 480, 360, 70)  # what stands in the lower pane in C8 and C9
+JITTER = 18  # C10: the crop jumps this many texture pixels right, then left, every frame (3.4 pixels of the
+# 96-pixel picture the camera is measured on: an editor's shake)
+CAP11 = (50, 170)  # C11: the rows of the caption band held over a push-in with a frame dropped in every five
 
 
 def states3():
@@ -274,7 +283,18 @@ def states3():
     C2  45-89    texture 1 still, then panning 108 texture pixels right over its frames 10-30, eased, behind a still
                  rectangle drawn on the screen (as a face held at arm's length stays in place);
     C3  90-134   the same with texture 2, the rectangle drawn only for the shot's first second;
-    C4  135-164  texture 3 held, its top a uniform gray band."""
+    C4  135-164  texture 3 held, its top a uniform gray band;
+    C5  165-194  texture 5 held, something (texture 6) standing in front, under three caption lines and a corner mark;
+    C6  195-224  the same framing of texture 5, the light 16 levels brighter, something else (texture 7) in front
+                 elsewhere: a jump cut, under the same captions and mark;
+    C7  225-254  texture 8 (another picture) under the same captions and mark;
+    C8  255-284  a split screen: above SEAM texture 9, below it texture 10 with something (texture 11) in front;
+    C9  285-314  above SEAM texture 12 (the upper pane turns its page), below it the same framing of texture 10 with
+                 something else (texture 13) in front elsewhere: a jump cut in the lower pane;
+    C10 315-362  texture 14 held by a shaking hand: the crop JITTER texture pixels right, then left, every frame;
+    C11 363-452  texture 15, an eased push-in from 1.0 to 2.0 shown with a frame dropped in every five (as the second
+                 clip's P7), under a caption band (CAP11) held all along.
+    (The parts of C5 to C9 that do not move are drawn by make_camera3_clip.)"""
     S = {}
     for f in range(0, 45):
         S[f] = (0, 1.0, -27 + 1.2 * f, 0)
@@ -284,21 +304,28 @@ def states3():
             S[f] = (k, 1.0, -54 + 108 * smoothstep(u), 0)
     for f in range(135, 165):
         S[f] = (3, 1.0, 0, 0)
+    for f in range(315, 363):
+        S[f] = (14, 1.0, JITTER * (f % 2) - JITTER / 2, 0)
+    last = 89 * 5 // 4
+    for f in range(363, 453):
+        S[f] = (15, 1.0 + smoothstep(((f - 363) * 5 // 4) / last), 0, 0)
     return S
 
 
 def make_camera3_clip():
-    """The third camera clip, 5.5 s: the shots of states3, a white band (BAND) with two words over the first, a
+    """The third camera clip, 15.1 s: the shots of states3, a white band (BAND) with two words over the first, a
     rectangle of texture 4 (RECT) over the second and over the third's first second, a gray band over the top
-    GRAY_ROWS rows of the fourth."""
+    GRAY_ROWS rows of the fourth; three caption lines (LINES) and a corner mark (MARK) over the fifth to the seventh,
+    over a still picture with something in front (SUBJ5, SUBJ6) and then another picture; a split screen (SEAM) in
+    the eighth and ninth; a white band (CAP11) with two words over the eleventh."""
     work = os.path.join(clips.WORK, "camera3")
     os.makedirs(work)
     texs = []
-    for k, seed in enumerate((79, 83, 89, 97, 101)):
+    for k, seed in enumerate((79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157)):
         texs.append(os.path.join(work, f"texture{k}.png"))
         texture_png(texs[-1], seed, COLORS[k % 4])
     S = states3()
-    for k in range(4):
+    for k in sorted({st[0] for st in S.values()}):
         frames = sorted(f for f, st in S.items() if st[0] == k)
         g = [f"[0:v]split={len(frames)}" + "".join(f"[u{j}]" for j in range(len(frames)))]
         outs = []
@@ -308,15 +335,66 @@ def make_camera3_clip():
             g.append(f"[u{j}]crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos,setsar=1[o{j}]")
             outs += ["-map", f"[o{j}]", "-frames:v", "1", os.path.join(work, f"f{f:04d}.png")]
         ff("-i", texs[k], "-filter_complex", ";".join(g), *outs)
+    cw, ch, x, y = crop_of(1.0, 0, 0)
+    whole = f"crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos,setsar=1"
+    # C5 to C7: a still picture with something in front, the same framing with something else, another picture
+    for frames, back, front, box, light in (
+        (range(165, 195), 5, 6, SUBJ5, ""),
+        (range(195, 225), 5, 7, SUBJ6, ",eq=brightness=0.0627"),
+        (range(225, 255), 8, None, None, ""),
+    ):
+        n = len(frames)
+        g = [f"[0:v]{whole}{light},split={n}" + "".join(f"[b{j}]" for j in range(n))]
+        if front is not None:
+            g.append(f"[1:v]crop={box[2]}:{box[3]}:{W // 2}:{H // 2},split={n}" + "".join(f"[s{j}]" for j in range(n)))
+        outs = []
+        for j, f in enumerate(frames):
+            if front is None:
+                g.append(f"[b{j}]format=rgb24[o{j}]")
+            else:
+                g.append(f"[b{j}][s{j}]overlay={box[0]}:{box[1]},format=rgb24[o{j}]")
+            outs += ["-map", f"[o{j}]", "-frames:v", "1", os.path.join(work, f"f{f:04d}.png")]
+        ins = ["-i", texs[back]] + (["-i", texs[front]] if front is not None else [])
+        ff(*ins, "-filter_complex", ";".join(g), *outs)
+    # C8, C9: a split screen, the upper pane turning its page while the lower one jumps within one framing
+    for frames, top, front, box in ((range(255, 285), 9, 11, PANE_SUBJ8), (range(285, 315), 12, 13, PANE_SUBJ9)):
+        n = len(frames)
+        g = [
+            f"[0:v]{whole},crop={W}:{SEAM}:0:0,split={n}" + "".join(f"[a{j}]" for j in range(n)),
+            f"[1:v]{whole},crop={W}:{H - SEAM}:0:{SEAM},split={n}" + "".join(f"[d{j}]" for j in range(n)),
+            f"[2:v]crop={box[2]}:{box[3]}:{W // 2}:{H // 2},split={n}" + "".join(f"[s{j}]" for j in range(n)),
+        ]
+        outs = []
+        for j, f in enumerate(frames):
+            g.append(f"[a{j}][d{j}]vstack[v{j}];[v{j}][s{j}]overlay={box[0]}:{box[1]},format=rgb24[o{j}]")
+            outs += ["-map", f"[o{j}]", "-frames:v", "1", os.path.join(work, f"f{f:04d}.png")]
+        ff("-i", texs[top], "-i", texs[10], "-i", texs[front], "-filter_complex", ";".join(g), *outs)
     rect = os.path.join(work, "rect.png")
     x, y, w, h = RECT
     ff("-i", texs[4], "-vf", f"crop={w}:{h}:200:300", "-frames:v", "1", rect)
     CLIPS["camera3"] = os.path.join(work, "camera clip 3.mp4")
+    font = riffsheet_lib.sheets.font_path()
+    fo = f"fontfile={riffsheet_lib.media.fq(font)}:" if font else ""
+    mark = (
+        f"drawbox=x={MARK[0]}:y={MARK[1]}:w={MARK[2] - MARK[0]}:h={MARK[3] - MARK[1]}:color=white:t=fill:"
+        f"enable='between(n,165,254)',drawtext={fo}text=@MARK:fontsize=28:fontcolor=black:x={MARK[0] + 6}:"
+        f"y={MARK[1] + 6}:enable='between(n,165,254)'"
+    )
     g = (
         f"[0:v][1:v]overlay={x}:{y}:shortest=1:enable='between(n,45,119)',"
         f"drawbox=x=0:y={BAND[0]}:w=iw:h={BAND[1] - BAND[0]}:color=white:t=fill:enable='between(n,0,44)',"
         + clips.text_filter("HELD WORDS", 0, 44, BAND[0] + 16)
-        + f",drawbox=x=0:y=0:w=iw:h={GRAY_ROWS}:color=gray:t=fill:enable='between(n,135,164)'"
+        + f",drawbox=x=0:y=0:w=iw:h={GRAY_ROWS}:color=gray:t=fill:enable='between(n,135,164)',"
+        + ",".join(
+            f"drawbox=x=40:y={y}:w=280:h=60:color=white:t=fill:enable='between(n,165,254)',"
+            + clips.text_filter(t, 165, 254, y + 8)
+            for t, y in zip(("THREE HELD", "CAPTION", "LINES"), LINES)
+        )
+        + f",{mark},"
+        + f"drawbox=x=0:y={CAP11[0]}:w=iw:h={CAP11[1] - CAP11[0]}:color=white:t=fill:enable='between(n,363,452)',"
+        + clips.text_filter("SAME WORDS", 363, 452, CAP11[0] + 10)
+        + ","
+        + clips.text_filter("ALL ALONG", 363, 452, CAP11[0] + 66)
     )
     ff(
         "-framerate",
@@ -522,9 +600,15 @@ class AnySpeed(unittest.TestCase):
         cam = self.cam(45)
         self.assertEqual(cam["steady"], "smooth", cam)
         self.assertLess(max(cam["shake"]["place"], cam["shake"]["scale"]), riffsheet_lib.camera.SHAKE, cam["shake"])
-        # the cadence is measured, and taken out of the shake: a step twice as long every 4 frames
-        self.assertEqual((cam["cadence"]["kind"], cam["cadence"]["every"]), ("long", 4), cam["cadence"])
-        self.assertIn("frame-rate cadence: a step twice as long every 4 frames", riffsheet_lib.camera.camera_words(cam))
+        # the cadence is measured, and taken out of the shake: a step about twice as long every 4 frames
+        cad = cam["cadence"]
+        self.assertLessEqual(abs(cad["period"] - 4), 0.05, cad)
+        self.assertTrue(1.5 <= cad["ratio"] <= 2.5, cad)  # measured 1.74: the fit takes in a little of the long step
+        self.assertLessEqual(cad["chance"], riffsheet_lib.camera.CADENCE_CHANCE, cad)
+        self.assertIn(
+            f"frame-rate cadence: every {cad['period_s']:.3f} s a step {cad['ratio']:.2f}x the others",
+            riffsheet_lib.camera.camera_words(cam),
+        )
         self.assertEqual(len(cam["moves"]), 1, cam["moves"])
         mv = cam["moves"][0]
         self.assertEqual(mv["kind"], "zoom")
@@ -579,7 +663,9 @@ class Evidence(unittest.TestCase):
         cam = shot_at(self.ix, 315)["camera"]
         # the whole-picture fit follows what steps toward the camera: its path drifts past the least move, and the
         # words say so, the shot neither locked nor any move left out ...
-        self.assertGreater(cam["drift"], riffsheet_lib.camera.MOVE_MIN, cam)
+        r = cam["range"]
+        spread = max(r["x"][1] - r["x"][0], r["y"][1] - r["y"][0], math.log(r["scale"][1] / r["scale"][0]))
+        self.assertGreater(spread, riffsheet_lib.camera.MOVE_MIN, cam)
         self.assertNotEqual(cam["steady"], "locked", cam)
         self.assertTrue(cam["moves"], cam)
         # ... while the evidence shows it: almost nothing moves with the fit, a large part holds still, and what does
@@ -636,7 +722,11 @@ class Evidence(unittest.TestCase):
             self.assertLessEqual(abs(v), BOX, rec)
         with open(os.path.join(self.d, "summary.txt"), encoding="utf-8") as f:
             text = f.read()
-        self.assertRegex(text, r"same framing, same size, \d+ blocks in place while much of the picture changed")
+        self.assertRegex(
+            text,
+            r"same framing, same size, \d+ blocks in place in \d+ rows of blocks, at [0-9.,; ]+, while much of "
+            r"the picture changed",
+        )
 
     def test_a_caption_over_two_other_pictures(self):
         # the caption's band lines up in place, in a few rows of blocks: not the same framing
@@ -695,14 +785,16 @@ class Cited(unittest.TestCase):
             d = scan(clip)
             checked = number_checks(self, d)
             self.assertTrue(any(i.startswith("camera:S") for i in checked), (clip, checked))
-        self.assertIn("camera:selfie", checked)
-        self.assertIn("camera:caption", checked)
+        self.assertIn("camera:selfie:S2", checked)
+        self.assertIn("camera:caption:S1", checked)
+        for k in range(1, 12):  # one run over the whole clip: an item for each shot, and for each shot change
+            self.assertIn(f"camera:all:S{k}", checked)
 
     def test_a_shot_mostly_unresolved(self):
         cam = {
             "measured": True, "steady": None, "unresolved_share": 0.62, "scale": 1.0, "shift": [0.0, 0.0],
-            "drift": 0.01, "shake": {"place": 0.0004, "scale": 0.0003}, "cadence": None, "moves": [],
-            "picture": None, "unresolved": [{"from": 0.5, "to": 1.6, "why": "..."}],
+            "outside": {"x": 0.01, "y": 0.0, "size": 0.0}, "shake": {"place": 0.0004, "scale": 0.0003},
+            "cadence": None, "moves": [], "picture": None, "unresolved": [{"from": 0.5, "to": 1.6, "why": "..."}],
         }  # fmt: skip
         words = riffsheet_lib.camera.camera_words(cam)
         self.assertIn("steadiness not measured (0.62 of the shot is unresolved)", words)
@@ -802,7 +894,7 @@ def camera_of(path, fps=24):
         s, r, x, y = C.relative(p, q, 9 / 16)
         rows.append({"s": s, "turn": r, "dx": x, "dy": y, "agreement": 1.0, "blocks": 24})
     pts = [i / fps for i in range(len(path))]
-    return C.shot_camera(rows, 0, len(path) - 1, pts, {"width": 360, "height": 640}, Flat(len(path)))
+    return C.shot_camera(rows, 0, len(path) - 1, pts, {"width": 360, "height": 640}, Flat(len(path)))[0]
 
 
 class PathMath(unittest.TestCase):
@@ -846,7 +938,8 @@ class PathMath(unittest.TestCase):
         self.assertEqual(sorted(m["axes"] for m in mv), ["x", "y"], mv)
         pan = next(m for m in mv if m["axes"] == "x")
         self.assertNotIn("tilt", riffsheet_lib.camera.move_words(pan))
-        cam = {"measured": True, "scale": 1.0, "shift": [0.0, 0.0], "drift": 0.3, "cadence": None,
+        cam = {"measured": True, "scale": 1.0, "shift": [0.0, 0.0], "outside": {"x": 0.3, "y": 0, "size": 0},
+               "cadence": None,
                "picture": None, "shake": {"place": 0.0, "scale": 0.0}, "moves": [pan], "unresolved": [],
                "unresolved_share": 0.0}  # fmt: skip
         names = [name for _, name, *_ in riffsheet_lib.camera.camera_values(cam)]
@@ -855,14 +948,23 @@ class PathMath(unittest.TestCase):
 
     def test_cadence(self):
         C = riffsheet_lib.camera
-        for steps, kind, every, count in (
-            ([1, 1, 1, 2] * 40, "long", 4, 40),
-            ([1, 1, 1, 1, 0] * 30, "repeated", 5, 30),
+        # a frame left out every 4 (30 shown at 24), a frame shown twice every 5 (24 at 30), a frame left out at a
+        # broken period (3.87 frames, two rates in no whole ratio: the steps come every 4 frames, now and then 3),
+        # and a held layer pulling the small steps toward none (the long step then measures 3.2 times the others)
+        broken = {int(k * 3.87) for k in range(40)}
+        for steps, period, ratio, count in (
+            ([1, 1, 1, 2] * 40, 4, 2.0, 40),
+            ([1, 1, 1, 1, 0] * 30, 5, 0.0, 30),
+            ([2 if i in broken else 1 for i in range(150)], 3.87, 2.0, 39),
+            ([0.5, 0.5, 0.5, 1.6] * 30, 4, 3.2, 30),
         ):
             path = stepped(steps)
             shake, cad = C.shake_of(path, ["step"] * len(steps), 1 / 24)
-            self.assertEqual((cad["kind"], cad["every"]), (kind, every), cad)
+            self.assertLessEqual(abs(cad["period"] - period), 0.05, (steps[:8], cad))
+            self.assertLessEqual(abs(cad["ratio"] - ratio), 0.01, cad)
             self.assertLessEqual(abs(cad["steps"] - count), 1, cad)
+            self.assertLessEqual(cad["chance"], C.CADENCE_CHANCE, cad)
+            self.assertAlmostEqual(cad["period_s"], round(cad["period"] / 24, 3))
             self.assertLessEqual(max(shake.values()), 1e-6, shake)
         rnd = random.Random(5)
         steps = [rnd.uniform(0.5, 1.5) for _ in range(120)]
@@ -876,6 +978,78 @@ class PathMath(unittest.TestCase):
         shake, cad = C.shake_of(stepped(uneven, 0.01), ["step"] * len(uneven), 1 / 24)
         self.assertIsNone(cad)
         self.assertGreater(shake["scale"], 0.001)
+
+    def test_a_pan_during_part_of_a_push_in(self):
+        # a 1.5x push-in over 4 s with a pan right of 0.2 at 1-2 s: two moves, the pan with its time. The pan makes
+        # all its change while the push goes on, the push a quarter of its own while the pan does: not one move
+        path = []
+        for i in range(97):
+            u = smoothstep(min(1.0, max(0.0, (i - 24) / 24)))
+            path.append((math.exp(math.log(1.5) * i / 96), 0.0, -0.2 * u, 0.0))
+        pts = [i / 24 for i in range(97)]
+        mvs = riffsheet_lib.camera.moves(path, ["step"] * 96, pts, 0, 1 / 24, 9 / 16)
+        self.assertEqual(sorted(m["kind"] for m in mvs), ["place", "zoom"], mvs)
+        pan = next(m for m in mvs if m["kind"] == "place")
+        self.assertEqual(pan["axes"], "x")
+        self.assertLessEqual(abs(pan["shift"][0] + 0.2), PLACE, pan)
+        self.assertLessEqual(abs(pan["from"] - 1.0), SECONDS, pan)
+        self.assertLessEqual(abs(pan["to"] - 2.0), SECONDS, pan)
+        self.assertRegex(riffsheet_lib.camera.move_words(pan), r"^pan right 0\.20 (0\.9|1\.)\d+-(1\.9|2\.0)\d+ s$")
+        zoom = next(m for m in mvs if m["kind"] == "zoom")
+        self.assertLessEqual(abs(zoom["scale"] - 1.5), SCALE, zoom)
+        # a push-in toward a point right of the middle moves the middle along: that shift goes on all through the
+        # push-in, one move, the point it grows about in its words
+        (mv,) = moves_of([(96, math.log(1.5), -0.2, 0)])
+        self.assertEqual((mv["kind"], mv["axes"]), ("zoom", "x"))
+        self.assertRegex(riffsheet_lib.camera.move_words(mv), r"^push in 1\.50x toward 0\.9\d,0\.50 ")
+
+    def test_a_tilt_under_a_running_bounce(self):
+        # a runner's selfie at 30 fps: the picture bounces 0.01 up and down every 10 frames, tilts up 0.22 from 0.3 to
+        # 1.5 s, and is pushed in 1.3x from 0.8 to 2.0 s, the push starting while the tilt goes on: both are listed
+        # (1fd10b4 left the tilt out as the push-in's own shift: it lay mostly inside the push)
+        path = []
+        for i in range(78):
+            u = smoothstep(min(1.0, max(0.0, (i / 30 - 0.3) / 1.2)))
+            v = smoothstep(min(1.0, max(0.0, (i / 30 - 0.8) / 1.2)))
+            path.append((math.exp(math.log(1.3) * v), 0.0, 0.0, 0.22 * u + 0.01 * math.sin(2 * math.pi * i / 10)))
+        pts = [i / 30 for i in range(78)]
+        mvs = riffsheet_lib.camera.moves(path, ["step"] * 77, pts, 0, 1 / 30, 9 / 16)
+        tilt = next(m for m in mvs if m.get("axes") == "y")
+        self.assertEqual(tilt["kind"], "place")
+        self.assertGreaterEqual(tilt["shift"][1], 0.15, tilt)
+        self.assertTrue(0.3 <= tilt["from"] and tilt["to"] <= 1.5, tilt)
+        self.assertIn("tilt up", riffsheet_lib.camera.move_words(tilt))
+        zoom = next(m for m in mvs if m["kind"] == "zoom")
+        self.assertLessEqual(abs(zoom["scale"] - 1.3), SCALE, zoom)
+        # a bounce of 0.02 every 8 frames hides a tilt of 0.15 over 1.5 s from the moves (each stride's piece goes
+        # less than the least move): the path's change outside the moves shows it
+        path = []
+        for i in range(75):
+            u = min(1.0, max(0.0, (i - 15) / 45))
+            path.append((1.0, 0.0, 0.0, 0.15 * u + 0.02 * math.sin(2 * math.pi * i / 8)))
+        cam = camera_of(path, fps=30)
+        self.assertFalse([m for m in cam["moves"] if "y" in m.get("axes", "")], cam["moves"])
+        self.assertGreaterEqual(cam["outside"]["y"], 0.15, cam["outside"])
+        self.assertIn(
+            f"outside the moves the path ranges y {cam['outside']['y']:.4f}", riffsheet_lib.camera.camera_words(cam)
+        )
+
+    def test_words_and_the_legend_agree_on_a_still_path(self):
+        # locked: no move and the path within MOVE_MIN on each axis outside the moves; past it the words print how far
+        # to the hundredth of a hundredth, so 0.0219 does not read as 0.02
+        C = riffsheet_lib.camera
+        for size, steady in ((0.0199, "locked"), (0.0219, "smooth")):
+            cam = {"measured": True, "steady": steady, "unresolved_share": 0.0, "scale": 1.0, "shift": [0.0, 0.0],
+                   "outside": {"x": 0.004, "y": 0.003, "size": size}, "shake": {"place": 0.0001, "scale": 0.0002},
+                   "cadence": None, "moves": [], "picture": None, "unresolved": []}  # fmt: skip
+            words = C.camera_words(cam)
+            self.assertEqual("outside the moves" in words, steady == "smooth", words)
+            values = riffsheet_lib.coverage.item_values(
+                "", riffsheet_lib.ledger.item("camera:S1", "camera", (0, 2), words, C.camera_values(cam)), None, []
+            )
+            for n in riffsheet_lib.sources.numbers(words):
+                self.assertTrue(riffsheet_lib.sources.agrees(n, values, 1 / FPS), (n, words))
+        self.assertIn("smooth (shake 0.0001 place, 0.0002 size); outside the moves the path ranges size 0.0219", words)
 
     def test_shake_components(self):
         # the place held, the size wobbling 0.004 either way: handheld by the size alone, both printed
@@ -893,12 +1067,14 @@ class PathMath(unittest.TestCase):
         self.assertEqual((cam["steady"], cam["picture"]), ("locked", None), cam)
 
     def test_a_fit_that_cannot_steer_from_the_step_before_measures_nothing(self):
+        # that start is set aside and the step is fitted from no motion: over a flat picture that measures nothing,
+        # and the step before's zoom is not carried on
         C = riffsheet_lib.camera
         F = Flat(2)
-        start = (1.05, 0.0) + C.center(F.msizes[0])  # the step before: a push in
-        st, ag, nb, stuck = C.step(F, 0, start)
-        self.assertTrue(stuck)
-        self.assertEqual(ag, 0.0)
+        home = (1.0, 0.0) + C.center(F.msizes[0])
+        st, ag, nb = C.step(F, 0, (1.05,) + home[1:])  # the step before: a push in
+        self.assertEqual(st, home)
+        self.assertEqual((ag, nb), (0.0, 0))
         self.assertFalse(C.follows(C._row(st, ag, nb, C.center(F.msizes[0]), 16, 16)))
 
 
@@ -906,23 +1082,43 @@ GRID = [[x, y] for y in (0.1, 0.3, 0.5, 0.7, 0.9) for x in (0.1, 0.3, 0.5, 0.7, 
 FOLLOWUPS = {}  # name -> (record, printout) of the `camera` runs over the third clip
 
 
+ALL_OUT = [  # the third clip's parts that are not background, as one run over the whole clip leaves them out
+    "0,0.09,1,0.23@0-1.467",  # C1's caption band
+    "0.2,0.3,0.8,1@1.5-3.967",  # the rectangle in front of C2 and C3
+    "0.1,0.09,0.9,0.2@5.5-8.467",  # C5 to C7: the three caption lines and the corner mark
+    "0.1,0.45,0.9,0.56@5.5-8.467",
+    "0.1,0.81,0.9,0.91@5.5-8.467",
+    "0.69,0.93,1,1@5.5-8.467",
+    "0,0,1,0.63@8.5-10.467",  # C8 and C9: the upper pane
+    "0,0.07,1,0.28@11.7-15.1",  # C11's caption band
+]
+
+
 def followups(d):
-    """The `camera` runs over the third clip's shots, made once: the caption band left out of C1; the rectangle left
-    out of C2, and of C3 for the first second, while it is there; all but the gray band left out of C4."""
+    """The `camera` runs over the third clip, made once: the caption band left out of C1; the rectangle left out of
+    C2, and of C3 for the first second, while it is there; all but the gray band left out of C4; and one run over the
+    whole clip with every part that is not background left out where it is (ALL_OUT)."""
     runs = {
-        "caption": ("S1", "0,0.09,1,0.23"),
-        "selfie": ("S2", "0.2,0.3,0.8,1"),
-        "selfie_then": ("S3", f"0.2,0.3,0.8,1@{90 / FPS:.2f}-{119 / FPS:.2f}"),
-        "flat": ("S4", "0,0.2,1,1"),
+        "caption": ["--shot", "S1", "--leave-out", "0,0.09,1,0.23"],
+        "selfie": ["--shot", "S2", "--leave-out", "0.2,0.3,0.8,1"],
+        "selfie_then": ["--shot", "S3", "--leave-out", f"0.2,0.3,0.8,1@{90 / FPS:.2f}-{119 / FPS:.2f}"],
+        "flat": ["--shot", "S4", "--leave-out", "0,0.2,1,1"],
+        "all": [x for box in ALL_OUT for x in ("--leave-out", box)],
     }
-    for name, (shot, box) in runs.items():
+    for name, args in runs.items():
         if name not in FOLLOWUPS:
-            r = cs("camera", d, "--shot", shot, "--leave-out", box, "--name", name)
+            r = cs("camera", d, *args, "--name", name)
             if r.returncode:
                 raise RuntimeError(f"camera {name} failed:\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}")
             with open(os.path.join(d, "look", name + ".json"), encoding="utf-8") as f:
                 FOLLOWUPS[name] = (json.load(f), r.stdout)
     return FOLLOWUPS
+
+
+def only(rec):
+    """The camera of a run's one shot."""
+    (sh,) = rec["shots"]
+    return sh["camera"]
 
 
 class LeftOut(unittest.TestCase):
@@ -951,17 +1147,17 @@ class LeftOut(unittest.TestCase):
 
     def test_the_pan_measured_with_the_band_left_out(self):
         rec, out = self.runs["caption"]
-        (mv,) = rec["camera"]["moves"]
+        (mv,) = only(rec)["moves"]
         self.assertEqual((mv["kind"], mv["axes"]), ("place", "x"))
         self.assertLessEqual(abs(mv["shift"][0] - content_shift(0, 44, TRUTH3)[0]), PLACE, mv)
         self.assertGreaterEqual(mv["picture"]["with"], 0.7, mv)
         self.assertEqual(rec["left_out"], [{"box": [0.0, 0.09, 1.0, 0.23], "from": None, "to": None}])
-        item = riffsheet_lib.ledger.by_id(self.d)["camera:caption"]
+        item = riffsheet_lib.ledger.by_id(self.d)["camera:caption:S1"]
         self.assertEqual(item["kind"], "camera")
         values = {v["name"]: v["value"] for v in item["values"]}
         self.assertEqual(values["move 1 pan right"], abs(mv["shift"][0]))
         self.assertNotIn("0.09", item["summary"])  # the boxes are on the printout's first line, not in the item
-        self.assertIn("left out 0.00,0.09,1.00,0.23 (all window)", out)
+        self.assertIn("left out 0.00,0.09,1.00,0.23 (all the run)", out)
         self.assertIn("camera (picture outside the boxes) ", out)
 
     def test_the_scan_shows_the_still_rectangle(self):
@@ -974,21 +1170,22 @@ class LeftOut(unittest.TestCase):
     def test_the_pan_measured_with_the_rectangle_left_out(self):
         for name, first in (("selfie", 45), ("selfie_then", 90)):
             rec, _ = self.runs[name]
-            (mv,) = rec["camera"]["moves"]
+            (mv,) = only(rec)["moves"]
             want = content_shift(first + 10, first + 30, TRUTH3)
             self.assertLessEqual(abs(mv["shift"][0] - want[0]), PLACE, (name, mv))
             self.assertLessEqual(abs(mv["from"] - (first + 10) / FPS), SECONDS, (name, mv))
             self.assertLessEqual(abs(mv["to"] - (first + 30) / FPS), SECONDS, (name, mv))
-            # the marks: the window's first frame's grid, and after the pan where the background's points went
-            self.assertEqual(rec["marks"][0]["points"], GRID)
-            for (px, py), (gx, gy) in zip(rec["marks"][-1]["points"], GRID):
-                self.assertLessEqual(abs(px - (gx + want[0])), 0.01, (name, rec["marks"][-1]))
-                self.assertLessEqual(abs(py - gy), 0.01, (name, rec["marks"][-1]))
+            # the marks: the shot's first frame's grid, and after the pan where the background's points went
+            marks = rec["shots"][0]["marks"]
+            self.assertEqual(marks[0]["points"], GRID)
+            for (px, py), (gx, gy) in zip(marks[-1]["points"], GRID):
+                self.assertLessEqual(abs(px - (gx + want[0])), 0.01, (name, marks[-1]))
+                self.assertLessEqual(abs(py - gy), 0.01, (name, marks[-1]))
         self.assertEqual(self.runs["selfie_then"][0]["left_out"][0]["to"], round(119 / FPS, 2))
 
     def test_a_flat_band_alone_measures_nothing(self):
         # the fit started from a step before cannot steer over a flat band, so no zoom is carried frame after frame
-        cam = self.runs["flat"][0]["camera"]
+        cam = only(self.runs["flat"][0])
         if cam.get("measured"):
             self.assertEqual(cam["moves"], [], cam)
             self.assertLessEqual(abs(cam["scale"] - 1), 0.001, cam)
@@ -998,7 +1195,8 @@ class LeftOut(unittest.TestCase):
     def test_the_record_the_sheet_and_the_ledger(self):
         rec, out = self.runs["caption"]
         self.assertEqual(rec["kind"], "camera")
-        self.assertEqual((rec["shot"], rec["window"]), ("S1", [0.0, round(44 / FPS, 3)]))
+        self.assertEqual(([sh["id"] for sh in rec["shots"]], rec["window"]), (["S1"], [0.0, round(44 / FPS, 3)]))
+        self.assertEqual(rec["changes"], [])
         self.assertEqual(rec["images"][0]["path"], "look/caption.jpg")
         self.assertTrue(os.path.exists(os.path.join(self.d, "look", "caption.jpg")))
         self.assertIn("in a mark: {words|seen:caption}", out)
@@ -1008,20 +1206,112 @@ class LeftOut(unittest.TestCase):
         self.assertEqual((view["span"], view["sheet"]), (rec["window"], "camera"))
         regions = cs("build", self.d).stdout.split("TEXT REGIONS read so far (use the name in the judgment file): ")[1]
         self.assertNotIn("caption", regions.splitlines()[0])
-        # again under its name: its one item is replaced
+        # again under its name: its items are replaced
         ok(self, cs("camera", self.d, "--shot", "S1", "--leave-out", "0,0.09,1,0.23", "--name", "caption"))
-        ids = [it["id"] for it in riffsheet_lib.ledger.load(self.d) if it["id"] == "camera:caption"]
-        self.assertEqual(ids, ["camera:caption"])
+        ids = [it["id"] for it in riffsheet_lib.ledger.load(self.d) if it["id"].startswith("camera:caption:")]
+        self.assertEqual(ids, ["camera:caption:S1"])
 
     def test_refusals(self):
         r = cs("track", self.d, "--from", "0.2", "--to", "1.4")
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("--box", r.stderr)
-        refused(self, cs("camera", self.d, "--from", "1.0", "--to", "2.0"), "crosses the shot change at 1.500 s")
-        refused(self, cs("camera", self.d, "--shot", "S1", "--name", "S2"), "--name S2")
-        refused(self, cs("camera", self.d, "--shot", "S9"), "--shot S9")
+        refused(self, cs("camera", self.d, "--from", "1.0"), "--from and --to together")
+        refused(self, cs("camera", self.d, "--shot", "S1", "--from", "1.0", "--to", "2.0"), "not both")
+        refused(self, cs("camera", self.d, "--shot", "S12"), "--shot S12")
         refused(self, cs("camera", self.d, "--shot", "S1", "--leave-out", "0,0.5,1"), "--leave-out must be")
         refused(self, cs("camera", self.d, "--shot", "S1", "--leave-out", "0,0,1,0.5@2-1"), "@")
+
+
+class Layers(unittest.TestCase):
+    """Drawn layers, panes and the frames themselves, on the third clip's last shots: three caption lines and a
+    corner mark held over a jump cut and over a cut to another picture (C5 to C7); a jump cut in the lower pane of a
+    split screen while the upper pane turns its page (C8, C9); a shaking hand (C10); a push-in shown with a frame
+    dropped in every five under a caption band (C11). The scan shows where the blocks in place lie; one `camera` run
+    over the whole clip with those parts left out measures every shot and every shot change on what is left."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.d = scan("camera3")
+        cls.ix = index(cls.d)
+        cls.all, cls.out = followups(cls.d)["all"]
+        cls.shots = {sh["id"]: sh for sh in cls.all["shots"]}
+        cls.changes = {ch["id"]: ch for ch in cls.all["changes"]}
+
+    def test_held_captions_line_up_in_place(self):
+        # C6 to C7, another picture under the same captions and mark: the whole picture's blocks in place are the
+        # captions', in enough rows to read the same framing; the scan says where they lie, every band on a caption
+        # line or on the mark
+        rec = cut_at(self.ix, 225)["framing"]
+        self.assertIs(rec["same_framing"], True, rec)
+        self.assertGreaterEqual(rec["in_place"]["rows"], riffsheet_lib.framing.PLACE_ROWS, rec)
+        for b in rec["in_place"]["bands"]:
+            on = any(b[1] < (y + 60) / H + 0.01 and b[3] > y / H - 0.01 for y in LINES) or b[3] > MARK[1] / H
+            self.assertTrue(on, (b, rec["in_place"]["bands"]))
+        with open(os.path.join(self.d, "summary.txt"), encoding="utf-8") as f:
+            line = next(ln for ln in f if ln.startswith("  S7 "))
+        self.assertIn(riffsheet_lib.framing.in_place_words(rec["in_place"]), line)
+
+    def test_left_out_the_captions_the_framing_is_the_picture_s(self):
+        # with the captions and the mark left out: the jump cut stays the same framing, the cut to another picture
+        # is another picture
+        self.assertEqual(self.changes["cut:5"]["framing"]["change"], "same size")
+        self.assertIs(self.changes["cut:6"]["framing"]["same_framing"], False, self.changes["cut:6"])
+        for c in ("cut:5", "cut:6"):
+            self.assertTrue(self.changes[c]["left_out"], c)
+
+    def test_a_jump_cut_in_one_pane(self):
+        # the lower pane holds its framing while the upper one turns its page: too few rows in place over the whole
+        # picture; with the upper pane left out, the same framing at the same size
+        rec = cut_at(self.ix, 285)["framing"]
+        self.assertIs(rec["same_framing"], False, rec)
+        ch = self.changes["cut:8"]["framing"]
+        self.assertEqual((ch["same_framing"], ch["change"]), (True, "same size"), ch)
+        for v in ch["offset"]:
+            self.assertLessEqual(abs(v), BOX, ch)
+
+    def test_a_shaking_hand(self):
+        # the picture jumps 3.4 pixels of the camera's 96-pixel picture back and forth every frame: each step is
+        # fitted from no motion where the step before cannot steer, and the shot reads handheld
+        cam = shot_at(self.ix, 340)["camera"]
+        self.assertEqual(cam["steady"], "handheld", cam)
+        self.assertGreaterEqual(cam["shake"]["place"], 10 * riffsheet_lib.camera.SHAKE, cam["shake"])
+        self.assertEqual(cam["unresolved"], [], cam)
+
+    def test_a_cadence_under_a_caption_band(self):
+        # a frame dropped in every five, under a band held all along: the cadence is the frames', found with the
+        # band in the picture and with it left out, and the shot reads smooth either way
+        truth = TRUTH3[363]["cw"] / TRUTH3[452]["cw"]
+        for cam in (shot_at(self.ix, 400)["camera"], self.shots["S11"]["camera"]):
+            cad = cam["cadence"]
+            self.assertLessEqual(abs(cad["period"] - 4), 0.1, cad)
+            self.assertEqual(cam["steady"], "smooth", cam)
+        (mv,) = self.shots["S11"]["camera"]["moves"]  # with the band left out, the push-in as drawn
+        self.assertLessEqual(abs(mv["scale"] - truth), 2 * SCALE, mv)
+
+    def test_one_run_every_shot_and_every_shot_change(self):
+        self.assertEqual(sorted(self.shots, key=lambda x: int(x[1:])), [f"S{k}" for k in range(1, 12)])
+        self.assertEqual(sorted(self.changes, key=lambda x: int(x.split(":")[1])), [f"cut:{k}" for k in range(1, 11)])
+        items = riffsheet_lib.ledger.by_id(self.d)
+        for k in range(1, 12):
+            it = items[f"camera:all:S{k}"]
+            self.assertEqual((it["kind"], it["time"]), ("camera", self.shots[f"S{k}"]["window"]))
+        for k in range(1, 11):
+            it = items[f"camera:all:cut:{k}"]
+            self.assertEqual(it["kind"], "framing")
+            self.assertTrue(it["values"], it)
+        # where a shot's boxes are those of a run over that shot alone, its values are that run's
+        self.assertEqual(items["camera:all:S1"]["values"], items["camera:caption:S1"]["values"])
+        # a shot where nothing is left out is measured as the scan measures it
+        self.assertFalse(self.shots["S4"]["left_out"])
+        self.assertEqual(items["camera:all:S4"]["values"], items["camera:S4"]["values"])
+        # one sheet: its pages in time order, each a view spanning its own frames
+        with open(os.path.join(self.d, "frames.json"), encoding="utf-8") as fh:
+            pts = json.load(fh)["pts"]
+        views = riffsheet_lib.details.confirm_views(index(self.d), pts, self.d)
+        spans = [views[riffsheet_lib.details.view_name(im["path"])]["span"] for im in self.all["images"]]
+        self.assertEqual(spans, [im["span"] for im in self.all["images"]])
+        self.assertEqual((spans[0][0], spans[-1][1]), (self.all["window"][0], self.all["window"][1]))
+        self.assertIn("camera:all:cut:6 at 7.500 s: another picture", self.out)
 
 
 class NothingLeftOut(unittest.TestCase):
@@ -1033,8 +1323,8 @@ class NothingLeftOut(unittest.TestCase):
         ok(self, r)
         self.assertIn("nothing left out", r.stdout)
         items = riffsheet_lib.ledger.by_id(d)
-        self.assertEqual(items["camera:whole5"]["values"], items["camera:S5"]["values"])
+        self.assertEqual(items["camera:whole5:S5"]["values"], items["camera:S5"]["values"])
         with open(os.path.join(d, "look", "whole5.json"), encoding="utf-8") as f:
             rec = json.load(f)
         C = riffsheet_lib.camera
-        self.assertEqual(C.camera_words(rec["camera"]), C.camera_words(shot_at(index(d), 215)["camera"]))
+        self.assertEqual(C.camera_words(only(rec)), C.camera_words(shot_at(index(d), 215)["camera"]))

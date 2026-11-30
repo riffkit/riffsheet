@@ -547,19 +547,28 @@ def summary_text(ix, out):
         "given (pulled out: the picture before is that part of the picture after; boxes are shares of the wider "
         "frame and may reach past its edge), measured when at least "
         f"{LINE_MIN} blocks with sharp detail line up to a third of a pixel, {LINE_MARGIN} more than against the "
-        "frame turned upside down; 'same framing, same size, N blocks in place' = the parts of the picture that "
-        f"stay where they were line up so, in {PLACE_ROWS} rows of blocks or more, while much of the rest changed; "
-        "'another picture' = neither. camera = the whole picture fitted from frame to frame (not necessarily the "
-        "camera: anything large moving in front, or a caption held over a moving picture, pulls it): locked (no "
-        f"move, stays within {MOVE_MIN}), smooth, or handheld (shake: how far the picture strays from its smoothed "
-        "path, place as a share of the frame and size as the scale's log, "
-        f"{SHAKE} or more in either; a measured frame-rate cadence is taken out first). Then its moves, each a "
-        f"steady change one way at any speed, ended by a hold of {HOLD_S:g} s or a turn back of more than {TURN:g}: "
-        "push in / pull out (how much, toward the point it grows about when in the frame), pan / tilt (the camera's "
-        "way: the picture moves the other way; share of the frame). After each move, the shares of the picture's "
-        "detail that move with the fit and that hold still while it moves. picture = over the shot, the shares that "
-        "hold still where they were, move with the fit, or neither, each with the box of its largest part (shares "
-        "of the frame). unresolved = where the fit does not follow the picture, with the reason in index.json"
+        "frame turned upside down; 'same framing, same size, N blocks in place in R rows of blocks, at BOXES' = the "
+        f"parts of the picture that stay where they were line up so, in {PLACE_ROWS} rows of blocks or more, while "
+        f"much of the rest changed; 'another picture' = neither, with the blocks in place when {LINE_MIN} or more "
+        "are. Each box is "
+        "a band of rows the blocks in place lie in: a caption, a mark or a bar held over both pictures lies in place "
+        "too, and several of them in different rows can make two other pictures read the same framing; leave them "
+        "out with `camera`. camera = the whole picture fitted from frame to frame (not necessarily the camera: "
+        "anything large moving in front, or a caption held over a moving picture, pulls it): locked (no move, the "
+        f"path within {MOVE_MIN} on each axis), smooth, or handheld (shake: how far the picture strays from its "
+        "smoothed path, place as a share of the frame and size as the scale's log, "
+        f"{SHAKE} or more in either; a frame-rate cadence, a step every so often longer or shorter than the others "
+        "found at a period and phase, is taken out first). Then its moves, each a steady change one way at any "
+        f"speed, ended by a hold of {HOLD_S:g} s or a turn back of more than {TURN:g} or the path's own noise: push "
+        "in / pull out (how much, toward the point it grows about when in the frame, else with the pan or tilt "
+        "made with it), pan / tilt (the camera's way: the picture moves the other way; share of the frame); an "
+        "across, a down and a size change that each make more than half of their change while the other goes on are "
+        "one move. After each move, the shares of the picture's detail that move with the fit and that hold still "
+        "while it moves. outside the moves = how far the path ranges on an axis outside the moves that cover it "
+        f"(size as the scale's log), where that passes {MOVE_MIN}: a change no move accounts for. picture = over "
+        "the shot, the shares that hold still where they were, move with the fit, or neither, each with the box of "
+        "its largest part (shares of the frame). unresolved = where the fit does not follow the picture, with the "
+        "reason in index.json"
     )
     evid = {e["id"]: e for e in ix["events"]}
     for k, sh in enumerate(ix["shots"]):
@@ -837,8 +846,9 @@ def summary_text(ix, out):
         "frame by frame"
     )
     L.append(
-        f"  {CMD} camera {q} --shot SN [--leave-out x0,y0,x1,y1[@S-E]]   the camera of one shot measured on its "
-        "background: leave out captions, a person, a pane"
+        f"  {CMD} camera {q} [--shot SN] --leave-out x0,y0,x1,y1[@S-E] ...   each shot's camera and each shot "
+        "change's framing measured on the background (all the video, or one shot): leave out captions, a mark, a "
+        "person, a pane"
     )
     L.append(f"  {CMD} zoom {q} --at T [--at T] [--box ...]  sharp large view (clothes, shoes, objects, colors)")
     L.append(f"  {CMD} mouth {q} --box ... --words A-B       the mouth at each word and pause of words A-B (one line)")

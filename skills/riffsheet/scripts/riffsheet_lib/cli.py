@@ -12,9 +12,10 @@ says whether they are here and what getting them costs.
   element DIR --box ROUGH --at T                 measured box and on/off times of a drawn element or pane
   track  DIR --from S --to E --box ... [--ref T] a region frame by frame: place, size, turn and opacity;
                                                  its entrance, holds, moves and exit
-  camera DIR (--shot SN | --from S --to E) [--leave-out x0,y0,x1,y1[@S-E] ...]
-                                                 a shot's camera on its background: the picture fitted
-                                                 frame to frame with the boxes left out
+  camera DIR [--shot SN | --from S --to E] [--leave-out x0,y0,x1,y1[@S-E] ...]
+                                                 each shot's camera and each shot change's framing
+                                                 (all the video, a window or one shot) on the
+                                                 background: the boxes left out
   zoom   DIR --at T [--at T ...] [--box ...]     sharp, large view of moments / a region
   frames DIR --from S --to E [--box ...] [--every K]   every real frame of a window, tiled
   mouth  DIR --box ... (--words A-B | --line N | --from S --to E)
@@ -118,11 +119,14 @@ def main(argv=None, entry=None):
     p.add_argument("--ref", type=float, help="a moment the region holds fully on (default: the longest hold)")
     p.add_argument("--name")
     p.set_defaults(fn=cmd_track)
-    p = sub.add_parser("camera", help="a shot's camera measured on its background: what is not background left out")
+    p = sub.add_parser(
+        "camera",
+        help="each shot's camera and each shot change's framing on the background: what is not background left out",
+    )
     p.add_argument("dir")
-    p.add_argument("--shot", help="the shot, as SHOTS names it (S2): its frames after any gradual change into it")
-    p.add_argument("--from", dest="start", type=float, help="a window inside one shot: its start")
-    p.add_argument("--to", dest="end", type=float, help="... and its end")
+    p.add_argument("--shot", help="one shot, as SHOTS names it (S2): its frames after any gradual change into it")
+    p.add_argument("--from", dest="start", type=float, help="a window, across shot changes or not: its start")
+    p.add_argument("--to", dest="end", type=float, help="... and its end (neither --shot nor a window: all the video)")
     p.add_argument(
         "--leave-out",
         action="append",

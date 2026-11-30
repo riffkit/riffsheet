@@ -37,6 +37,18 @@ def change_kind(e):
     return e["kind"] if e["kind"] in FLASHES else e.get("transition", "cut")
 
 
+def change_ids(events):
+    """The picture changes (shot changes and flashes or dips), each with its ledger id: its kind (change_kind) and
+    its number among the changes of that kind, in time order."""
+    out, n = [], {}
+    for e in events:
+        if e["kind"] == "cut" or e["kind"] in FLASHES:
+            kind = change_kind(e)
+            n[kind] = n.get(kind, 0) + 1
+            out.append((e, f"{kind}:{n[kind]}"))
+    return out
+
+
 def scan_items(ix):
     """(item, the measurement it stands for) for each item `scan` puts in the ledger, in this order: the picture
     changes (shot changes by how they come in, flashes and dips, each kind numbered from 1 in time order), the
@@ -44,13 +56,10 @@ def scan_items(ix):
     split layouts (`split:N`), the drawn elements scan offers (`graphic:Gn`) and each shot's camera (`camera:Sn`).
     A shot change's item holds its framing (framing.framing_values) and a camera item the shot's camera
     (camera.camera_values) as values."""
-    out, n = [], {}
+    out = []
     shot_at = {(sh.get("frames") or [None])[0]: sh for sh in ix["shots"][1:]}
-    for e in ix.get("events") or []:
-        if e["kind"] != "cut" and e["kind"] not in FLASHES:
-            continue
+    for e, iid in change_ids(ix.get("events") or []):
         kind = change_kind(e)
-        n[kind] = n.get(kind, 0) + 1
         if kind in FLASHES:
             rows = e.get("between") or [{"t": e["t"]}]
             a, b = rows[0]["t"], rows[-1]["t"]
@@ -63,7 +72,7 @@ def scan_items(ix):
             if e.get("framing"):
                 summary += ", " + framing_words(e["framing"])
         values = framing_values(e.get("framing")) if kind not in FLASHES else None
-        item = _item(f"{kind}:{n[kind]}", kind, a, b, summary, values)
+        item = _item(iid, kind, a, b, summary, values)
         out.append((item, {"event": e, "shot": shot_at.get(e.get("frame"))}))
     words = ix.get("_words") or []
     for ln in (ix.get("transcript_meta") or {}).get("lines", []):

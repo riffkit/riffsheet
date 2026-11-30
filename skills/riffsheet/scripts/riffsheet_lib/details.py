@@ -17,7 +17,8 @@ def view_name(path):
 
 def confirm_views(idx, pts, d=None):
     """The views this scan folder holds, by name: zoom pages (each with its own moments), shot frames (their
-    frame's moment), and `frames`, `mouth`, `text`, `track` and `camera` sheets (the window they show)."""
+    frame's moment), and `frames`, `mouth`, `text`, `track` and `camera` sheets (the window they show; a page of a
+    `camera` sheet, the times of its own frames)."""
     views = {}
     for f in idx.get("followups", []):
         if f.get("cmd") != "zoom":
@@ -45,10 +46,10 @@ def confirm_views(idx, pts, d=None):
             p = os.path.join(d, f["json"])
             span = read_json(p, "region file").get("window") if os.path.exists(p) else None
         if f.get("cmd") in ("frames", "mouth", "text", "track", "camera") and span:
-            for im in f.get("images", []):
+            for im in f.get("images", []):  # a `camera` page spans only its own frames
                 views[view_name(im["path"])] = {
                     "image": im["path"],
-                    "span": [round(x, 3) for x in span],
+                    "span": [round(x, 3) for x in im.get("span") or span],
                     "box": f.get("box"),
                     "sheet": f["cmd"],
                 }

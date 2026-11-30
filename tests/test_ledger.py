@@ -285,7 +285,7 @@ class Directions(unittest.TestCase):
         "steady": "smooth",
         "scale": 0.8,
         "shift": [0.1, -0.05],  # the picture moves right and up: the camera pans left and tilts down
-        "drift": 0.25,
+        "outside": {"x": 0.25, "y": 0.0, "size": 0.0},
         "shake": {"place": 0.001, "scale": 0.0005},
         "cadence": None,
         "moves": [
@@ -362,7 +362,8 @@ class Directions(unittest.TestCase):
         it = ledger.item("camera:S2", "camera", (0.0, 4.0), "camera of S2", camera.camera_values(self.CAM))
         ways = {v["name"]: v.get("way") for v in it["values"]}
         self.assertEqual(
-            (ways["picture shift x (right +)"], ways["pan left"], ways["drift"]), ("signed", "named", None)
+            (ways["picture shift x (right +)"], ways["pan left"], ways["outside the moves x"]),
+            ("signed", "named", None),
         )
         src = sources.Sources(
             "", {}, {"camera:S2": it}, lambda x: coverage.item_values("", x, None, []), {}, {}, False, FRAME

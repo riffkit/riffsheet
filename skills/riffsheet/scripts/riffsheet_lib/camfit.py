@@ -54,8 +54,8 @@ def _size(W, H, short):
 
 def decode(video, info, n, cut_frames, tmp, window=None):
     """One ffmpeg run over the video: every frame (or only the frames `window` lists, by decoder frame number) at
-    the motion sizes, the chosen frames at the cut sizes. A stream that gives other than the frames asked for
-    leaves that part None."""
+    the motion sizes, the chosen frames (`cut_frames`) at the cut sizes. A stream that gives other than the frames
+    asked for leaves that part None."""
     W, H = info["width"], info["height"]
     mw, mh = _size(W, H, CAM_PX)
     msizes = [(mw, mh), (mw // 2, mh // 2)]
@@ -63,7 +63,7 @@ def decode(video, info, n, cut_frames, tmp, window=None):
     csizes = [(cw >> lv, ch >> lv) for lv in range(CUT_LEVELS)]
     cut_frames = sorted(set(cut_frames))
     count = n if window is None else len(window)
-    g = "[0:v]split=2[all][sel];[all]" if window is None else select_graph(window) + ","
+    g = "[0:v]split=2[all][sel];[all]" + ("" if window is None else select_graph(window)[len("[0:v]") :] + ",")
     g += "split=2[m0][m1];"
     g += f"[m0]scale={mw}:{mh}:flags=area,format=gray[o0];[m1]scale={mw // 2}:{mh // 2}:flags=area,format=gray[o1]"
     outs = [("o0", mw * mh, count), ("o1", mw * mh // 4, count)]
@@ -74,7 +74,7 @@ def decode(video, info, n, cut_frames, tmp, window=None):
             blur = f",gblur=sigma={T.COARSE_BLUR}" if lv == CUT_LEVELS - 1 else ""
             g += f";[c{lv}]scale={sw}:{sh}:flags=area,format=gray{blur}[p{lv}]"
             outs.append((f"p{lv}", sw * sh, len(cut_frames)))
-    elif window is None:
+    else:
         g += ";[sel]nullsink"
     script = os.path.join(tmp, "camera_x.txt")
     write_text(script, g)

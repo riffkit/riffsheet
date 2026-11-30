@@ -410,7 +410,8 @@ class CameraMoves(unittest.TestCase):
         r = cs("camera", d, "--from", "0.2", "--to", "1.4", "--name", name)
         ok(self, r)
         with open(os.path.join(d, "look", name + ".json"), encoding="utf-8") as f:
-            cam = json.load(f)["camera"]
+            (shot,) = json.load(f)["shots"]
+        cam = shot["camera"]
         self.assertEqual(len(cam["moves"]), 1, cam["moves"])
         return cam, cam["moves"][0]
 

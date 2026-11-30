@@ -35,9 +35,16 @@ LINE_MIN = 5  # the same framing lines up at least this many blocks (any similar
 LINE_MARGIN = 3  # ... and this many more than the same test lines up against the frame turned upside down
 PLACE_BLOCKS = (8, 14)  # the parts in place (in_place) are tested on blocks this many along the short side and the
 # long side: a person in the middle of a 4 x 6 grid leaves few blocks of the background without part of the person
-PLACE_ROWS = 5  # ... and line up in at least this many rows of blocks: a caption, a bar or a logo drawn over two
-# other pictures holds in place too, in one row or two (on real clips: 1 to 4 rows, against 7 to 14 for the same
-# framing with a new outfit or a jump cut)
+PLACE_ROWS = 5  # ... and line up in at least this many rows of blocks: a caption line, a bar or a logo drawn over two
+# other pictures holds in place too, each in a row or two (on real clips one or two of them line up in 1 to 4 rows,
+# against 7 to 14 for the same framing with a new outfit or a jump cut); three caption lines and a mark held over two
+# other pictures lined up in 5 rows: what is drawn over the picture is the agent's to recognize and leave out
+PLACE_BLOCKS_LEFT_OUT = (16, 28)  # where the agent leaves parts out, the parts in place are tested on blocks twice as
+# fine, so a strip or a pane left between the boxes still holds blocks of its own (a split screen's lower pane at a jump
+# cut: 13 blocks with sharp detail on 8 x 14, 74 on 16 x 28, of which 14 in place in 9 rows), the rows needed then the
+# share PLACE_ROWS is of PLACE_BLOCKS' rows, of the rows that hold any of the picture left in. The whole-picture fit
+# keeps its blocks: LINE_MIN and LINE_MARGIN count them (on 8 x 12 blocks, two real cuts between takes of one object
+# lined up 5, as many as a punch-in)
 
 
 # ----------------------------------------------------------------------------- crops
@@ -97,7 +104,7 @@ def lined_up(img, w, h, PH, state, skip=None):
         D[b] = ((mx, my), (dx, dy))
     inl = consensus(D, LINE_TOL)
     off = tuple(sum(D[b][1][c] for b in inl) / len(inl) for c in (0, 1)) if inl else (0.0, 0.0)
-    return inl, sharp, off
+    return inl, len(D), off
 
 
 def _peak(m, z, p):
@@ -150,33 +157,48 @@ def consensus(D, tol):
         best = inl
 
 
-def framing(before, after, sizes):
+def framing(before, after, sizes, skip=None):
     """Whether the frame after a shot change shows the frame before's picture shown larger (the after a crop of
     the before: pushed in), smaller (pulled out) or at its own size, or another picture. `before`, `after`: the
-    two frames at the cut sizes (a list by level). The whole picture is fitted (fitted_framing); where that finds
-    another picture, the parts that stay in place are tested on their own (in_place). Returns the record."""
-    rec = fitted_framing(before, after, sizes)
-    return in_place(before, after, sizes, rec) if rec["same_framing"] is False else rec
+    two frames at the cut sizes (a list by level); `skip`, what the agent leaves out of both (bytes by level, 1 = left
+    out: a caption, a mark, another pane), not looked at. The whole picture is fitted (fitted_framing); where that
+    finds another picture, the parts that stay in place are tested on their own (in_place). Returns the record."""
+    rec = fitted_framing(before, after, sizes, skip)
+    return in_place(before, after, sizes, rec, skip) if rec["same_framing"] is False else rec
 
 
-def in_place(before, after, sizes, rec):
+def _or(a, b):
+    """Two masks (bytes, 1 = left out) as one; either may be None."""
+    if a is None or b is None:
+        return a or b
+    return bytes(x | y for x, y in zip(a, b))
+
+
+def in_place(before, after, sizes, rec, skip=None):
     """The same framing at its own size where much of the picture changes (a new outfit on the same person in the
     same place, the light changed): the whole-picture fit's agreement falls with what changed, so the parts that stay
     in place are tested alone, on smaller blocks (PLACE_BLOCKS) so most show either what stays or what changed. The
     frame after's blocks with sharp detail are looked for where they were in the frame before (lined_up with no
     motion), and the test is made against the frame turned upside down. The same framing when LINE_MIN or more line
     up, LINE_MARGIN more than by chance, in PLACE_ROWS rows of blocks or more; `rec` (the fitted test's record) then
-    gives way to it, else it gains the reason."""
+    gives way to it, else it gains the reason. Where the blocks in place lie is kept either way (bands())."""
     W0, H0 = sizes[0]
     anchor = center(sizes[0])
-    PH = spread_points(after[:1], sizes[:1], anchor, CUT_SPREAD_STEP, None, PLACE_BLOCKS)
+    grid = PLACE_BLOCKS if skip is None else PLACE_BLOCKS_LEFT_OUT
+    skip0 = skip[0] if skip else None
+    PH = spread_points(after[:1], sizes[:1], anchor, CUT_SPREAD_STEP, skip0, grid)
     still = (1.0, 0.0) + anchor
-    inl, sharp, (dx, dy) = lined_up(before[0], W0, H0, PH, still)
-    n, across = len(inl), blocks_across(W0, H0, PLACE_BLOCKS)[0]
+    inl, sharp, (dx, dy) = lined_up(before[0], W0, H0, PH, still, skip0)
+    n, (across, down) = len(inl), blocks_across(W0, H0, grid)
     test = {"lined_up": n, "sharp_blocks": sharp, "rows": len({b // across for b in inl})}
+    test["bands"] = bands(inl, W0, H0, grid)
+    test["at"] = [[round((b % across + 0.5) / across, 3), round((b // across + 0.5) / down, 3)] for b in sorted(inl)]
+    # the rows needed: the share PLACE_ROWS is of PLACE_BLOCKS' rows, of the rows that hold any of the picture left in
+    rows_in = len({p[2] // across for p in PH})
+    need = math.ceil(PLACE_ROWS * rows_in / blocks_across(W0, H0, PLACE_BLOCKS)[1] - 1e-9)
     if n >= LINE_MIN:
-        test["chance"] = len(lined_up(upside_down(before[0], W0, H0), W0, H0, PH, still)[0])
-    if n < LINE_MIN or n < test["chance"] + LINE_MARGIN or test["rows"] < PLACE_ROWS:
+        test["chance"] = len(lined_up(upside_down(before[0], W0, H0), W0, H0, PH, still, skip0)[0])
+    if n < LINE_MIN or n < test["chance"] + LINE_MARGIN or test["rows"] < need:
         why = f"in place, {n} of its {sharp} blocks with sharp detail line up, in {test['rows']} row(s) of blocks"
         why += f", and {test['chance']} against the frame turned upside down" if "chance" in test else ""
         return dict(rec, in_place=test, why=f"{rec['why']}; {why}")
@@ -196,23 +218,40 @@ def in_place(before, after, sizes, rec):
     }
 
 
-def fitted_framing(before, after, sizes):
-    """framing() by a fit of the whole picture: the frame after as a crop of the frame before, the frame before as
-    a crop of the frame after, and the two at the same size; the best fit, when it agrees (FIT_FLOOR), has the
-    closer test (lined_up) against the frame turned upside down."""
+def bands(blocks, w, h, grid):
+    """Where blocks of a grid lie: the rows of blocks that hold any, consecutive rows joined, each as the box
+    (shares of the frame) from the leftmost to the rightmost of its blocks."""
+    across, down = blocks_across(w, h, grid)
+    rows = {}
+    for b in blocks:
+        rows.setdefault(b // across, []).append(b % across)
+    out = []
+    for r in sorted(rows):
+        x0, x1 = min(rows[r]) / across, (max(rows[r]) + 1) / across
+        if out and r == out[-1][4] + 1:
+            out[-1] = [min(out[-1][0], x0), out[-1][1], max(out[-1][2], x1), (r + 1) / down, r]
+        else:
+            out.append([x0, r / down, x1, (r + 1) / down, r])
+    return [[round(v, 2) for v in b[:4]] for b in out]
+
+
+def fitted_framing(before, after, sizes, skip=None):
+    """framing() by a fit of the whole picture (what `skip` leaves out not looked at): the frame after as a crop of
+    the frame before, the frame before as a crop of the frame after, and the two at the same size; the best fit, when
+    it agrees (FIT_FLOOR), has the closer test (lined_up) against the frame turned upside down."""
     W0, H0 = sizes[0]
-    sk = [held(before[lv], after[lv]) for lv in range(len(sizes))]
+    sk = [_or(held(before[lv], after[lv]), skip and skip[lv]) for lv in range(len(sizes))]
     tries = []
     for way, ref_imgs, oth in (("in", after, before), ("out", before, after)):
         ref = Picture(ref_imgs, sizes, sk, CUT_EDGE_STEP, CUT_SPREAD_STEP, 3)
         a, nb, st = best_crop(ref, oth, sk)
         tries.append((a, nb, st, way, ref, oth, sk))
-    # at its own size (a jump cut): nothing left out, the pixels that hold are the evidence
-    ref = Picture(after, sizes, None, CUT_EDGE_STEP, CUT_SPREAD_STEP, 3)
-    st = pyramid(before, sizes, ref.P, (1.0, 0.0) + ref.anchor, len(sizes) - 2)[0]
+    # at its own size (a jump cut): only what the agent leaves out is left out, the pixels that hold are the evidence
+    ref = Picture(after, sizes, skip, CUT_EDGE_STEP, CUT_SPREAD_STEP, 3)
+    st = pyramid(before, sizes, ref.P, (1.0, 0.0) + ref.anchor, len(sizes) - 2, skip)[0]
     if abs(math.log(st[0])) < SCALE_SAME:
-        a, nb = agreement(before[0], W0, H0, ref.PH, st)
-        tries.append((a, nb, st, "same", ref, before, None))
+        a, nb = agreement(before[0], W0, H0, ref.PH, st, skip and skip[0])
+        tries.append((a, nb, st, "same", ref, before, skip))
     a, nb, st, way, ref, oth, skips = max(tries, key=lambda x: x[0])
     rec = {"agreement": round(a, 2), "blocks": nb}
     if nb < BLOCKS_MIN:
@@ -269,17 +308,31 @@ def fitted_framing(before, after, sizes):
     return rec
 
 
+def in_place_words(ip):
+    """Where the blocks in place lie: how many, in how many rows of blocks, and each band of rows they lie in."""
+    where = "; ".join(",".join(f"{v:.2f}" for v in b) for b in ip["bands"])
+    return f"{ip['lined_up']} blocks in place in {ip['rows']} rows of blocks, at {where}"
+
+
+def in_place_shown(rec):
+    """The blocks in place a shot change's words show: those that make it the same framing, or that were too few
+    rows or too near chance to, when LINE_MIN or more line up; None otherwise."""
+    ip = rec.get("in_place")
+    return ip if ip and "bands" in ip and (rec.get("same_framing") or ip["lined_up"] >= LINE_MIN) else None
+
+
 def framing_words(rec):
-    """A shot change's framing, in a few words for the SHOTS line."""
+    """A shot change's framing, in a few words for the SHOTS line, with the blocks in place and where they lie
+    (in_place_shown())."""
     if not rec:
         return ""
     if rec.get("same_framing") is None:
         return "framing not measured: " + rec.get("why", "")
+    ip = in_place_shown(rec)
     if not rec["same_framing"]:
-        return "another picture"
-    if rec.get("in_place"):
-        n = rec["in_place"]["lined_up"]
-        return f"same framing, same size, {n} blocks in place while much of the picture changed"
+        return "another picture" + (f" ({in_place_words(ip)})" if ip else "")
+    if ip:
+        return f"same framing, same size, {in_place_words(ip)}, while much of the picture changed"
     if rec["change"] == "same size":
         return "same framing, same size"
     return f"same framing {rec['change']} {max(rec['scale'], 1 / rec['scale']):.2f}x"
@@ -315,13 +368,17 @@ def framing_values(rec):
     """A shot change's framing as (kind, name, value), for its ledger item: whether it is the same framing, the
     picture after's scale against the picture before's with how many times larger or smaller named by its
     direction (`pushed in` 1.56, `pulled out` 1.56, `same size` 1), the crop box and its offset from the frame's
-    middle (signed, and each amount named by its direction); found by the parts in place, how many blocks are; not
-    measured for too few blocks with detail, how many there are."""
+    middle (signed, and each amount named by its direction); the blocks in place the words show (in_place_shown()),
+    how many, in how many rows, and each band's box; not measured for too few blocks with detail, how many
+    there are."""
     if not rec or rec.get("same_framing") is None:
         return [("count", "blocks with detail", rec["blocks"])] if rec and "blocks" in rec else []
     out = [("count", "same framing", 1 if rec["same_framing"] else 0)]
-    if rec["same_framing"] and rec.get("in_place"):
-        out.append(("count", "blocks in place", rec["in_place"]["lined_up"]))
+    ip = in_place_shown(rec)
+    if ip:
+        out += [("count", "blocks in place", ip["lined_up"]), ("count", "rows of blocks in place", ip["rows"])]
+        for k, b in enumerate(ip.get("bands") or (), 1):
+            out += [("share", f"in place {k} {c}", v) for c, v in zip(("x0", "y0", "x1", "y1"), b)]
     if rec["same_framing"]:
         s = rec["scale"]
         out.append(("scale", "scale (the picture after against before; over 1: pushed in)", s))
