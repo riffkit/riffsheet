@@ -24,6 +24,7 @@ SPEAKING_WORDS = {
 }
 STAGE_WORDS = {"cta": "call to action", "call to action": "call to action"}
 MARKED_UNCERTAIN = "marked uncertain: "  # a statement the agent wrapped as {words|?}
+MODE_WORDS = {"on_camera_dialogue": "on camera", "voiceover": "voiceover", "no_dialogue": "not dialogue"}
 ORDINALS = ("second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
 
 
@@ -132,6 +133,91 @@ def beat_of(span, beats):
     return max((i for i, (t0, _) in enumerate(beats) if t0 <= a), default=0)
 
 
+def verification_line(v):
+    """The first line under the title: what an independent check of the statements found, or that none ran."""
+    v = v or {"state": "not_run", "why": "no independent check of the statements was made"}
+    if v.get("state") != "ran":
+        why = str(v.get("why") or "").strip().rstrip(".")
+        return (
+            "**Verification.** Did not run"
+            + (f": {why}" if why else "")
+            + (
+                ". The statements below are the agent's, checked only by the tool's own checks (Open checks lists "
+                "what those found)."
+            )
+        )
+    parts = [
+        f"{v[k]} {word}"
+        for k, word in (
+            ("confirmed", "confirmed"),
+            ("uncertain", "uncertain"),
+            ("refuted", "refuted (under Open checks)"),
+            ("unchecked", "not checked"),
+        )
+        if isinstance(v.get(k), int)
+    ]
+    why = str(v.get("why") or "").strip().rstrip(".")
+    return (
+        "**Verification.** Statements checked against their evidence by an independent check: "
+        + (", ".join(parts) if parts else "no counts recorded")
+        + (f" ({why})" if why else "")
+        + "."
+    )
+
+
+def clock(t):
+    """t as mm:ss.ss: the times of spoken lines, words and caption cues, to the hundredth."""
+    t = round(max(0.0, t), 2)
+    m = int(t // 60)
+    return f"{m:02d}:{t - 60 * m:05.2f}"
+
+
+def spoken_lines_md(vsegs):
+    """Every spoken line with its start and end time and its exact words."""
+    rows = [v for v in vsegs if v.get("mode") != "no_dialogue"]
+    if not rows:
+        return []
+    return ["", "## Spoken lines", ""] + [
+        f"- {clock(v['time_range'][0])}–{clock(v['time_range'][1])} "
+        f"({MODE_WORDS.get(v.get('mode'), v.get('mode'))}): “{v['text']}”"
+        for v in rows
+    ]
+
+
+def word_by_word(e):
+    """A caption shown a word at a time: each of its cues holds one word, or a state the `text` split did not
+    separate brings its words in."""
+    cues = e.get("_cues") or []
+    return bool(e.get("_word_by_word")) or (len(cues) > 1 and all(len(c["text"].split()) <= 1 for c in cues))
+
+
+def on_screen_md(ents, vsegs):
+    """Every caption's cues, each with its words and its on and off times (measured from the pixels); for a
+    caption shown word by word, each word's time as the transcript gives it."""
+    caps = [e for e in ents if e["kind"] == "subtitle"]
+    if not caps:
+        return []
+    L = ["", "## On-screen text", ""]
+    for e in caps:
+        cues = e.get("_cues") or [{"text": e["params"]["text"], "time_range": e["time_range"]}]
+        spoken = " (the caption of a spoken line)" if e["params"].get("voice_anchor") else ""
+        L.append(
+            "- "
+            + "; ".join(f"“{c['text']}” {clock(c['time_range'][0])}–{clock(c['time_range'][1])}" for c in cues)
+            + spoken
+        )
+        wt, v = e.get("_word_times"), vsegs.get(e["params"].get("voice_anchor"))
+        if wt and v and word_by_word(e):
+            t0 = v["time_range"][0]
+            words = e["params"]["text"].split()
+            said = [
+                f"{w} {clock(t0 + st)}" if st is not None else f"{w} (no spoken word)"
+                for w, st in zip(words, wt["word_starts"])
+            ]
+            L.append("  - each word as spoken (transcript times): " + ", ".join(said))
+    return L
+
+
 def report_md(idx, A, J):
     """riffsheet.md: an account of the video, beat by beat, for a person who has not seen it."""
     R = J.get("report", {})
@@ -158,7 +244,13 @@ def report_md(idx, A, J):
     lines = {v["id"]: v["text"] for v in A["audio"]["voice_segments"]}
     title = os.path.splitext(os.path.basename(idx["video"]))[0]
     n_lines = len(A["audio"]["voice_segments"])
-    L = [f"# {title}", "", headline(m, len(idx["shots"]), n_lines)]
+    L = [
+        f"# {title}",
+        "",
+        verification_line(A["_local"].get("verification")),
+        "",
+        headline(m, len(idx["shots"]), n_lines),
+    ]
     music = A["_local"].get("dropped_as_music") or []
     if music:  # words the agent judged not speech (music_words): the line above rests on that judgment
         ws = idx.get("_words") or []
@@ -264,6 +356,8 @@ def report_md(idx, A, J):
                 L += ["**Keep when remaking.** " + _sentence(f["constraint"]), ""]
         while L and L[-1] == "":
             L.pop()
+    L += spoken_lines_md(A["audio"]["voice_segments"])
+    L += on_screen_md(ents, {v["id"]: v for v in A["audio"]["voice_segments"]})
     if R.get("swappable"):
         L += ["", "## What you can change when remaking", ""] + [f"- {fix_articles(str(x))}" for x in R["swappable"]]
     cj = merge_items(

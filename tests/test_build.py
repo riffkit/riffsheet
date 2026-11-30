@@ -585,6 +585,48 @@ class Ledger(MainClipCase):
         self.assertNotEqual(A["_local"]["checks"], "all passed")
 
 
+class TimedReport(MainClipCase):
+    """riffsheet.md lists every spoken line and every caption cue with its times, and the words of a caption
+    shown a word at a time with the times they are spoken; its first line says whether verification ran."""
+
+    def test_lines_cues_and_word_times(self):
+        r, out = self.build("timed")
+        ok(self, r)
+        md = read(os.path.join(out, "riffsheet.md"))
+        self.assertEqual(
+            md.splitlines()[2],
+            "**Verification.** Did not run: no independent check of the statements was made. The statements below "
+            "are the agent's, checked only by the tool's own checks (Open checks lists what those found).",
+        )
+        self.assertIn("## Spoken lines\n\n- 00:02.30–00:03.40 (voiceover): “hello world”", md)
+        self.assertIn(
+            "## On-screen text\n\n- “HELLO” 00:02.30–00:03.00; “WORLD” 00:03.00–00:03.70 (the caption of a spoken "
+            "line)\n  - each word as spoken (transcript times): HELLO 00:02.30, WORLD 00:03.00",
+            md,
+        )
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        cap = [e for e in A["scene_entities"] if e["kind"] == "subtitle"][0]
+        self.assertEqual(cap["params"]["cue_texts"], ["HELLO", "WORLD"])
+        self.assertEqual(
+            cap["_cues"], [{"text": "HELLO", "time_range": [2.3, 3.0]}, {"text": "WORLD", "time_range": [3.0, 3.7]}]
+        )
+        self.assertEqual(cap["_word_times"], {"word_starts": [0.0, 0.7], "word_span": 1.1})
+        self.assertEqual(A["_local"]["verification"]["state"], "not_run")
+        self.assertEqual(A["format_version"], 2)
+
+    def test_a_caption_whose_words_are_not_spoken_gets_no_word_times(self):
+        def edit(j):
+            j["captions"][0]["read"] = [[self.ids[0], "GO"], [self.ids[1], "NOW"]]
+
+        r, out = self.build("unspoken", edit=edit)
+        ok(self, r)
+        A = json.loads(read(os.path.join(out, "riffsheet.json")))
+        cap = [e for e in A["scene_entities"] if e["kind"] == "subtitle"][0]
+        self.assertNotIn("_word_times", cap)
+        self.assertIn("no word of the caption is a word of vs1's transcript: no word times", cap["_notes"])
+        self.assertNotIn("each word as spoken", read(os.path.join(out, "riffsheet.md")))
+
+
 class PaceAndMessages(MainClipCase):
     """Pace before and after a spelling fix, and the commands and window messages the tool prints."""
 

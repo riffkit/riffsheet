@@ -159,6 +159,35 @@ ANALYSIS_SCHEMA = {
                 "_src": _SRC,
                 "_notes": _NOTES,
                 "_measured_style": {"$ref": "#/$defs/measured_style"},
+                "_cues": {
+                    "type": "array",
+                    "description": "a caption's cues in order: the words of each as read, and its on and off "
+                    "times, measured from the pixels of the text states it reads (absent in files written "
+                    "before riffsheet 0.4.0)",
+                    "items": {
+                        "type": "object",
+                        "required": ["text", "time_range"],
+                        "additionalProperties": False,
+                        "properties": {"text": {"type": "string"}, "time_range": _PAIR},
+                    },
+                },
+                "_word_times": {
+                    "type": "object",
+                    "description": "the caption of a spoken line: each display word (params.text split on "
+                    "whitespace) with the time the transcript says it is spoken, in seconds from the line's "
+                    "start (null: no spoken word matches it), and the line's length",
+                    "required": ["word_starts", "word_span"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "word_starts": {"type": "array", "items": {"type": ["number", "null"]}},
+                        "word_span": _NUM,
+                    },
+                },
+                "_word_by_word": {
+                    "type": "boolean",
+                    "description": "the caption uses a text state inside which its words keep coming in (a "
+                    "reveal the `text` split did not separate)",
+                },
             },
             "additionalProperties": False,
             "allOf": [
@@ -208,6 +237,11 @@ ANALYSIS_SCHEMA = {
                 "outline_color": {"type": "string"},
                 "box_color": {"type": "string"},
                 "cue_max_words": {"type": "integer"},
+                "cue_texts": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "the caption's cues in order, each its words as read: how it splits over time",
+                },
                 "voice_anchor": {"type": "string"},
                 "visual_anchor": {"type": "string"},
                 "highlight_words": {},
@@ -520,6 +554,13 @@ ANALYSIS_SCHEMA = {
                         "additionalProperties": False,
                         "properties": {"id": {"type": "string"}, "why": {"type": "string"}},
                     },
+                },
+                "verification": {
+                    "type": "object",
+                    "description": "an independent check of the statements against their evidence: state "
+                    "not_run (with why) when none was made",
+                    "required": ["state"],
+                    "properties": {"state": {"enum": ["ran", "not_run"]}, "why": {"type": "string"}},
                 },
                 "confirmations": {
                     "type": "array",

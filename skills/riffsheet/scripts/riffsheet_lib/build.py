@@ -1,5 +1,6 @@
 """`build`: the measured sheet, and riffsheet.json + riffsheet.md from a judgment."""
 
+import difflib
 import json
 import os
 import re
@@ -264,6 +265,7 @@ class BuildState:
         self.flashes = [(e["t"], e["kind"]) for e in idx["events"] if e["kind"] in FLASHES]  # no new shot
         self.problems, self.warnings = [], []
         self.vsegs, self.line_facts = [], []
+        self.line_words = {}  # voice segment id -> its transcript words
         self.speaking = "none"
         self.ents, self.ids = [], set()
         self.cap_report = []
@@ -430,6 +432,7 @@ def build_lines(s):
         if seg["mode"] != "no_dialogue" and not seg["speaker"]:
             s.problems.append(f"vs{k}: speaker missing")
         s.vsegs.append(seg)
+        s.line_words[seg["id"]] = ws
         tm = s.idx.get("transcript_meta") or {}
         doubts = [t for t in tm.get("lines", []) if t["i"] in {w["seg"] for w in ws} and speech_doubt(t, tm)]
         doubt = speech_doubt(max(doubts, key=lambda t: t["no_speech_prob"]), tm) if doubts else None
@@ -627,6 +630,8 @@ def build_caption(s, c):
     unc = list(c.get("uncertain") or [])
     sem = s.take_marks(c.get("semantic", ""), tr, f"caption {c['id']}", unc)
     notes += unc
+    if len(chunks) > 1:  # how the caption split into cues over time, each as its words are read
+        params["cue_texts"] = [t for t, _, _ in chunks]
     e = {
         "id": c["id"],
         "kind": "subtitle",
@@ -636,12 +641,50 @@ def build_caption(s, c):
         "params": params,
         "_src": src,
         "_measured_style": sty,
+        "_cues": [{"text": t, "time_range": [round(a, 3), round(b, 3)]} for t, a, b in chunks],
     }
+    if moving:
+        e["_word_by_word"] = True  # a state the `text` split did not separate: the words come in inside it
+    wt = spoken_word_times(s, params)
+    if wt:
+        e["_word_times"] = wt
+    elif params.get("voice_anchor") in s.line_words:
+        notes.append(f"no word of the caption is a word of {params['voice_anchor']}'s transcript: no word times")
     if notes:
         e["_notes"] = notes
     e["_region"] = c["region"]
     e["_trim"] = trim
     s.add(e)
+
+
+def _plain_word(w):
+    return "".join(ch for ch in w.casefold() if ch.isalnum())
+
+
+def spoken_word_times(s, params):
+    """When the caption is the caption of a spoken line: each of its display words (its text split on
+    whitespace) with the time the line's transcript says it is spoken, as `word_starts` (seconds from the
+    line's start; null for a display word that matches no spoken word) and `word_span` (the line's length).
+    Display words and transcript words are matched in order, letters and digits compared without case; a
+    caption whose words the transcript does not hold gets none."""
+    ws = s.line_words.get(params.get("voice_anchor"))
+    if not ws:
+        return None
+    shown = params["text"].split()
+    a = [_plain_word(x) for x in shown]
+    b = [_plain_word(w["word"]) for w in ws]
+    hit = [None] * len(shown)
+    for blk in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
+        for k in range(blk.size):
+            if a[blk.a + k]:
+                hit[blk.a + k] = ws[blk.b + k]
+    if not any(hit):
+        return None
+    t0, t1 = ws[0]["start"], ws[-1]["end"]
+    return {
+        "word_starts": [None if w is None else round(w["start"] - t0, 3) for w in hit],
+        "word_span": round(t1 - t0, 3),
+    }
 
 
 SIBLING_KEYS = ("position_y_ratio", "approximate_size", "color", "outline_color", "box_color")
@@ -1379,8 +1422,18 @@ def analysis_of(s, d, out_dir):
             ),
             "sources": s.src.marks,
             "skips": s.skips,
+            "verification": {"state": "not_run", "why": "no independent check of the statements was made"},
         },
     }
+
+
+def apply_verification(s, analysis, verified_dir):
+    """Merge an independent check of the statements (`build --verified V`) into the analysis: where its results
+    go, in `_local.verification` (riffsheet.md's first line under the title says what it holds) and the open
+    checks. Without one, nothing changes: `_local.verification` says it did not run."""
+    if not verified_dir:
+        return analysis
+    return analysis
 
 
 def write_outputs(s, analysis, out_dir):
@@ -1534,7 +1587,8 @@ def cmd_build(a):
     os.makedirs(out_dir, exist_ok=True)
     for stage in STAGES:
         stage(s)
-    write_outputs(s, analysis_of(s, d, out_dir), out_dir)
+    analysis = apply_verification(s, analysis_of(s, d, out_dir), getattr(a, "verified", None))
+    write_outputs(s, analysis, out_dir)
     print_report(s)
     if s.unheard or s.src.unheard:
         sys.exit(EXIT_REFUSED)
