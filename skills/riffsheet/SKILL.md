@@ -5,7 +5,7 @@ description: "Analyze a short video shot by shot on this machine and write a rif
 
 # riffsheet
 
-You cannot watch a video; you can read stills, text and numbers. This skill gives you a local tool that measures a video (cuts, stillness, captions and graphics and how they move, the camera's framing at each cut and its moves, loudness and the sound under the voice, word timing) and lays out the pictures you ask for. You recognize and judge, by the tool's views or your own means, and mark what each checkable statement rests on. The tool checks every mark it can against its measurements, lists the measured items you have not accounted for, and gathers the evidence an independent verifier checks the rest against. Then it writes the riffsheet.
+You cannot watch a video; you can read stills, text and numbers. This skill gives you a local tool that measures a video (cuts, stillness, captions and graphics and how they move, the camera's framing at each cut and its moves, loudness and the sound under the voice, word timing) and lays out the pictures you ask for. You recognize and judge, by the tool's views or your own means, and mark what each checkable statement rests on. The tool checks every mark it can against its measurements (a measured number against the values of its own kind), lists the measured items you have not accounted for, and gathers the evidence an independent verifier checks the words of each statement against, a measured one's against what was measured. Then it writes the riffsheet.
 
 Output, in the folder `build --out` names (without `--out`, in `out/` inside the scan folder):
 - `riffsheet.md`: the account a person reads, beat by beat, with what was verified on its first line.
