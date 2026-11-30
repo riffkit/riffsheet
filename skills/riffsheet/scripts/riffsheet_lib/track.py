@@ -486,9 +486,9 @@ def fit(img, w, h, P, lv, state, iters=FIT_ITERS, tlv=None, skip=None):
         E = [(v - bias) * inv - p[2] for p, v in V]
         mad = sorted(abs(e) for e in E)[n // 2]
         kh = 1.345 * max(SIGMA_FLOOR, 1.4826 * mad)
-        H = [0.0] * 10
+        h0 = h1 = h2 = h3 = h4 = h5 = h6 = h7 = h8 = h9 = 0.0
         g0 = g1 = g2 = g3 = 0.0
-        for (p, _), e in zip(V, E):
+        for (p, _), e in zip(V, E):  # the ten sums written out: a loop over them is most of the fit's time
             ae = abs(e)
             wt = 1.0 if ae <= kh else kh / ae
             we = wt * e
@@ -496,9 +496,17 @@ def fit(img, w, h, P, lv, state, iters=FIT_ITERS, tlv=None, skip=None):
             g1 += p[4] * we
             g2 += p[5] * we
             g3 += p[6] * we
-            for j in range(10):
-                H[j] += wt * p[7 + j]
-        d = _solve4(H, (g0, g1, g2, g3))
+            h0 += wt * p[7]
+            h1 += wt * p[8]
+            h2 += wt * p[9]
+            h3 += wt * p[10]
+            h4 += wt * p[11]
+            h5 += wt * p[12]
+            h6 += wt * p[13]
+            h7 += wt * p[14]
+            h8 += wt * p[15]
+            h9 += wt * p[16]
+        d = _solve4([h0, h1, h2, h3, h4, h5, h6, h7, h8, h9], (g0, g1, g2, g3))
         if d is None or (1.0 + d[0]) ** 2 + d[1] ** 2 < 1e-6:
             last = True
             continue

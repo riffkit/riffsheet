@@ -169,29 +169,46 @@ def block_of(x, y, w, h):
     return min(bx - 1, int(x * bx // w)) + bx * min(by - 1, int(y * by // h))
 
 
+_GRIDS = {}  # (sizes, anchor, step) -> the grid spread_points samples: the same for every frame of those sizes
+
+
+def _grid(sizes, anchor, step):
+    """The grid of spread_points: each point's offset from the anchor, block, index at level 0, and for each level
+    above, where it samples (index, row length, the bilinear weights)."""
+    key = (tuple(sizes), anchor, step)
+    if key not in _GRIDS:
+        w, h = sizes[0]
+        grid = []
+        for y in range(step // 2, h - 1, step):
+            for x in range(step // 2, w - 1, step):
+                at = []
+                for lv in range(1, len(sizes)):
+                    lw, lh = sizes[lv]
+                    qx = min(lw - 1.0001, max(0.0, T.to_level(x, lv)))
+                    qy = min(lh - 1.0001, max(0.0, T.to_level(y, lv)))
+                    xi, yi = int(qx), int(qy)
+                    at.append((yi * lw + xi, lw, qx - xi, qy - yi))
+                grid.append((x - anchor[0], y - anchor[1], block_of(x, y, w, h), y * w + x, at))
+        _GRIDS[key] = grid
+    return _GRIDS[key]
+
+
 def spread_points(imgs, sizes, anchor, step, skip=None):
     """Pixels of level 0 on a grid `step` apart (edges or not): offset from the anchor, block, and the picture's
     value there at each level given (a picture shown smaller is compared with its own softer level, as
     track.measure does)."""
-    w, h = sizes[0]
     pts = []
-    for y in range(step // 2, h - 1, step):
-        for x in range(step // 2, w - 1, step):
-            if skip is not None and skip[y * w + x]:
-                continue
-            vals = [imgs[0][y * w + x]]
-            for lv in range(1, len(imgs)):
-                lw, lh = sizes[lv]
-                qx = min(lw - 1.0001, max(0.0, T.to_level(x, lv)))
-                qy = min(lh - 1.0001, max(0.0, T.to_level(y, lv)))
-                xi, yi = int(qx), int(qy)
-                fx, fy = qx - xi, qy - yi
-                k = yi * lw + xi
-                im = imgs[lv]
-                top = im[k] + (im[k + 1] - im[k]) * fx
-                bot = im[k + lw] + (im[k + lw + 1] - im[k + lw]) * fx
-                vals.append(top + (bot - top) * fy)
-            pts.append((x - anchor[0], y - anchor[1], block_of(x, y, w, h)) + tuple(vals))
+    img0 = imgs[0]
+    for px, py, b, k0, at in _grid(sizes[: len(imgs)], anchor, step):
+        if skip is not None and skip[k0]:
+            continue
+        vals = [img0[k0]]
+        for lv, (k, lw, fx, fy) in enumerate(at, 1):
+            im = imgs[lv]
+            top = im[k] + (im[k + 1] - im[k]) * fx
+            bot = im[k + lw] + (im[k + lw + 1] - im[k + lw]) * fx
+            vals.append(top + (bot - top) * fy)
+        pts.append((px, py, b) + tuple(vals))
     return pts
 
 
@@ -237,10 +254,30 @@ def block_sims(img, w, h, PH, state, skip=None):
     """The similarity, block by block (the blocks with detail), of the reference's pixels PH to the frame `img`
     (level 0) where a fit (state at level 0) places them."""
     acc = {}
-    for X, Y, b, e in _placed(PH, state):
-        v = _sample(img, w, h, X, Y, skip)
-        if v is None:
+    s, r, x0, y0 = state
+    c, sn = s * math.cos(r), s * math.sin(r)
+    nlev = len(PH[0]) - 3 if PH else 1
+    blur = min(nlev - 1.0, max(0.0, math.log2(1.0 / s))) if s > 0 else 0.0
+    lo = int(blur)
+    hi = min(nlev - 1, lo + 1)
+    t = blur - lo
+    xmax, ymax = w - 1.0001, h - 1.0001
+    for p in PH:  # _placed and _sample written out: this loop runs for every point of every frame
+        X = c * p[0] - sn * p[1] + x0
+        Y = sn * p[0] + c * p[1] + y0
+        if not (0.0 <= X < xmax and 0.0 <= Y < ymax):
             continue
+        xi, yi = int(X), int(Y)
+        k = yi * w + xi
+        if skip is not None and skip[k]:
+            continue
+        fx, fy = X - xi, Y - yi
+        a = img[k]
+        top = a + (img[k + 1] - a) * fx
+        bb = img[k + w]
+        v = top + (bb + (img[k + w + 1] - bb) * fx - top) * fy
+        b = p[2]
+        e = p[3 + lo] + (p[3 + hi] - p[3 + lo]) * t if hi != lo else p[3 + lo]
         q = acc.get(b)
         if q is None:
             q = acc[b] = [0, 0.0, 0.0, 0.0, 0.0, 0.0]
