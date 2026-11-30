@@ -204,6 +204,19 @@ def frames(g, key="shift"):
 class TrackTimes(unittest.TestCase):
     """When a `track` record has its target on screen: from the absent stretches around what it saw."""
 
+    def test_a_run_named_motion_or_track(self):
+        """A reading file names the run that measured an entrance as a judgment does, `motion`, or `track`."""
+        import tempfile
+
+        d = tempfile.mkdtemp(prefix="riffsheet-compare-")
+        os.makedirs(os.path.join(d, "look"))
+        with open(os.path.join(d, "look", "t.json"), "w", encoding="utf-8") as f:
+            json.dump(track_doc("t", [("absent", 0, 9), ("enter", 10, 16), ("hold", 16, 30)], enter=ENTER), f)
+        got = compare.track_entrance(d, {"motion": "t"}, "test")
+        self.assertEqual(got["enter_dur"], ENTER["enter_dur"])
+        self.assertEqual(compare.track_entrance(d, {"track": "t"}, "test"), got)
+        self.assertIsNone(compare.track_entrance(d, {}, "test"))
+
     def span(self, segments, unresolved=()):
         return compare.track_span(track_doc("t", segments, unresolved=unresolved), "t", "test")
 
@@ -360,7 +373,7 @@ class Compare(unittest.TestCase):
         read = reading(self.moved, MOVED, "entering")
         with open(read, encoding="utf-8") as f:
             doc = json.load(f)
-        doc["captions"][0]["track"] = "caption_track"
+        doc["captions"][0]["motion"] = "caption_track"  # named as a judgment names it (`track` is read too)
         doc["graphics"] = [{"region": "block_track"}]
         with open(read, "w", encoding="utf-8") as f:
             json.dump(doc, f)

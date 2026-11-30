@@ -4,10 +4,11 @@ accounts for each item.
 
 An item is accounted for when a source mark cites its id, when the judgment lists it under `skip` with a
 reason, or when the judgment's own structure uses it by its measurement: a caption or graphic that reads a
-text state, a graphic on an element's region, a spoken line (or words set aside as not speech) holding a
-transcriber's line's words, a segment boundary on a picture change, a picture change or loudness event named
-by its time (mm:ss.s) in the segment that holds it, a split layout matched by a split video_format or a split
-graphic. Nothing here reads what the agent's words say."""
+text state, a graphic on an element's region, a caption or graphic whose params take a `track` run's entrance
+(`motion`), a spoken line (or words set aside as not speech) holding a transcriber's line's words, a segment
+boundary on a picture change, a picture change or loudness event named by its time (mm:ss.s) in the segment that
+holds it, a split layout matched by a split video_format or a split graphic. Nothing here reads what the agent's
+words say."""
 
 import os
 import re
@@ -347,6 +348,8 @@ def structural(s, items):
     for i, w in enumerate(s.words):
         if i in used and w.get("seg") is not None:
             say(f"line:L{w['seg']}", used[i])
+    for iid, who in (getattr(s, "motion_used", None) or {}).items():
+        say(iid, who)
     bounds = [p["window"][0] for p in s.psegs[1:]]
     vf = J.get("video_format") or "single_shot"
     for it in items:

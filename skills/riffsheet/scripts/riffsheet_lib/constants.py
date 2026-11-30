@@ -76,3 +76,7 @@ FORMULA_KEYS = (
     "linguistic_craft",
 )
 DESCENDERS = set("gjpqy,;")
+# a caption's or graphic's entrance, as `track` measures it (its record's `enter`) and riffsheet.json params carry
+# it: all six or none, and a caption's also its enter_style (pop, fade or rise)
+ENTER_KEYS = ("enter_dx", "enter_dy", "enter_scale", "enter_opacity", "enter_dur", "enter_ease")
+ENTER_STYLES = ("pop", "fade", "rise")

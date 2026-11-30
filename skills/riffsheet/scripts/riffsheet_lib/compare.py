@@ -24,6 +24,7 @@ import statistics
 
 from . import VERSION
 from .audio import NEAREST_S, RISES, SOUND_WORDS, onsets
+from .constants import ENTER_KEYS
 from .picture import FLASHES
 from .util import die, fmt_t, private, private_doc, read_json, write_json
 
@@ -35,8 +36,6 @@ SAME_T = 1e-3  # times are written to the millisecond: two this close are one fr
 TEXT_MAX = 30  # caption words longer than this are shortened in the printed table (compare.json has them all)
 SHOT_KINDS = ("cut", "fade", "dissolve")
 GROUPS = ("cuts", "shots", "flashes", "captions", "graphics")
-# a caption's or graphic's entrance, as riffsheet.json params and a `track` record's `enter` write it: all or none
-ENTER_KEYS = ("enter_dx", "enter_dy", "enter_scale", "enter_opacity", "enter_dur", "enter_ease")
 ON_IN_WORDS = {
     "both": "both on one",
     "original only": "only the original's on one",
@@ -239,8 +238,9 @@ def track_span(rec, name, what):
 
 
 def track_entrance(d, item, what):
-    """The entrance a `track` run named by a reading-file item measured (None: not named), or why there is none."""
-    name = item.get("track")
+    """The entrance a `track` run named by a reading-file item measured (None: not named), or why there is none. The
+    run is named `"motion": "NAME"`, as a judgment names it (or `"track": "NAME"`)."""
+    name = item.get("motion", item.get("track"))
     if name is None:
         return None
     rec = region_record(d, name, what, track=True)
@@ -341,7 +341,7 @@ def remake_graphic(d, g, k, dur, notes):
     rec = region_record(d, g["region"], what)
     if rec.get("kind") == "track":
         span = track_span(rec, g["region"], what)
-        enter = track_entrance(d, g, what) if "track" in g else entrance(rec.get("enter"))
+        enter = track_entrance(d, g, what) if "motion" in g or "track" in g else entrance(rec.get("enter"))
         enter = enter or {"why": f"the `track` run {g['region']} measured no entrance"}
     else:
         if not rec["states"]:

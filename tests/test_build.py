@@ -13,7 +13,9 @@ from tests.clips import CLIPS, TOOL, MainClipCase, cs, index, judgment, ok, read
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib  # noqa: E402
 import riffsheet_lib.build  # noqa: E402
+import riffsheet_lib.compare  # noqa: E402
 import riffsheet_lib.details  # noqa: E402
+import riffsheet_lib.ledger  # noqa: E402
 import riffsheet_lib.report  # noqa: E402
 import riffsheet_lib.scandir  # noqa: E402
 import riffsheet_lib.schema  # noqa: E402
@@ -330,6 +332,120 @@ class Build(unittest.TestCase):
         r = cs("build", self.d, "--judgment", p, "--out", out)
         refused(self, r, "does not fit the format", "description")
         self.assertFalse(os.path.exists(os.path.join(out, "riffsheet.json")))
+
+
+def track_doc(name, enter_at, enter=None, exit_=None):
+    """A `track` record in the shape `track` writes one: absent, an entrance from `enter_at` over 6 frames, then held
+    (and, with `exit_`, an exit), with the entrance keys `enter` (and `exit_`)."""
+    a = enter_at
+    segs = [
+        {"kind": "absent", "from": round(a - 0.2, 3), "to": round(a - 1 / 30, 3), "frames": 6},
+        {"kind": "enter", "from": a, "to": round(a + 0.2, 3), "frames": 6, "id": f"move:{name}:1"},
+        {"kind": "hold", "from": round(a + 0.2, 3), "to": round(a + 0.6, 3), "frames": 12},
+    ]
+    if exit_:
+        segs.append(
+            {"kind": "exit", "from": round(a + 0.6, 3), "to": round(a + 0.7, 3), "frames": 3, "id": f"move:{name}:2"}
+        )
+    rec = {"kind": "track", "name": name, "segments": segs, "unresolved": []}
+    if enter:
+        rec["enter"] = enter
+    if exit_:
+        rec["exit"] = exit_
+    return rec
+
+
+ENTER = {"enter_style": "pop", "enter_dx": 0.0, "enter_dy": 0.05, "enter_scale": 0.6, "enter_opacity": 1.0,
+         "enter_dur": 0.2, "enter_ease": [0.3, 0.0, 0.2, 1.0]}  # fmt: skip
+EXIT = {"exit_style": "fade", "exit_dx": 0.0, "exit_dy": 0.0, "exit_scale": 1.0, "exit_opacity": 0.1, "exit_dur": 0.1,
+        "exit_ease": [0.0, 0.0, 1.0, 1.0]}  # fmt: skip
+
+
+class Motion(unittest.TestCase):
+    """A caption or graphic names the `track` run that measured how it comes in (`"motion": "NAME"`): `build` writes
+    the entrance into its params, the keys `compare` reads, and the rest of the run into `_local.motion`."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.d = os.path.join(clips.WORK, "scan motion")
+        for args in (
+            ("scan", CLIPS["main"], "--out", cls.d, "--transcript", CLIPS["main_transcript"]),
+            ("text", cls.d, "--box", "0.05,0.75,0.95,0.88", "--name", "cap"),
+            ("element", cls.d, "--box", "0.05,0.10,0.45,0.32", "--at", "5.0", "--name", "red"),
+        ):
+            r = cs(*args)
+            if r.returncode:
+                raise RuntimeError(r.stderr)
+        cls.ids = clips.caption_ids(cls.d)
+        runs = {
+            "cap_in": track_doc("cap_in", 2.3, ENTER, EXIT),  # the caption comes on at 2.3 s
+            "red_in": track_doc("red_in", 4.5, dict(ENTER, enter_style="rise")),
+            "red_early": track_doc("red_early", 1.0, ENTER),  # an entrance where the block does not come on
+            "red_none": track_doc("red_none", 4.5),  # measured no entrance
+        }
+        items = []
+        for name, rec in runs.items():
+            with open(os.path.join(cls.d, "look", name + ".json"), "w", encoding="utf-8") as f:
+                json.dump(rec, f)
+            for g in rec["segments"]:
+                if g.get("id"):
+                    items.append(
+                        riffsheet_lib.ledger.item(g["id"], "move", (g["from"], g["to"]), f"{name}: {g['kind']}")
+                    )
+        riffsheet_lib.ledger.add(cls.d, items)
+
+    def build(self, name, cap=None, red=None, skip=()):
+        j = judgment("Bars stand still.", *self.ids)
+        if cap:
+            j["captions"][0]["motion"] = cap
+        if red:
+            j["graphics"][0]["motion"] = red
+        why = "not this test's point"
+        j["skip"] = [{"id": i, "why": why} for i in ("state:cap:T1-T99", "sound:1-99", "camera:S1-99", *skip)]
+        p = os.path.join(clips.WORK, f"j motion {name}.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(j, f)
+        out = os.path.join(clips.WORK, f"build motion {name}")
+        r = cs("build", self.d, "--judgment", p, "--out", out)
+        ok(self, r)
+        return r, json.loads(read(os.path.join(out, "riffsheet.json")))
+
+    def test_the_entrance_goes_into_the_params(self):
+        others = ["move:red_early:1", "move:red_none:1", "move:cap_in:2", "move:red_in:1"]
+        r, A = self.build("in", cap="cap_in", skip=others)
+        cap = next(e for e in A["scene_entities"] if e["id"] == "caption_vs1")
+        keys = ("enter_style", "enter_dx", "enter_dy", "enter_scale", "enter_opacity", "enter_dur", "enter_ease")
+        self.assertEqual({k: cap["params"][k] for k in keys}, ENTER)
+        self.assertEqual({cap["_src"]["params." + k] for k in keys}, {"measured"})
+        motion = A["_local"]["motion"]
+        self.assertEqual(motion[0]["track"], "cap_in")
+        self.assertEqual(motion[0]["exit"], EXIT)  # the exit stays local
+        self.assertNotIn("exit_dur", cap["params"])
+        # the entrance's ledger item is accounted for by the caption that takes it
+        led = {it["id"]: it for it in A["_local"]["ledger"]["items"]}
+        self.assertEqual(
+            led["move:cap_in:1"]["accounted_by"], ["caption caption_vs1 takes its entrance (motion cap_in)"]
+        )
+        self.assertIn("CHECKS: all passed", r.stdout)
+        # a graphic takes the six keys, without a style
+        r, A = self.build("graphic", red="red_in", skip=others[:3] + ["move:cap_in:1"])
+        red = next(e for e in A["scene_entities"] if e["id"] == "red_box")
+        self.assertNotIn("enter_style", red["params"])
+        self.assertEqual(red["params"]["enter_scale"], 0.6)
+        self.assertIn("CHECKS: all passed", r.stdout)
+        # compare reads both, as the original's entrances
+        caps, grs = riffsheet_lib.compare.original_items(A)
+        self.assertEqual(grs[0]["enter"]["enter_dur"], 0.2)
+
+    def test_an_entrance_elsewhere_or_none_is_said(self):
+        r, A = self.build("early", red="red_early")
+        self.assertIn("graphic red_box: the `track` run red_early measured an entrance at 1.000-1.200 s", r.stdout)
+        red = next(e for e in A["scene_entities"] if e["id"] == "red_box")
+        self.assertNotIn("enter_dur", red["params"])
+        r, A = self.build("none", red="red_none")
+        self.assertEqual(A["_local"]["motion"][0]["enter_why"], "the entrance was not measured")
+        r, A = self.build("missing", red="no_such_run")
+        self.assertIn("graphic red_box: motion 'no_such_run' is no `track` run of this scan folder", r.stdout)
 
 
 class BuildChecks(unittest.TestCase):

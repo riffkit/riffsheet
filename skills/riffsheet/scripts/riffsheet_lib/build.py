@@ -12,6 +12,8 @@ from .capabilities import sound_line, stage_lines, stages_of, untested_lines
 from .constants import (
     CLOSING_QUOTES,
     DESCENDERS,
+    ENTER_KEYS,
+    ENTER_STYLES,
     EXIT_REFUSED,
     FORMULA_KEYS,
     LINE_PAUSE_S,
@@ -128,6 +130,14 @@ class Judgment:
         if not os.path.exists(p):
             die(f"text region '{tag}' not found (expected look/{tag}.json from the `text` command)")
         return read_json(p, "region file")
+
+    def track_run(self, name):
+        """A `track` run's record by its name (look/NAME.json), or None when there is no such run."""
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+            return None
+        p = os.path.join(self.d, "look", name + ".json")
+        rec = read_json(p, "track record") if os.path.exists(p) else None
+        return rec if isinstance(rec, dict) and rec.get("kind") == "track" else None
 
     def states(self, reg, spec, what):
         """'T3' or 'T3-T7' -> list of state dicts from a text-region file."""
@@ -277,6 +287,8 @@ class BuildState:
         self.slots = []
         self.meta = None
         self.own_means, self.tool_gaps = [], []
+        self.motion = []  # each caption's and graphic's `track` run: what went into its params, and the rest
+        self.motion_used = {}  # the ledger id of each entrance taken into params -> who took it
         self.heard, self.unheard = [], []  # unheard: statements given as heard without a passed hearing check
         self.hearing = self.hearing_now()
         # the ledger: what the analysis has to account for (coverage.py), and the source marks (sources.py)
@@ -661,9 +673,73 @@ def build_caption(s, c):
         notes.append(f"no word of the caption is a word of {params['voice_anchor']}'s transcript: no word times")
     if notes:
         e["_notes"] = notes
+    take_motion(s, c, e)
     e["_region"] = c["region"]
     e["_trim"] = trim
     s.add(e)
+
+
+def entrance_keys(enter, caption):
+    """A `track` record's measured entrance as a caption's or graphic's params: the six keys, all or none (a caption
+    also takes enter_style), or None when the record holds no whole entrance."""
+    if not isinstance(enter, dict):
+        return None
+    nums = [enter.get(k) for k in ENTER_KEYS[:5]]
+    ease = enter.get("enter_ease")
+    if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in nums + list(ease or [])):
+        return None
+    if not (isinstance(ease, list) and len(ease) == 4):
+        return None
+    out = {k: enter[k] for k in ENTER_KEYS}
+    if caption and enter.get("enter_style") in ENTER_STYLES:
+        out = {"enter_style": enter["enter_style"], **out}
+    return out
+
+
+def take_motion(s, x, e):
+    """A caption's or graphic's `"motion": "NAME"`: the `track` run that measured how it moves. When the run
+    measured an entrance that lies at the start of the entity's time, its keys go into the params (ENTER_KEYS, and
+    enter_style for a caption), tagged measured; the run's exit and its unresolved stretches go to `_local.motion`,
+    as does why no entrance was taken."""
+    name = x.get("motion")
+    if name is None:
+        return
+    what = f"{'caption' if e['kind'] == 'subtitle' else 'graphic'} {e['id']}"
+    rec = s.jj.track_run(name)
+    if rec is None:
+        s.problems.append(f"{what}: motion '{name}' is no `track` run of this scan folder (look/{name}.json)")
+        return
+    out = {"id": e["id"], "track": name}
+    seg = next((g for g in rec.get("segments") or [] if g.get("kind") == "enter"), None)
+    keys = entrance_keys(rec.get("enter"), e["kind"] == "subtitle")
+    a = e["time_range"][0]
+    if keys and seg and not (a - EDGE_TOL_S - keys["enter_dur"] <= seg["from"] <= a + EDGE_TOL_S + keys["enter_dur"]):
+        s.problems.append(
+            f"{what}: the `track` run {name} measured an entrance at {fmt_t(seg['from'])}-{fmt_t(seg['to'])} s, "
+            f"not where the {what.split()[0]} comes on ({fmt_t(a)} s): give the run over its own entrance"
+        )
+        keys = None
+        out["enter_why"] = "the run's entrance is not where it comes on"
+    elif keys:
+        e["params"].update(keys)
+        src = e.setdefault("_src", {})
+        for k in keys:
+            src["params." + k] = "measured"
+        if seg and seg.get("id"):
+            s.motion_used[seg["id"]] = f"{what} takes its entrance (motion {name})"
+        out["enter"] = "in params" + (f" (from {seg['id']})" if seg and seg.get("id") else "")
+    else:
+        why = [
+            u["why"] for u in rec.get("unresolved") or [] if seg and u["from"] <= seg["to"] and seg["from"] <= u["to"]
+        ]
+        out["enter_why"] = (
+            "; ".join(why) if why else "the run measured no entrance" if not seg else "the entrance was not measured"
+        )
+    if rec.get("exit"):
+        out["exit"] = rec["exit"]
+    if rec.get("unresolved"):
+        out["unresolved"] = rec["unresolved"]
+    s.motion.append(out)
 
 
 def _plain_word(w):
@@ -827,6 +903,7 @@ def build_graphics(s):
             e["_src"] = src
         if unc:
             e["_notes"] = unc
+        take_motion(s, g, e)
         s.add(e)
 
 
@@ -1458,6 +1535,7 @@ def analysis_of(s, d, out_dir):
             "cannot_judge_locally": J.get("cannot_judge", []),
             "tool_gaps": s.tool_gaps,
             "own_means": s.own_means,
+            **({"motion": s.motion} if s.motion else {}),
             "followups": [
                 {k: f.get(k) for k in ("cmd", "json", "window", "box", "frames")} for f in idx.get("followups", [])
             ],

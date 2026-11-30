@@ -23,6 +23,25 @@ _SRC = {
     "additionalProperties": {"enum": ["measured", "seen", "heard", "inferred", "cannot_judge_locally", "default"]},
 }
 _NOTES = {"type": "array", "description": "free notes: corrections, uncertainties, why a value is missing"}
+# a caption's or graphic's entrance, measured by the `track` run its judgment names (`motion`): all six or none
+_ENTER = {
+    "enter_dx": {
+        "type": "number",
+        "description": "the entrance's first frame against where it holds, as a share of the frame's width (right "
+        "positive)",
+    },
+    "enter_dy": {"type": "number", "description": "the same as a share of the frame's height (down positive)"},
+    "enter_scale": {"type": "number", "description": "its size at the first frame against its held size"},
+    "enter_opacity": {"type": "number", "description": "its opacity at the first frame against its held opacity"},
+    "enter_dur": {"type": "number", "description": "seconds from its first frame to the first held one"},
+    "enter_ease": {
+        "type": "array",
+        "items": _NUM,
+        "minItems": 4,
+        "maxItems": 4,
+        "description": "the CSS cubic-bezier [x1, y1, x2, y2] of the entrance; [0, 0, 1, 1] under 4 frames",
+    },
+}
 _SOUND = {
     "type": "object",
     "required": ["type", "t", "dt", "db"],
@@ -246,6 +265,12 @@ ANALYSIS_SCHEMA = {
                 "visual_anchor": {"type": "string"},
                 "highlight_words": {},
                 "highlight_color": {"type": "string"},
+                "enter_style": {
+                    "enum": ["pop", "fade", "rise"],
+                    "description": "how it comes in, by what changes most at its entrance: its size (pop), its "
+                    "opacity (fade) or its place (rise); with the six enter_* keys",
+                },
+                **_ENTER,
             },
         },
         "graphic_params": {
@@ -260,6 +285,7 @@ ANALYSIS_SCHEMA = {
                 "width_ratio": _NUM,
                 "height_ratio": _NUM,
                 "split": {"type": "boolean"},
+                **_ENTER,
             },
         },
         "measured_style": {
@@ -485,6 +511,26 @@ ANALYSIS_SCHEMA = {
                     "items not accounted for, statements the verifier refuted, then each check that did not run "
                     "(beginning `Did not run: `, with why); all passed only when every check ran and none failed",
                     "anyOf": [{"const": "all passed"}, _STRS],
+                },
+                "motion": {
+                    "type": "array",
+                    "description": "tool-written: each caption and graphic that names the `track` run measuring "
+                    "how it moves (`motion` in the judgment): whether its entrance went into its params (enter, or "
+                    "enter_why), the run's exit (exit_* keys) and its unresolved stretches (absent when none names "
+                    "one)",
+                    "items": {
+                        "type": "object",
+                        "required": ["id", "track"],
+                        "additionalProperties": False,
+                        "properties": {
+                            "id": {"type": "string"},
+                            "track": {"type": "string"},
+                            "enter": {"type": "string"},
+                            "enter_why": {"type": "string"},
+                            "exit": {"type": "object"},
+                            "unresolved": {"type": "array"},
+                        },
+                    },
                 },
                 "check_counts": {
                     "type": "object",
