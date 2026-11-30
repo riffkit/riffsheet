@@ -10,6 +10,9 @@ says whether they are here and what getting them costs.
   scan   VIDEO --out DIR [--transcript T.json]   everything up front (run first)
   text   DIR --box x0,y0,x1,y1 [--from S --to E] each distinct state of a region, once, with on/off times
   element DIR --box ROUGH --at T                 measured box and on/off times of a drawn element or pane
+  track  DIR --from S --to E [--box ...] [--ref T]
+                                                 a region (or the whole frame) frame by frame: place, size,
+                                                 turn and opacity; its entrance, holds, moves and exit
   zoom   DIR --at T [--at T ...] [--box ...]     sharp, large view of moments / a region
   frames DIR --from S --to E [--box ...] [--every K]   every real frame of a window, tiled
   mouth  DIR --box ... (--words A-B | --line N | --from S --to E)
@@ -40,6 +43,7 @@ from .hearing import cmd_hear_check, cmd_listen
 from .scan import cmd_scan
 from .scandir import remove_scratch
 from .text import cmd_text
+from .track import cmd_track
 from .transcript import TRANSCRIBE_MODEL, cmd_transcribe
 from .util import die, set_entry
 from .views import cmd_color, cmd_zoom, dense
@@ -96,6 +100,14 @@ def main(argv=None, entry=None):
     p.add_argument("--at", type=float, required=True, help="a moment when it is on screen")
     p.add_argument("--name")
     p.set_defaults(fn=cmd_element)
+    p = sub.add_parser("track", help="a region or the whole frame frame by frame: place, size, turn, opacity")
+    p.add_argument("dir")
+    p.add_argument("--box", help="the region, as fractions; omit to follow the whole frame (a camera move)")
+    p.add_argument("--from", dest="start", type=float, required=True)
+    p.add_argument("--to", dest="end", type=float, required=True)
+    p.add_argument("--ref", type=float, help="a moment the region holds fully on (default: the longest hold)")
+    p.add_argument("--name")
+    p.set_defaults(fn=cmd_track)
     p = sub.add_parser("zoom", help="large sharp view of moments (optionally a region)")
     p.add_argument("dir")
     p.add_argument("--at", type=float, action="append")
