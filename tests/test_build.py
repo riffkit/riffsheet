@@ -120,7 +120,8 @@ class Build(unittest.TestCase):
             x.pop("followups", None)
         self.assertEqual(a, b)
         base = [it["id"] for it in json.loads(read(os.path.join(d2, "ledger.json")))]
-        self.assertEqual(base, ["cut:1", "cut:2", "line:L0"] + [f"sound:{k}" for k in range(1, 6)])
+        cams = [f"camera:S{k}" for k in range(1, 4)]
+        self.assertEqual(base, ["cut:1", "cut:2", "line:L0"] + cams + [f"sound:{k}" for k in range(1, 6)])
         here = [it["id"] for it in json.loads(read(os.path.join(self.d, "ledger.json")))]
         self.assertEqual(here[: len(base)], base)  # what the follow-up commands added comes after
         for root, _, files in os.walk(d2):
@@ -520,10 +521,12 @@ class Ledger(MainClipCase):
             states = json.loads(read(os.path.join(d, "look", "cap.json")))["states"]
             return [f"state:cap:{st['id']}" for st in states if not st.get("empty")]
 
-        base = ["cut:1", "cut:2", "line:L0"] + [f"sound:{k}" for k in range(1, 6)]  # sound: a pause or words each
+        cams = [f"camera:S{k}" for k in range(1, 4)]  # camera: one a shot
+        sounds = [f"sound:{k}" for k in range(1, 6)]  # sound: a pause or words each
+        base = ["cut:1", "cut:2", "line:L0"] + cams + sounds
         self.assertEqual(ids(), base)
         self.assertIn(
-            "LEDGER (ledger.json): 8 measured item(s) the analysis accounts for (2 cut, 1 line, 5 sound)",
+            "LEDGER (ledger.json): 11 measured item(s) the analysis accounts for (2 cut, 1 line, 3 camera, 5 sound)",
             read(os.path.join(d, "summary.txt")),
         )
         ok(self, cs("text", d, "--box", "0.05,0.75,0.95,0.88", "--name", "cap"))

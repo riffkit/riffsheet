@@ -13,6 +13,7 @@ import os
 import re
 import statistics
 
+from .camera import camera_values, camera_words, framing_values, framing_words
 from .picture import FLASHES
 from .transcript import join_words
 from .util import mmss, read_json
@@ -24,8 +25,11 @@ CHANGE_KINDS = ("cut", "fade", "dissolve") + FLASHES  # picture changes: each ki
 POINT_KINDS = CHANGE_KINDS + ("loud",)  # items at a moment: a segment naming the moment accounts for them
 
 
-def _item(id_, kind, a, b, summary):
-    return {"id": id_, "kind": kind, "time": [round(float(a), 3), round(float(b), 3)], "summary": summary}
+def _item(id_, kind, a, b, summary, values=None):
+    out = {"id": id_, "kind": kind, "time": [round(float(a), 3), round(float(b), 3)], "summary": summary}
+    if values:
+        out["values"] = values
+    return out
 
 
 def change_kind(e):
@@ -37,7 +41,9 @@ def scan_items(ix):
     """(item, the measurement it stands for) for each item `scan` puts in the ledger, in this order: the picture
     changes (shot changes by how they come in, flashes and dips, each kind numbered from 1 in time order), the
     transcriber's lines (`line:LN`, N as on the build sheet), the loudness events SOUND lists (`loud:N`), the
-    split layouts (`split:N`) and the drawn elements scan offers (`graphic:Gn`)."""
+    split layouts (`split:N`), the drawn elements scan offers (`graphic:Gn`) and each shot's camera (`camera:Sn`).
+    A shot change's item holds its framing (camera.framing_values) and a camera item the shot's camera
+    (camera.camera_values) as values."""
     out, n = [], {}
     shot_at = {(sh.get("frames") or [None])[0]: sh for sh in ix["shots"][1:]}
     for e in ix.get("events") or []:
@@ -54,7 +60,11 @@ def scan_items(ix):
             sh = shot_at.get(e.get("frame"))
             into = f" into {sh['id']}" if sh else ""
             summary = ("jump cut" if e.get("jump_cut") else kind) + into
-        out.append((_item(f"{kind}:{n[kind]}", kind, a, b, summary), {"event": e, "shot": shot_at.get(e.get("frame"))}))
+            if e.get("framing"):
+                summary += ", " + framing_words(e["framing"])
+        values = framing_values(e.get("framing")) if kind not in FLASHES else None
+        item = _item(f"{kind}:{n[kind]}", kind, a, b, summary, values)
+        out.append((item, {"event": e, "shot": shot_at.get(e.get("frame"))}))
     words = ix.get("_words") or []
     for ln in (ix.get("transcript_meta") or {}).get("lines", []):
         ws = [w for w in words if w.get("seg") == ln["i"]]
@@ -88,6 +98,12 @@ def scan_items(ix):
         )
     for m in ix.get("elements") or []:
         out.append((element_item(m["id"], m), {"element": m}))
+    for sh in ix["shots"]:
+        if sh.get("camera"):
+            cam = sh["camera"]
+            summary = f"camera of {sh['id']}: " + camera_words(cam).replace("camera ", "", 1)
+            item = _item(f"camera:{sh['id']}", "camera", sh["start"], sh["end"], summary, camera_values(cam))
+            out.append((item, {"camera": cam, "shot": sh}))
     return out
 
 
