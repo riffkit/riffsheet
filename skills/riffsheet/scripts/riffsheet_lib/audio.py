@@ -342,35 +342,53 @@ def under_voice(samples, words):
     return pause_verdict(block_levels(samples, 320), words)
 
 
-def pause_verdict(db, words):
-    """under_voice on 20 ms levels `db`: each pause's floor against the median level inside words."""
-    dur = len(db) * 0.02
+def block_of(db, t, step=0.02):
+    """The index of the block of `db` (blocks of `step` seconds) that starts nearest time t, kept inside db."""
+    return max(0, min(len(db), int(round(t / step))))
 
-    def fr(t):
-        return max(0, min(len(db), int(round(t / 0.02))))
 
-    inw = [db[k] for w in words for k in range(fr(w["start"]), fr(w["end"]))]
-    if not inw:
-        return {"verdict": "no audio under the words", "pauses": []}
-    sp = statistics.median(inw)
+def speech_level(db, words):
+    """The median 20 ms level inside the words (20 ms levels `db`), or None when no block lies inside one."""
+    inw = [db[k] for w in words for k in range(block_of(db, w["start"]), block_of(db, w["end"]))]
+    return statistics.median(inw) if inw else None
+
+
+def pause_spans(words, dur):
+    """The pauses between words (and before the first and after the last, in a track of `dur` seconds) that
+    are measured: each gap 0.03 s in from the word edges on either side, kept when 0.12 s or more remain."""
     spans = [(-1.0, 0.0)] + sorted((w["start"], w["end"]) for w in words) + [(dur, dur + 1)]
-    pauses = []
+    out = []
     end_so_far = 0.0
     for (_, a1), (b0, _) in zip(spans, spans[1:]):
         end_so_far = max(end_so_far, a1)
         g0, g1 = end_so_far + PAUSE_EDGE_S, b0 - PAUSE_EDGE_S
         if g1 - g0 >= PAUSE_MIN_S:
-            v = db[fr(g0) : fr(g1)]
-            if v:
-                fl = min(v)
-                kind = (
-                    "silent"
-                    if (fl <= sp - BED_SILENT_DB or fl <= BED_SILENT_FLOOR_DB)
-                    else "continues"
-                    if (fl >= sp - BED_UP_DB and fl > BED_UP_FLOOR_DB)
-                    else "between"
-                )
-                pauses.append([round(g0, 2), round(g1, 2), round(fl, 1), kind])
+            out.append((g0, g1))
+    return out
+
+
+def bed_kind(floor, sp):
+    """A pause's floor (its quietest 20 ms) against the speech level `sp`: "silent" (near silence),
+    "continues" (a sound stays up) or "between"."""
+    if floor <= sp - BED_SILENT_DB or floor <= BED_SILENT_FLOOR_DB:
+        return "silent"
+    if floor >= sp - BED_UP_DB and floor > BED_UP_FLOOR_DB:
+        return "continues"
+    return "between"
+
+
+def pause_verdict(db, words):
+    """under_voice on 20 ms levels `db`: each pause's floor against the median level inside words."""
+    dur = len(db) * 0.02
+    sp = speech_level(db, words)
+    if sp is None:
+        return {"verdict": "no audio under the words", "pauses": []}
+    pauses = []
+    for g0, g1 in pause_spans(words, dur):
+        v = db[block_of(db, g0) : block_of(db, g1)]
+        if v:
+            fl = min(v)
+            pauses.append([round(g0, 2), round(g1, 2), round(fl, 1), bed_kind(fl, sp)])
     n = len(pauses)
     ns = sum(1 for p in pauses if p[3] == "silent")
     n_cont = sum(1 for p in pauses if p[3] == "continues")

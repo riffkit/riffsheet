@@ -30,10 +30,13 @@ from .util import this_python
 # one of them fails on the command that needs it, so `check` names any that are missing. drawtext is the
 # one most often missing: it needs ffmpeg built with freetype, which Homebrew's ffmpeg formula is not.
 FFMPEG_FILTERS = (
+    "aformat",
     "ametadata",
     "aresample",
     "asetnsamples",
+    "aspectralstats",
     "astats",
+    "biquad",
     "blend",
     "color",
     "crop",
@@ -42,6 +45,7 @@ FFMPEG_FILTERS = (
     "drawtext",
     "ebur128",
     "format",
+    "highpass",
     "interleave",
     "nullsink",
     "pad",
