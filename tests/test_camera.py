@@ -41,6 +41,8 @@ from tests.clips import CLIPS, FPS, H, W, cs, ff, index, ok, refused, scan
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib.camera  # noqa: E402
+import riffsheet_lib.campath  # noqa: E402
+import riffsheet_lib.camshake  # noqa: E402
 import riffsheet_lib.coverage  # noqa: E402
 import riffsheet_lib.details  # noqa: E402
 import riffsheet_lib.framing  # noqa: E402
@@ -571,7 +573,7 @@ class Moves(unittest.TestCase):
         self.assertNotIn("picture held", shots[2])
         cam = self.cam(100)
         self.assertIsNone(cam["picture"])
-        self.assertEqual(cam["picture_why"], riffsheet_lib.camera.NO_CHECK)
+        self.assertEqual(cam["picture_why"], riffsheet_lib.campath.NO_CHECK)
         self.assertIn("camera = the whole picture fitted from frame to frame (not necessarily the camera", text)
         self.assertIn("picture = over the shot, the shares that hold still where they were", text)
 
@@ -604,7 +606,7 @@ class AnySpeed(unittest.TestCase):
         cad = cam["cadence"]
         self.assertLessEqual(abs(cad["period"] - 4), 0.05, cad)
         self.assertTrue(1.5 <= cad["ratio"] <= 2.5, cad)  # measured 1.74: the fit takes in a little of the long step
-        self.assertLessEqual(cad["chance"], riffsheet_lib.camera.CADENCE_CHANCE, cad)
+        self.assertLessEqual(cad["chance"], riffsheet_lib.camshake.CADENCE_CHANCE, cad)
         self.assertIn(
             f"frame-rate cadence: every {cad['period_s']:.3f} s a step {cad['ratio']:.2f}x the others",
             riffsheet_lib.camera.camera_words(cam),
@@ -840,17 +842,17 @@ class Unresolved(unittest.TestCase):
 
     def test_path_math(self):
         # compose: a 2x zoom about the center keeps the center; a shift moves it
-        p = riffsheet_lib.camera.compose((1.0, 0.0, 0.0, 0.0), {"s": 2.0, "turn": 0.0, "dx": 0.0, "dy": 0.0}, 0.5)
+        p = riffsheet_lib.campath.compose((1.0, 0.0, 0.0, 0.0), {"s": 2.0, "turn": 0.0, "dx": 0.0, "dy": 0.0}, 0.5)
         self.assertEqual(p, (2.0, 0.0, 0.0, 0.0))
-        p = riffsheet_lib.camera.compose(p, {"s": 1.0, "turn": 0.0, "dx": 0.1, "dy": -0.05}, 0.5)
+        p = riffsheet_lib.campath.compose(p, {"s": 1.0, "turn": 0.0, "dx": 0.1, "dy": -0.05}, 0.5)
         self.assertAlmostEqual(p[2], 0.1)
         self.assertAlmostEqual(p[3], -0.05)
         # the channels: the frame-to-frame shifts of what is at the frame's center, added up; a zoom and a turn
         # about the center move nothing there however far the first frame's center has gone
         path = [(1.0, 0.0, 0.0, 0.0), (2.0, 0.0, -0.5, 0.0), (2.2, 0.3, -0.5, 0.0)]
-        ch = riffsheet_lib.camera.channels([path[0], path[1]], 0.5)
+        ch = riffsheet_lib.campath.channels([path[0], path[1]], 0.5)
         self.assertAlmostEqual(ch["x"][1], -0.5)
-        step = riffsheet_lib.camera.relative(path[1], riffsheet_lib.camera.compose(
+        step = riffsheet_lib.campath.relative(path[1], riffsheet_lib.campath.compose(
             path[1], {"s": 1.1, "turn": 0.3, "dx": 0.0, "dy": 0.0}, 0.5), 0.5)  # fmt: skip
         self.assertAlmostEqual(step[2], 0.0)
         self.assertAlmostEqual(step[3], 0.0)
@@ -876,7 +878,7 @@ def framed_path(seconds, z=None, x=None, y=None, turn=None, about=(0.5, 0.5), fp
         row = {"s": s, "turn": math.radians(turn(t1) - turn(t0))}
         row["dx"] = x(t1) - x(t0) + (s - 1) * (0.5 - px)
         row["dy"] = y(t1) - y(t0) + (s - 1) * (0.5 - py)
-        path.append(riffsheet_lib.camera.compose(path[-1], row, aspect))
+        path.append(riffsheet_lib.campath.compose(path[-1], row, aspect))
     return path
 
 
@@ -913,7 +915,7 @@ def moves_of(parts, fps=24):
 
 def shake_of(path, known, dt):
     """The shake and cadence of a path's channels, its steps `known` as shake_of takes them."""
-    return riffsheet_lib.camera.shake_of(riffsheet_lib.camera.channels(path, 9 / 16), known, dt)
+    return riffsheet_lib.camshake.shake_of(riffsheet_lib.campath.channels(path, 9 / 16), known, dt)
 
 
 def stepped(steps, unit=0.004):
@@ -937,7 +939,7 @@ def camera_of(path, fps=24):
     C = riffsheet_lib.camera
     rows = []
     for p, q in zip(path, path[1:]):
-        s, r, x, y = riffsheet_lib.camera.relative(p, q, 9 / 16)
+        s, r, x, y = riffsheet_lib.campath.relative(p, q, 9 / 16)
         rows.append({"s": s, "turn": r, "dx": x, "dy": y, "agreement": 1.0, "blocks": 24})
     pts = [i / fps for i in range(len(path))]
     return C.shot_camera(rows, 0, len(path) - 1, pts, {"width": 360, "height": 640}, Flat(len(path)))[0]
@@ -1009,7 +1011,7 @@ class PathMath(unittest.TestCase):
             self.assertLessEqual(abs(cad["period"] - period), 0.05, (steps[:8], cad))
             self.assertLessEqual(abs(cad["ratio"] - ratio), 0.01, cad)
             self.assertLessEqual(abs(cad["steps"] - count), 1, cad)
-            self.assertLessEqual(cad["chance"], riffsheet_lib.camera.CADENCE_CHANCE, cad)
+            self.assertLessEqual(cad["chance"], riffsheet_lib.camshake.CADENCE_CHANCE, cad)
             self.assertAlmostEqual(cad["period_s"], round(cad["period"] / 24, 3))
             self.assertLessEqual(max(shake.values()), 1e-6, shake)
         rnd = random.Random(5)
@@ -1040,7 +1042,7 @@ class PathMath(unittest.TestCase):
                 x = [-speed * k + rnd.gauss(0, jit) for k in range(301)]
                 y = [rnd.gauss(0, jit) for _ in range(301)]
                 z = [rnd.gauss(0, jit / 3) for _ in range(301)]
-                cad = riffsheet_lib.camera.shake_of({"x": x, "y": y, "z": z}, ["step"] * 300, 1 / 30)[1]
+                cad = riffsheet_lib.camshake.shake_of({"x": x, "y": y, "z": z}, ["step"] * 300, 1 / 30)[1]
                 if cad:
                     found.append((speed, jit, seed, cad))
         self.assertEqual(found, [])

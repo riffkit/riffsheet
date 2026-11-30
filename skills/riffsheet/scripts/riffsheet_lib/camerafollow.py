@@ -23,6 +23,7 @@ import statistics
 from . import camera as C
 from . import ledger
 from .camfit import decode
+from .campath import placed
 from .coverage import change_ids
 from .details import view_name
 from .framing import _or, framing, framing_values, framing_words, in_place_shown
@@ -186,7 +187,7 @@ def cmd_camera(a):
                 "n": frames[s + i],
                 "t": round(wpts[s + i], 3),
                 "what": role,
-                "points": [[round(v, 4) for v in C.placed(path[i], x, y, aspect)] for y in MARKS for x in MARKS]
+                "points": [[round(v, 4) for v in placed(path[i], x, y, aspect)] for y in MARKS for x in MARKS]
                 if path
                 else [],
             }
