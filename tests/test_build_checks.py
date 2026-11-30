@@ -170,12 +170,6 @@ class VoiceMarkers(unittest.TestCase):
             ["vs1: speaker stranger is not protagonist, narrator or a person entity"],
         )
 
-    def test_pace_word_is_the_measured_band(self):
-        s = prose(state(), (0.0, 6.0, "She speaks in a brisk voice [voice:vs1]. Then a measured pause."))
-        s.vsegs = [voice("vs1", 1.0, band="measured")]
-        build.check_pace_words(s)
-        self.assertEqual(s.problems, ["[voice:vs1]: its sentence says brisk; measured pace is measured"])
-
     def test_voice_marker_names_a_line(self):
         s = prose(state(), (0.0, 6.0, "[voice:vs2]"))
         build.check_voice_ids(s)
@@ -194,97 +188,6 @@ class Words(unittest.TestCase):
         self.assertTrue(s.problems[0].startswith("report: the id 'protagonist'"))
         self.assertTrue(s.problems[1].startswith("prose: the id 'woman_1' is written as a plain word"))
         self.assertTrue(s.problems[2].startswith("report: the id 'woman_1'"))
-
-    def test_one_garment_one_color_name(self):
-        J = {"segments": [{"text": "a gray shirt"}], "people": [{"id": "p", "semantic": "in a blue shirt"}]}
-        s = state(J=J)
-        build.check_garment_color_names(s)
-        self.assertEqual(len(s.warnings), 1)
-        self.assertTrue(s.warnings[0].startswith("'shirt' is called "), s.warnings[0])
-
-    def garment_warnings(self, *texts):
-        s = state(J={"segments": [{"text": t} for t in texts]})
-        build.check_garment_color_names(s)
-        return s.warnings
-
-    def test_a_color_names_the_noun_of_its_own_phrase(self):
-        """The outfit-rules case: the red is the apple's, printed on the sweatshirt, not the jeans'."""
-        apple = (
-            "{She now wears an oversized white crew-neck sweatshirt printed with one large photographic red apple "
-            "across the front|zoom_3.21_10-05-90-75} over {mid-blue skinny jeans|zoom_3.21_10-60-90-100}."
-        )
-        self.assertEqual(self.garment_warnings(apple, "over {loose light-wash blue straight-leg jeans|zoom_7}"), [])
-        self.assertEqual(
-            self.garment_warnings("She wears blue jeans.", "Later she wears red jeans."),
-            [
-                "'jeans' is called blue (segment 1); red (segment 2): one garment or product keeps one color name "
-                "everywhere (from `color`); for different ones, say what tells them apart"
-            ],
-        )
-        names = build.color_names_by_garment
-        for text, colors in (
-            (apple, {"sweatshirt": {("white",): ["x"]}}),
-            ("a red and blue shirt", {"shirt": {("blue", "red"): ["x"]}}),  # two colors joined: both the shirt's
-            ("jeans in dark blue, a cap", {"jeans": {("blue",): ["x"]}}),  # an "in" phrase ending in a color
-            ("jeans in a deep blue with a silver button", {"jeans": {("blue",): ["x"]}}),
-            ("a white blouse and blue jeans", {"blouse": {("white",): ["x"]}, "jeans": {("blue",): ["x"]}}),
-            ("a white shirt in a red bag", {"shirt": {("white",): ["x"]}, "bag": {("red",): ["x"]}}),
-            ("a blue denim jacket", {"denim": {("blue",): ["x"]}, "jacket": {("blue",): ["x"]}}),
-            ("a red cup beside a black phone", {"cup": {("red",): ["x"]}, "phone": {("black",): ["x"]}}),
-            ("the girl's grey hoodie", {"hoodie": {("gray",): ["x"]}}),
-            ("She wears a red blouse tucked into jeans", {"blouse": {("red",): ["x"]}}),
-            # a list of colors, with commas, an Oxford comma or none, before the garment or in an "in" phrase
-            ("a red, white and blue shirt", {"shirt": {("blue", "red", "white"): ["x"]}}),
-            ("a red, white, and blue shirt", {"shirt": {("blue", "red", "white"): ["x"]}}),
-            ("the shirt in red, white, and blue", {"shirt": {("blue", "red", "white"): ["x"]}}),
-            ("a white top, blue jeans", {"jeans": {("blue",): ["x"]}}),  # a comma before a noun still ends it
-            # a garment word not straight before another one heads its own phrase
-            (
-                "A black belt cinches high-waisted blue jeans.",
-                {"belt": {("black",): ["x"]}, "jeans": {("blue",): ["x"]}},
-            ),
-            (
-                "A brown leather belt cinches mid-rise blue jeans",
-                {"belt": {("brown",): ["x"]}, "jeans": {("blue",): ["x"]}},
-            ),
-            ("a black sweater vest", {"sweater": {("black",): ["x"]}, "vest": {("black",): ["x"]}}),
-            ("a blue denim mini skirt", {"denim": {("blue",): ["x"]}}),  # a limit stated in TOOL.md: mini unknown
-        ):
-            self.assertEqual(names([("x", text)]), colors, text)
-        for pair in (  # one multicolored garment, described twice in different ways: no warning
-            ("A navy, white and red scarf.", "The scarf in navy, white and red."),
-            ("She wears a sweatshirt in blue, yellow and orange.", "The blue, yellow and orange sweatshirt fills it."),
-            ("a red, white and blue striped shirt", "the striped shirt in red, white and blue"),
-        ):
-            self.assertEqual(self.garment_warnings(*pair), [], pair)
-        self.assertEqual(len(self.garment_warnings("a red and blue shirt", "a blue shirt")), 1)
-        self.assertEqual(self.garment_warnings("jeans in dark blue", "blue jeans"), [])
-        self.assertEqual(len(self.garment_warnings("jeans in dark blue", "red jeans")), 1)
-
-    def test_voiceover_named_in_the_summary(self):
-        lines = [{"mode": "on_camera_dialogue"}, {"mode": "voiceover"}]
-        s = state(J={"lines": lines, "report": {"what_happens": "She talks to camera."}})
-        build.check_voiceover_in_summary(s)
-        self.assertEqual(len(s.warnings), 1)
-        self.assertTrue(s.warnings[0].startswith("report what_happens: vs2 is voiceover"))
-        s = state(J={"lines": lines, "report": {"what_happens": "She talks, then a voice-over explains."}})
-        build.check_voiceover_in_summary(s)
-        self.assertEqual(s.warnings, [])
-
-    def test_color_no_measurement_could_be(self):
-        s = state(cuts=())
-        s.pts = [0.0, 1.0, 2.0]
-        s.idx["followups"] = [
-            {"cmd": "color", "frames": [1], "box": [0.1, 0.1, 0.3, 0.3], "colors": [{"name": "dark green"}]}
-        ]
-        s.confirmed = [{"where": "segment 1", "words": "a red shirt", "view": "shot_01", "t": 1.0, "box": None}]
-        build.check_measured_colors(s)
-        self.assertEqual(len(s.warnings), 1)
-        self.assertIn("'a red shirt' says red, but no `color` measurement in the same shot could be red", s.warnings[0])
-        s.warnings = []
-        s.confirmed[0]["words"] = "a green shirt"
-        build.check_measured_colors(s)
-        self.assertEqual(s.warnings, [])
 
 
 class Slots(unittest.TestCase):
@@ -384,10 +287,14 @@ class VideoFormat(unittest.TestCase):
 
 class Report(unittest.TestCase):
     def test_checks_line(self):
-        self.assertEqual(build.checks_line(0, 0), "CHECKS: all passed")
-        self.assertEqual(build.checks_line(2, 0), "CHECKS: 2 problem(s)")
-        self.assertEqual(build.checks_line(0, 3), "CHECKS: 3 problem(s), all under UNCONFIRMED below")
-        self.assertEqual(build.checks_line(2, 3), "CHECKS: 5 problem(s): 2 listed here, 3 under UNCONFIRMED below")
+        self.assertEqual(build.checks_line(0, 0, 0), "CHECKS: all passed")
+        self.assertEqual(build.checks_line(2, 0, 0), "CHECKS: 2 problem(s)")
+        self.assertEqual(build.checks_line(0, 3, 0), "CHECKS: 3 problem(s), all under SOURCES below")
+        self.assertEqual(build.checks_line(0, 0, 4), "CHECKS: 4 problem(s), all under LEDGER below")
+        self.assertEqual(build.checks_line(2, 3, 0), "CHECKS: 5 problem(s): 2 listed here and 3 under SOURCES below")
+        self.assertEqual(
+            build.checks_line(1, 2, 3), "CHECKS: 6 problem(s): 1 listed here, 2 under SOURCES and 3 under LEDGER below"
+        )
 
     def test_mmss_rounds_before_splitting_minutes(self):
         from riffsheet_lib.util import mmss

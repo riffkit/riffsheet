@@ -23,6 +23,7 @@ SPEAKING_WORDS = {
     "mixed": "spoken on camera and as voiceover",
 }
 STAGE_WORDS = {"cta": "call to action", "call to action": "call to action"}
+MARKED_UNCERTAIN = "marked uncertain: "  # a statement the agent wrapped as {words|?}
 ORDINALS = ("second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
 
 
@@ -147,7 +148,7 @@ def report_md(idx, A, J):
                 k += 1
             # what the agent tagged uncertain about the person itself (whether every clip shows the same
             # one) is said where the person is first named, so the account does not state it as settled
-            own = [x for x in e.get("_notes") or [] if not str(x).startswith("not confirmed on a large view")]
+            own = [x for x in e.get("_notes") or [] if not str(x).startswith(MARKED_UNCERTAIN)]
             names[e["id"]] = ((nm[0] + " (uncertain: " + "; ".join(own) + ")") if own else nm[0], nm[1])
         elif e["kind"] == "source_image":
             sem = re.sub(r"^(a|an|the)\s+", "", e["semantic"].strip().rstrip("."), flags=re.I)
@@ -289,6 +290,9 @@ def report_md(idx, A, J):
         ]
     for p in segs:
         unc += [f"{mmss(p['window'][0])}–{mmss(p['window'][1])}: {x}" for x in p.get("claims", {}).get("uncertain", [])]
+    for x in A["_local"].get("sources") or []:  # the report's own statements marked uncertain
+        if x["source"] == "uncertain" and x["where"].startswith("report"):
+            unc.append(f"{x['where'][len('report ') :].replace('_', ' ')}: {MARKED_UNCERTAIN}{x['words']}")
     if unc:
         L += ["", "## Marked uncertain", ""] + [f"- {x}" for x in merge_items(unc, keep_order=True)]
     own = A["_local"].get("own_means") or []

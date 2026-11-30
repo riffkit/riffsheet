@@ -18,6 +18,7 @@ from .scandir import (
     scratch_dir,
 )
 from .sheets import cell_dims, compose, fit_cell, page_times, report_images
+from .sources import color_name as measurement_name
 from .transcript import join_words, words_at
 from .util import _box_px, _hex, die, even, fmt_t
 
@@ -80,9 +81,9 @@ def cmd_zoom(a):
     for im, ts in zip(imgs, pages):
         nm = view_name(im["path"])
         mark.append(
-            f"{{words|{nm}}}"
+            f"{{words|seen:{nm}}}"
             if len(ts) == 1
-            else " or ".join(f"{{words|{nm}@{fmt_t(t)}}}" for t in ts) + " (the moment the words describe)"
+            else " or ".join(f"{{words|seen:{nm}@{fmt_t(t)}}}" for t in ts) + " (the moment the words describe)"
         )
     report_images(imgs, d, mark)
     record_followup(
@@ -255,16 +256,21 @@ def cmd_color(a):
             break
         name, h, sat, lt = color_name(col)
         line = f"  {share:.0%}  {_hex(col)}  {name}  (hue {h}°, sat {sat}, light {lt})  center {cen:.0%}"
-        rec = {"name": name, "share": round(share, 3), "center": round(cen, 3)}
+        rec = {"name": name, "hex": _hex(col), "share": round(share, 3), "center": round(cen, 3)}
         if gain:
             cc = [min(255.0, v * gg) for v, gg in zip(col, gain)]
             n2, h2, s2, l2 = color_name(cc)
             line += f"   with --ref as neutral: {_hex(cc)} {n2} (hue {h2}°, sat {s2}, light {l2})"
             rec["name_ref"] = n2
+            rec["hex_ref"] = _hex(cc)
         named.append(rec)
         print(line)
     if a.ref and not gain:
         print("  --ref box too dark to correct with")
+    print(
+        f"  in a mark: {{words|measured:{measurement_name(pts[i], box)}}} (a #RRGGBB in the words is checked "
+        f"against these colors)"
+    )
     record_followup(d, {"cmd": "color", "frames": [i], "box": box, "ref": a.ref, "colors": named})
 
 
@@ -340,13 +346,10 @@ def dense(a, mouth):
     if words:
         ws = [w for w in words if w["end"] > a.start and w["start"] < a.end]
         print("  words: " + "  ".join(f"{w['word']}[{w['start']:.2f}-{w['end']:.2f}]" for w in ws))
-    mark = None
-    if not mouth:
-        pages = page_times(imgs, [pts[i] for i in sel])
-        mark = [
-            f"{{movement words|{view_name(im['path'])}}} (frames {fmt_t(ts[0])}-{fmt_t(ts[-1])})"
-            for im, ts in zip(imgs, pages)
-        ]
+    pages = page_times(imgs, [pts[i] for i in sel])
+    mark = [
+        f"{{words|seen:{view_name(im['path'])}}} (frames {fmt_t(ts[0])}-{fmt_t(ts[-1])})" for im, ts in zip(imgs, pages)
+    ]
     report_images(imgs, d, mark)
     record_followup(
         d,

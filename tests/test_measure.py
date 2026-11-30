@@ -462,6 +462,20 @@ class FlashesAndFades(unittest.TestCase):
             out = os.path.join(clips.WORK, f"build flash {k}")
             r = cs("build", d, "--judgment", p, "--out", out)
             ok(self, r)
+            # the loudness events of the beats under the pictures: accounted for by a range
+            j["skip"] = [{"id": "loud:1-99", "why": "the beats of the sound track; not about the pictures here"}]
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(j, f)
+            r = cs("build", d, "--judgment", p, "--out", out)
+            ok(self, r)
+            if k == 0:  # the format asks for no flash, but the ledger lists it until it is accounted for
+                self.assertIn("CHECKS: 1 problem(s), all under LEDGER below", r.stdout)
+                self.assertIn("Not accounted for: flash:1 at 1.000 s (flash over one framing", r.stdout)
+                j["skip"].append({"id": "flash:1", "why": "a white frame over the same cells, nothing new shown"})
+                with open(p, "w", encoding="utf-8") as f:
+                    json.dump(j, f)
+                r = cs("build", d, "--judgment", p, "--out", out)
+                ok(self, r)
             self.assertIn("CHECKS: all passed", r.stdout)
             self.assertIn("2 shot(s)", r.stdout)
             with open(os.path.join(out, "riffsheet.json"), encoding="utf-8") as f:

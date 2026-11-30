@@ -15,9 +15,7 @@ from tests.clips import CLIPS, TOOL, cs, index, judgment, ok, read, refused
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib.capabilities as caps  # noqa: E402
-from riffsheet_lib import build, report, transcript  # noqa: E402
-
-from tests.test_build_checks import prose, state  # noqa: E402
+from riffsheet_lib import report, transcript  # noqa: E402
 
 
 def setUpModule():
@@ -271,7 +269,8 @@ class Stages(unittest.TestCase):
             return cs("build", d, "--judgment", p, "--out", out), out
 
         r, _ = run("untranscribed claim", "Three pictures in turn; nobody speaks.")
-        self.assertIn("'nobody speaks', but the speech was not transcribed", r.stdout)
+        ok(self, r)  # the words are not read: what checks a statement is its source mark
+        self.assertIn("CHECKS: all passed", r.stdout)
         r, out = run("untranscribed", "Three pictures in turn.")
         ok(self, r)
         self.assertIn("CHECKS: all passed", r.stdout)
@@ -562,18 +561,6 @@ class NoHomeFolder(clips.MainClipCase):
 
 class Words(unittest.TestCase):
     """The wording, on hand-made state (no video)."""
-
-    def test_no_speech_claims_only_when_speech_unknown(self):
-        unknown = {"speech_recognition": {"state": "not_run", "why": "no transcript was made"}}
-        for stages, audio, n in ((unknown, True, 2), (unknown, False, 0), (None, True, 0)):
-            s = prose(state(J={"report": {"what_happens": "A wordless clip."}}), (0, 6, "No one speaks here."))
-            s.idx["facts"]["has_audio"] = audio
-            if stages:
-                s.idx["stages"] = stages
-            else:
-                s.idx["transcript_meta"] = {"language": "en", "words": 0, "lines": []}
-            build.check_no_speech_claims(s)
-            self.assertEqual(len(s.problems), n, (stages, audio, s.problems))
 
     def test_stage_lines(self):
         self.assertEqual(caps.stage_lines({"speech_recognition": {"state": "ran", "by": "x"}}, {"has_audio": True}), [])

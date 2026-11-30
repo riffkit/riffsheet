@@ -397,40 +397,52 @@ class Build(clips.MainClipCase):
             self.assertEqual(json.loads(read(os.path.join(out, "riffsheet.json")))["audio"]["heard"], [])
 
     def sound_claims(self, j):
-        """The reviewer's judgment: what the sound is, said everywhere but under heard (the j1 case)."""
+        """What the sound is, said everywhere but under heard: as inferred from measurements, as the agent's own
+        means, and without a mark."""
         j["report"]["what_happens"] = (
-            "Three pictures in turn. An upbeat K-pop song with a heavy bass drop plays throughout, and a whoosh "
-            "sound effect lands on the kick."
+            "Three pictures in turn. {A steady tone, not music, sits under all of it|inferred:line:L0}; a whoosh "
+            "lands on the second cut."
         )
-        j["segments"][0]["text"] += " A soft piano melody plays under it."
-        j["segments"][0]["uncertain"] = ["whether the tone is music cannot be judged"]
+        j["segments"][0]["text"] += " {A soft piano melody plays under it|own:a spectrum the agent drew}."
         j["own_means"] = [{"fact": "The song is an upbeat K-pop track", "used": "my own hearing"}]
-        j["tool_gaps"] = ["the track is a cheerful dance song, which the tool cannot say"]
         j["cannot_judge"] = ["what the sound track is (music, effects or ambience)"]
 
-    def test_without_a_pass_nothing_may_say_what_the_sound_is(self):
+    def test_without_a_pass_nothing_is_heard(self):
+        """Without a passed hearing check the words are not read: a statement of what the sound is goes out with
+        what it cites; only a statement given as heard needs the pass, and refuses the build without one."""
         r, out = clips.build_judgment(self.d, self.ids, "sound claims", edit=self.sound_claims)
         ok(self, r)
-        for where, word in (
-            ("report.what_happens", "song"),
-            ("report.what_happens", "bass drop"[:4]),
-            ("report.what_happens", "whoosh"),
-            ("report.what_happens", "sound effect"),
-            ("segments[0].text", "melody"),
-            ("own_means[0].fact", "song"),
-            ("tool_gaps[0]", "song"),
-        ):
-            self.assertIn(f"{where}: '{word}' says what the sound is, and nothing heard it", r.stdout)
-        self.assertNotIn("uncertain[0]", r.stdout)  # a sentence saying the sound is not known
+        self.assertIn("CHECKS: all passed", r.stdout)
+        self.assertNotIn("says what the sound is", r.stdout)
         md = read(os.path.join(out, "riffsheet.md"))
         self.assertIn("**Sound.** Not judged: no hearing check was taken for this analysis. Nothing in this", md)
-        self.assertIn("as an open check", md)
-        self.assertIn("## Open checks", md)
-        # after a pass the agent may say it
+        self.assertIn("A steady tone, not music, sits under all of it", md)
+        sources = json.loads(read(os.path.join(out, "riffsheet.json")))["_local"]["sources"]
+        self.assertEqual([m["source"] for m in sources], ["own", "inferred"])
+        self.assertEqual(sources[0]["used"], "a spectrum the agent drew")
+
+        def heard_mark(j):
+            self.sound_claims(j)
+            j["segments"][2]["text"] += " {A click lands at the box|heard:whole}."
+
+        r, out = clips.build_judgment(self.d, self.ids, "sound heard mark", edit=heard_mark)
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn("NOT HEARD (1)", r.stdout)
+        self.assertIn("{A click lands at the box|heard:whole}", r.stdout)
+        self.assertFalse(os.path.exists(os.path.join(out, "riffsheet.md")))
+        # after a pass the agent may give what it heard, from a clip `listen` cut that covers the statement
         d = self.passed_copy("sound claims")
-        r, _ = clips.build_judgment(d, self.ids, "sound claims heard", edit=self.sound_claims)
+        r, out = clips.build_judgment(d, self.ids, "sound heard mark passed", edit=heard_mark)
         ok(self, r)
         self.assertIn("CHECKS: all passed", r.stdout)
+
+        def wrong_clip(j):
+            self.sound_claims(j)
+            j["segments"][2]["text"] += " {A click lands at the box|heard:sound_99}."
+
+        r, _ = clips.build_judgment(d, self.ids, "sound heard wrong clip", edit=wrong_clip)
+        ok(self, r)
+        self.assertIn("'sound_99' is not a sound file `listen` cut in this scan folder (whole)", r.stdout)
 
     def test_clip_name_with_or_without_wav(self):
         """`listen` prints file names with `.wav`; `build` takes `whole.wav` as `whole`, but no path: nearly every

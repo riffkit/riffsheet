@@ -446,7 +446,81 @@ ANALYSIS_SCHEMA = {
                     },
                 },
                 "images_viewed": {},
-                "checks": {"anyOf": [{"const": "all passed"}, _STRS]},
+                "checks": {
+                    "description": "every open check: the format's problems, failed source-mark checks, ledger "
+                    "items not accounted for; all passed only when every check ran and none failed",
+                    "anyOf": [{"const": "all passed"}, _STRS],
+                },
+                "ledger": {
+                    "type": "object",
+                    "description": "tool-written: the measured items the analysis has to account for, each with "
+                    "how the judgment accounts for it (empty: not accounted for); state not_run, with why, for a "
+                    "scan folder without a ledger (absent in files written before riffsheet 0.4.0)",
+                    "required": ["state", "items"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "state": {"enum": ["ran", "not_run"]},
+                        "why": {"type": "string"},
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["id", "kind", "time", "summary", "accounted_by"],
+                                "properties": {
+                                    "id": {"type": "string"},
+                                    "kind": {"type": "string"},
+                                    "time": _PAIR,
+                                    "summary": {"type": "string"},
+                                    "accounted_by": _STRS,
+                                },
+                            },
+                        },
+                    },
+                },
+                "sources": {
+                    "type": "array",
+                    "description": "every source mark of the judgment: where it stands, its words, its source and "
+                    "what it cites, the stretch of the statement, and each check with its state (passed, failed or "
+                    "not_run, with why); absent in files written before riffsheet 0.4.0",
+                    "items": {
+                        "type": "object",
+                        "required": ["where", "words", "mark", "source", "refs", "time", "checks"],
+                        "additionalProperties": False,
+                        "properties": {
+                            "where": {"type": "string"},
+                            "words": {"type": "string"},
+                            "mark": {"type": "string"},
+                            "source": {"enum": ["seen", "measured", "inferred", "heard", "own", "uncertain"]},
+                            "refs": _STRS,
+                            "time": _PAIR,
+                            "used": {"type": "string"},
+                            "view": {"type": "string"},
+                            "agrees": _STRS,
+                            "checks": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "object",
+                                    "required": ["state"],
+                                    "additionalProperties": False,
+                                    "properties": {
+                                        "state": {"enum": ["passed", "failed", "not_run"]},
+                                        "why": {"type": "string"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                "skips": {
+                    "type": "array",
+                    "description": "ledger items the judgment sets aside, each with why",
+                    "items": {
+                        "type": "object",
+                        "required": ["id", "why"],
+                        "additionalProperties": False,
+                        "properties": {"id": {"type": "string"}, "why": {"type": "string"}},
+                    },
+                },
                 "confirmations": {
                     "type": "array",
                     "items": {

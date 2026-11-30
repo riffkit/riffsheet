@@ -25,8 +25,8 @@ Every label shows the true timestamp of the frame it sits under (from the decode
 Runs on Python 3.9 or newer; needs ffmpeg 7.0 or newer (filter scripts are passed as -/filter_complex).
 
 Exit status: 0 done; 1 an error (one line on stderr); 2 a usage error; 3 `build` refused (statements
-without a confirming view, or of what the sound is without a passed hearing check: nothing written, the
-list printed under UNCONFIRMED or NOT HEARD).
+given as heard without a passed hearing check: nothing written, the list printed under NOT HEARD). Failed
+checks and ledger items not accounted for do not stop `build`: they are written under its open checks.
 """
 
 import argparse

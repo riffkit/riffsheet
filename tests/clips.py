@@ -533,11 +533,29 @@ def setUpModule():
     atexit.register(shutil.rmtree, os.path.dirname(WORK), True)
 
 
+def other_states(hello, world):
+    """Skip entries for the states of the main clip's `cap` region that show no caption (the picture behind its
+    box), so a judgment accounts for every ledger item: read from the main scan, when it has been made."""
+    d = SCANS.get("main")
+    p = os.path.join(d, "look", "cap.json") if d else None
+    if not p or not os.path.exists(p):
+        return []
+    with open(p, encoding="utf-8") as f:
+        states = json.load(f)["states"]
+    why = "the picture behind the caption's box, no caption"
+    return [
+        {"id": f"state:cap:{st['id']}", "why": why}
+        for st in states
+        if st["id"] not in (hello, world) and not st.get("empty")
+    ]
+
+
 def judgment(detail, hello, world):
     """A small judgment for the main clip. `detail` is the second segment's text; `hello` and `world`
     are the ids of the caption states that show those words."""
     formula = {k: "x" for k in riffsheet_lib.constants.FORMULA_KEYS}
     return {
+        "skip": other_states(hello, world),
         "video_format": "single_shot",
         "language": "en",
         "lines": [{"words": "0-1", "mode": "voiceover", "speaker": "narrator"}],
