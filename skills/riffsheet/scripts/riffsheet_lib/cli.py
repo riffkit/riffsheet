@@ -130,8 +130,8 @@ def main(argv=None, entry=None):
     p.add_argument(
         "--leave-out",
         action="append",
-        help="a box to leave out, as fractions (captions, a person, a pane), with @S-E for the frames from S to E s "
-        "only; give one per box",
+        help="a box to leave out, as fractions (captions, a person, a pane), with @S-E for the frames from S up to E s "
+        "only (not the frame at E, as a shot's span A-B holds its frames up to the next shot's at B); one per box",
     )
     p.add_argument("--name")
     p.set_defaults(fn=cmd_camera)

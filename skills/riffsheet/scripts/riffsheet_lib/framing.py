@@ -33,18 +33,16 @@ LINE_SHARP = 0.3  # ... and matches this much worse LINE_REACH pixels away (its 
 LINE_TOL = 0.35  # ... and lines up when one similarity places it to within this many pixels (of CUT_PX)
 LINE_MIN = 5  # the same framing lines up at least this many blocks (any similarity fits two exactly) ...
 LINE_MARGIN = 3  # ... and this many more than the same test lines up against the frame turned upside down
-PLACE_BLOCKS = (8, 14)  # the parts in place (in_place) are tested on blocks this many along the short side and the
-# long side: a person in the middle of a 4 x 6 grid leaves few blocks of the background without part of the person
-PLACE_ROWS = 5  # ... and line up in at least this many rows of blocks: a caption line, a bar or a logo drawn over two
-# other pictures holds in place too, each in a row or two (on real clips one or two of them line up in 1 to 4 rows,
-# against 7 to 14 for the same framing with a new outfit or a jump cut); three caption lines and a mark held over two
-# other pictures lined up in 5 rows: what is drawn over the picture is the agent's to recognize and leave out
-PLACE_BLOCKS_LEFT_OUT = (16, 28)  # where the agent leaves parts out, the parts in place are tested on blocks twice as
-# fine, so a strip or a pane left between the boxes still holds blocks of its own (a split screen's lower pane at a jump
-# cut: 13 blocks with sharp detail on 8 x 14, 74 on 16 x 28, of which 14 in place in 9 rows), the rows needed then the
-# share PLACE_ROWS is of PLACE_BLOCKS' rows, of the rows that hold any of the picture left in. The whole-picture fit
-# keeps its blocks: LINE_MIN and LINE_MARGIN count them (on 8 x 12 blocks, two real cuts between takes of one object
-# lined up 5, as many as a punch-in)
+PLACE_BLOCKS = (16, 28)  # the parts in place (in_place) are tested on blocks this many along the short side and the
+# long side: a person in the middle of a 4 x 6 grid leaves few blocks of the background without part of the person,
+# and a strip or a pane left between parts left out still holds blocks of its own (a split screen's lower pane at a
+# jump cut: 13 blocks with sharp detail on 8 x 14, 74 on 16 x 28)
+PLACE_ROWS = 10  # ... and line up in at least this many rows of blocks (of the 28), or that share of the rows the
+# picture left in fills (its pixels as whole rows: with 3/4 of the picture left out, 3 rows): at the 84 shot changes of
+# 21 real clips, the same framing at its own size lined up in 13 to 25 rows (10 where only the lower pane of a split
+# screen kept its framing), other pictures in 8 at most, those with caption lines or a mark held over both included
+# (five caption bands over a fade: 8). A caption line, a bar or a logo drawn over two other pictures lies in place
+# too, each in a few rows; what is drawn over the picture is the agent's to recognize and leave out
 
 
 # ----------------------------------------------------------------------------- crops
@@ -68,7 +66,6 @@ def lined_up(img, w, h, PH, state, skip=None):
     for X, Y, b, e in _placed(PH, state):
         blocks.setdefault(b, []).append((X, Y, e))
     D = {}
-    sharp = 0
     for b, pts in blocks.items():
         if len(pts) < BLOCK_MIN_PX:
             continue
@@ -96,7 +93,6 @@ def lined_up(img, w, h, PH, state, skip=None):
         far = min((v for (dx, dy), v in grid.items() if max(abs(dx), abs(dy)) == LINE_REACH), default=sim)
         if sim < LINE_MATCH or sim - far < LINE_SHARP or LINE_REACH in (abs(best[0]), abs(best[1])):
             continue
-        sharp += 1
         dx = best[0] + _peak(grid.get((best[0] - 1, best[1]), sim), sim, grid.get((best[0] + 1, best[1]), sim))
         dy = best[1] + _peak(grid.get((best[0], best[1] - 1), sim), sim, grid.get((best[0], best[1] + 1), sim))
         mx = sum(p[0] for p in pts) / len(pts)
@@ -180,22 +176,22 @@ def in_place(before, after, sizes, rec, skip=None):
     in place are tested alone, on smaller blocks (PLACE_BLOCKS) so most show either what stays or what changed. The
     frame after's blocks with sharp detail are looked for where they were in the frame before (lined_up with no
     motion), and the test is made against the frame turned upside down. The same framing when LINE_MIN or more line
-    up, LINE_MARGIN more than by chance, in PLACE_ROWS rows of blocks or more; `rec` (the fitted test's record) then
-    gives way to it, else it gains the reason. Where the blocks in place lie is kept either way (bands())."""
+    up, LINE_MARGIN more than by chance, in PLACE_ROWS rows of blocks or more (that share of the rows the picture left
+    in fills); `rec` (the fitted test's record) then gives way to it, else it gains the reason. Where the blocks in
+    place lie is kept either way (bands())."""
     W0, H0 = sizes[0]
     anchor = center(sizes[0])
-    grid = PLACE_BLOCKS if skip is None else PLACE_BLOCKS_LEFT_OUT
     skip0 = skip[0] if skip else None
-    PH = spread_points(after[:1], sizes[:1], anchor, CUT_SPREAD_STEP, skip0, grid)
+    PH = spread_points(after[:1], sizes[:1], anchor, CUT_SPREAD_STEP, skip0, PLACE_BLOCKS)
     still = (1.0, 0.0) + anchor
     inl, sharp, (dx, dy) = lined_up(before[0], W0, H0, PH, still, skip0)
-    n, (across, down) = len(inl), blocks_across(W0, H0, grid)
+    n, (across, down) = len(inl), blocks_across(W0, H0, PLACE_BLOCKS)
     test = {"lined_up": n, "sharp_blocks": sharp, "rows": len({b // across for b in inl})}
-    test["bands"] = bands(inl, W0, H0, grid)
+    test["bands"] = bands(inl, W0, H0, PLACE_BLOCKS)
     test["at"] = [[round((b % across + 0.5) / across, 3), round((b // across + 0.5) / down, 3)] for b in sorted(inl)]
-    # the rows needed: the share PLACE_ROWS is of PLACE_BLOCKS' rows, of the rows that hold any of the picture left in
-    rows_in = len({p[2] // across for p in PH})
-    need = math.ceil(PLACE_ROWS * rows_in / blocks_across(W0, H0, PLACE_BLOCKS)[1] - 1e-9)
+    # the rows needed: PLACE_ROWS, or that share of the rows the picture left in fills (its pixels as whole rows)
+    left = len(PH) / len(spread_points(after[:1], sizes[:1], anchor, CUT_SPREAD_STEP, None, PLACE_BLOCKS))
+    need = math.ceil(PLACE_ROWS * left - 1e-9)
     if n >= LINE_MIN:
         test["chance"] = len(lined_up(upside_down(before[0], W0, H0), W0, H0, PH, still, skip0)[0])
     if n < LINE_MIN or n < test["chance"] + LINE_MARGIN or test["rows"] < need:

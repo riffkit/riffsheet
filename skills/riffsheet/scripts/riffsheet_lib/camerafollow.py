@@ -38,7 +38,7 @@ MARKS = (0.1, 0.3, 0.5, 0.7, 0.9)  # the marked points of a shot's first frame: 
 
 
 def leave_out(s):
-    """A --leave-out argument: a box x0,y0,x1,y1, with @S-E for the frames whose time lies from S to E s."""
+    """A --leave-out argument: a box x0,y0,x1,y1, with @S-E for the frames from S up to E s (covers())."""
     box, _, when = s.partition("@")
     out = {"box": parse_box(box, "--leave-out"), "from": None, "to": None}
     if when:
@@ -46,20 +46,24 @@ def leave_out(s):
             t0, t1 = (float(x) for x in when.split("-"))
         except ValueError:
             t0 = t1 = -1.0
-        if not 0 <= t0 <= t1:
-            die(f"--leave-out {s}: the time after @ must be S-E in seconds, S no later than E (e.g. @0.5-2.0)")
+        if not 0 <= t0 < t1:
+            die(f"--leave-out {s}: the time after @ must be S-E in seconds, S earlier than E (e.g. @0.5-2.0)")
         out["from"], out["to"] = t0, t1
     return out
+
+
+def covers(b, t):
+    """Whether a box left out covers the frame at time t: all the run, or the frames whose times, as the scan prints
+    them (to the thousandth), lie from S up to E, not at E: a shot's span `A–B s` and a split layout's hold the frames
+    from A up to the next shot's first frame at B, so the span given as @A-B covers that shot's frames exactly."""
+    return b["from"] is None or b["from"] <= round(t, 3) < b["to"]
 
 
 def masks(sizes, boxes, times):
     """What to leave out of each frame: mask(i) is None when no box covers times[i], else the union of the boxes
     that do, as the pixel rectangles covering them at each of `sizes` (bytes by size, 1 = left out). Also which
     boxes are active at each frame."""
-    active = [
-        tuple(k for k, b in enumerate(boxes) if b["from"] is None or b["from"] - 1e-6 <= t <= b["to"] + 1e-6)
-        for t in times
-    ]
+    active = [tuple(k for k, b in enumerate(boxes) if covers(b, t)) for t in times]
     made = {}
 
     def make(act):
@@ -257,13 +261,13 @@ def sheet(d, idx, info, boxes, shots, changes, name, tmp):
     for sh in shots:
         for mk in sh["marks"]:
             t = mk["t"]
-            act = [b["box"] for b in boxes if b["from"] is None or b["from"] - 1e-6 <= t <= b["to"] + 1e-6]
+            act = [b["box"] for b in boxes if covers(b, t)]
             cells.append((t, mk["n"], f"{sh['id']} {mk['what']}", act if sh["left_out"] else [], mk["points"]))
     for ch in changes:
         if not any(m["points"] for m in ch["marks"]):
             continue  # nothing lines up: nothing to check on the sheet
         for (what, t), mk in zip((("before", ch["times"][0]), ("after", ch["times"][1])), ch["marks"]):
-            act = [b["box"] for b in boxes if b["from"] is None or b["from"] - 1e-6 <= t <= b["to"] + 1e-6]
+            act = [b["box"] for b in boxes if covers(b, t)]
             cells.append((t + 1e-6, mk["n"], f"{ch['id']} {what}", act if ch["left_out"] else [], mk["points"]))
     cells.sort(key=lambda c: (c[0], c[2]))
     cw, ch_, _ = cell_dims(info, None, CELL_LONG)

@@ -22,8 +22,8 @@ subject and brighter light, two other pictures under one caption, and a split sc
 The thresholds these clips check (framing.LINE_MIN, PLACE_ROWS, camera.SHAKE, MOVE_MIN) also hold on real clips: on a
 talking-head video cut from one wide take, every punch-in and punch-out lines up 6 to 15 blocks against 0 for the
 picture turned upside down, while the cuts between handheld takes of one object line up 3 at most; at a cut to a new
-outfit in one framing, or a jump cut, the parts in place line up in 7 to 14 rows of blocks, at cuts to other pictures
-(a caption kept over a punch-in among them) in 4 at most; locked shots shake under 0.0005 in both components and
+outfit in one framing, or a jump cut, the parts in place line up in 13 to 25 rows of 16 x 28 blocks, at cuts to other
+pictures (caption lines held over both among them) in 8 at most; locked shots shake under 0.0005 in both components and
 hand-held shots 0.0013 to 0.007 in the larger one. On 15 real clips, the whole picture's moves on shots from a still
 camera (a tripod shot with someone walking in front, a laptop lowered toward a propped camera, a person leaning back)
 had 0.00 to 0.11 of the picture moving with the fit, and the camera moves checked on frames 0.10 to 0.61, the lowest
@@ -845,11 +845,52 @@ class Unresolved(unittest.TestCase):
         p = riffsheet_lib.camera.compose(p, {"s": 1.0, "turn": 0.0, "dx": 0.1, "dy": -0.05}, 0.5)
         self.assertAlmostEqual(p[2], 0.1)
         self.assertAlmostEqual(p[3], -0.05)
-        # the point a zoom keeps in place: 2x about the right edge's middle
-        mv = riffsheet_lib.camera.change((1.0, 0.0, 0.0, 0.0), (2.0, 0.0, -0.5, 0.0), 0.5)
-        self.assertAlmostEqual(mv["about"][0], 1.0)
-        self.assertAlmostEqual(mv["about"][1], 0.5)
-        self.assertTrue(math.isclose(mv["scale"], 2.0))
+        # the channels: the frame-to-frame shifts of what is at the frame's center, added up; a zoom and a turn
+        # about the center move nothing there however far the first frame's center has gone
+        path = [(1.0, 0.0, 0.0, 0.0), (2.0, 0.0, -0.5, 0.0), (2.2, 0.3, -0.5, 0.0)]
+        ch = riffsheet_lib.camera.channels([path[0], path[1]], 0.5)
+        self.assertAlmostEqual(ch["x"][1], -0.5)
+        step = riffsheet_lib.camera.relative(path[1], riffsheet_lib.camera.compose(
+            path[1], {"s": 1.1, "turn": 0.3, "dx": 0.0, "dy": 0.0}, 0.5), 0.5)  # fmt: skip
+        self.assertAlmostEqual(step[2], 0.0)
+        self.assertAlmostEqual(step[3], 0.0)
+
+
+def eased(t, t0, t1, amount):
+    """A change of `amount` from t0 to t1 s, eased (smoothstep): its value at t."""
+    return amount * smoothstep(min(1.0, max(0.0, (t - t0) / (t1 - t0))))
+
+
+def framed_path(seconds, z=None, x=None, y=None, turn=None, about=(0.5, 0.5), fps=24, aspect=9 / 16):
+    """A path drawn as the frame sees it, frame by frame (compose): its size (`z`, the scale's log), the pan of its
+    content at the frame's center (`x`, `y`, shares of the frame) and its turn (degrees), each a function of time; a
+    size change grows about `about` (a point, or a function of time giving one), which moves the frame's center by
+    (s - 1) times its distance from that point."""
+    z, x, y, turn = (f or (lambda t: 0.0) for f in (z, x, y, turn))
+    where = about if callable(about) else (lambda t: about)
+    path = [(1.0, 0.0, 0.0, 0.0)]
+    for k in range(1, int(round(seconds * fps)) + 1):
+        t0, t1 = (k - 1) / fps, k / fps
+        s = math.exp(z(t1) - z(t0))
+        px, py = where(t1)
+        row = {"s": s, "turn": math.radians(turn(t1) - turn(t0))}
+        row["dx"] = x(t1) - x(t0) + (s - 1) * (0.5 - px)
+        row["dy"] = y(t1) - y(t0) + (s - 1) * (0.5 - py)
+        path.append(riffsheet_lib.camera.compose(path[-1], row, aspect))
+    return path
+
+
+def framed_moves(seconds, fps=24, **kw):
+    path = framed_path(seconds, fps=fps, **kw)
+    pts = [i / fps for i in range(len(path))]
+    return riffsheet_lib.camera.moves(path, ["step"] * (len(path) - 1), pts, 0, 1 / fps, 9 / 16)
+
+
+def only_moves(mvs):
+    """A shot's camera record holding these moves (for the words and values)."""
+    return {"measured": True, "steady": "smooth", "unresolved_share": 0.0, "scale": 1.0, "shift": [0.0, 0.0],
+            "outside": {"x": 0.0, "y": 0.0, "size": 0.0}, "shake": {"place": 0.0001, "scale": 0.0001},
+            "cadence": None, "moves": mvs, "picture": None, "unresolved": []}  # fmt: skip
 
 
 def drawn_path(parts, fps=24):
@@ -868,6 +909,11 @@ def moves_of(parts, fps=24):
     path = drawn_path(parts, fps)
     pts = [i / fps for i in range(len(path))]
     return riffsheet_lib.camera.moves(path, ["step"] * (len(path) - 1), pts, 0, 1 / fps, 9 / 16)
+
+
+def shake_of(path, known, dt):
+    """The shake and cadence of a path's channels, its steps `known` as shake_of takes them."""
+    return riffsheet_lib.camera.shake_of(riffsheet_lib.camera.channels(path, 9 / 16), known, dt)
 
 
 def stepped(steps, unit=0.004):
@@ -891,7 +937,7 @@ def camera_of(path, fps=24):
     C = riffsheet_lib.camera
     rows = []
     for p, q in zip(path, path[1:]):
-        s, r, x, y = C.relative(p, q, 9 / 16)
+        s, r, x, y = riffsheet_lib.camera.relative(p, q, 9 / 16)
         rows.append({"s": s, "turn": r, "dx": x, "dy": y, "agreement": 1.0, "blocks": 24})
     pts = [i / fps for i in range(len(path))]
     return C.shot_camera(rows, 0, len(path) - 1, pts, {"width": 360, "height": 640}, Flat(len(path)))[0]
@@ -959,35 +1005,85 @@ class PathMath(unittest.TestCase):
             ([0.5, 0.5, 0.5, 1.6] * 30, 4, 3.2, 30),
         ):
             path = stepped(steps)
-            shake, cad = C.shake_of(path, ["step"] * len(steps), 1 / 24)
+            shake, cad = shake_of(path, ["step"] * len(steps), 1 / 24)
             self.assertLessEqual(abs(cad["period"] - period), 0.05, (steps[:8], cad))
             self.assertLessEqual(abs(cad["ratio"] - ratio), 0.01, cad)
             self.assertLessEqual(abs(cad["steps"] - count), 1, cad)
-            self.assertLessEqual(cad["chance"], C.CADENCE_CHANCE, cad)
+            self.assertLessEqual(cad["chance"], riffsheet_lib.camera.CADENCE_CHANCE, cad)
             self.assertAlmostEqual(cad["period_s"], round(cad["period"] / 24, 3))
             self.assertLessEqual(max(shake.values()), 1e-6, shake)
         rnd = random.Random(5)
         steps = [rnd.uniform(0.5, 1.5) for _ in range(120)]
-        self.assertIsNone(C.shake_of(stepped(steps), ["step"] * 120, 1 / 24)[1])
+        self.assertIsNone(shake_of(stepped(steps), ["step"] * 120, 1 / 24)[1])
         # steps too small to measure: no cadence, and the unevenness is shake (no allowance)
-        shake, cad = C.shake_of(stepped([1, 1, 1, 2] * 40, 0.0002), ["step"] * 160, 1 / 24)
+        shake, cad = shake_of(stepped([1, 1, 1, 2] * 40, 0.0002), ["step"] * 160, 1 / 24)
         self.assertIsNone(cad)
         self.assertGreater(shake["scale"], 0)
         # without a measured cadence a frame shown early or late is shake: 1, 1, 1, 2 steps at random
         uneven = [1, 1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1] * 3
-        shake, cad = C.shake_of(stepped(uneven, 0.01), ["step"] * len(uneven), 1 / 24)
+        shake, cad = shake_of(stepped(uneven, 0.01), ["step"] * len(uneven), 1 / 24)
         self.assertIsNone(cad)
         self.assertGreater(shake["scale"], 0.001)
+        # a frame shown twice every 5 frames is said so: its step does not move the picture at all
+        cad = {"period": 5.0, "period_s": 0.208, "ratio": 0.0, "steps": 30, "measured": 150}
+        cam = dict(only_moves([]), cadence=cad)
+        self.assertIn("frame-rate cadence: every 0.208 s a frame shown twice, 30 of 150 steps", C.camera_words(cam))
+
+    def test_no_cadence_from_a_jittering_picture(self):
+        # a pan whose picture jitters about its course, independently each frame, makes each step pull against the
+        # next (the steps are negatively correlated): no cadence at more than the stated chance. On these 160 drawn
+        # pans 29ea55f, taking the steps as independent, found one on 10, each at a printed chance under 0.001
+        found = []
+        for speed, jit in ((0.003, 0.0005), (0.003, 0.001), (0.003, 0.002), (0.006, 0.002)):
+            for seed in range(40):
+                rnd = random.Random(seed)
+                x = [-speed * k + rnd.gauss(0, jit) for k in range(301)]
+                y = [rnd.gauss(0, jit) for _ in range(301)]
+                z = [rnd.gauss(0, jit / 3) for _ in range(301)]
+                cad = riffsheet_lib.camera.shake_of({"x": x, "y": y, "z": z}, ["step"] * 300, 1 / 30)[1]
+                if cad:
+                    found.append((speed, jit, seed, cad))
+        self.assertEqual(found, [])
+
+    def test_a_cadence_s_period_is_the_one_its_steps_repeat_over(self):
+        # steps every 4 frames 0.88, 1.14, 0.90, 1.57 the typical step (as on a real walking shot): a period of 4,
+        # whichever steps stand apart most as the fit measures them (29ea55f read a period of 2 on the whole picture,
+        # 4 with a box left out); steps alternating 1 and 1.6: a period of 2
+        for seed in range(4):
+            rnd = random.Random(seed)
+            steps = [v * (1 + rnd.gauss(0, 0.12)) for v in (0.88, 1.14, 0.9, 1.57) * 30]
+            path = stepped(steps)
+            cad = shake_of(path, ["step"] * len(steps), 1 / 24)[1]
+            self.assertLessEqual(abs(cad["period"] - 4), 0.05, (seed, cad))
+            self.assertGreater(cad["ratio"], 1.25, cad)  # the 1.57 against the median of the others
+            steps = [v * (1 + rnd.gauss(0, 0.12)) for v in (1.0, 1.6) * 60]
+            cad = shake_of(stepped(steps), ["step"] * len(steps), 1 / 24)[1]
+            self.assertLessEqual(abs(cad["period"] - 2), 0.05, (seed, cad))
+
+    def test_a_single_step_measured_across_is_a_measured_step(self):
+        # a picture jumping back and forth every frame (4.6 pixels of the 96-pixel picture): every other step does
+        # not follow from no motion and is measured across, from the frame before to the frame after, which measures
+        # that step; the shake counts it (29ea55f held such steps out of the shake: steadiness not measured)
+        C = riffsheet_lib.camera
+        rows = []
+        for i in range(47):
+            dx = 0.05 * (1 if i % 2 else -1)
+            r = {"s": 1.0, "turn": 0.0, "dx": dx, "dy": 0.0, "agreement": 0.95, "blocks": 24}
+            if i % 2:  # the frame-to-frame fit lost it; measured across that one step
+                r = dict(r, bridged=[i, i + 1], steps=[dict(r, agreement=0.2)])
+            rows.append(r)
+        pts = [i / 24 for i in range(48)]
+        cam = C.shot_camera(rows, 0, 47, pts, {"width": 360, "height": 640}, Flat(48))[0]
+        self.assertEqual(cam["steady"], "handheld", cam)
+        self.assertGreater(cam["shake"]["place"], 10 * C.SHAKE, cam)
+        self.assertEqual(cam["unresolved"], [], cam)
 
     def test_a_pan_during_part_of_a_push_in(self):
-        # a 1.5x push-in over 4 s with a pan right of 0.2 at 1-2 s: two moves, the pan with its time. The pan makes
-        # all its change while the push goes on, the push a quarter of its own while the pan does: not one move
-        path = []
-        for i in range(97):
-            u = smoothstep(min(1.0, max(0.0, (i - 24) / 24)))
-            path.append((math.exp(math.log(1.5) * i / 96), 0.0, -0.2 * u, 0.0))
-        pts = [i / 24 for i in range(97)]
-        mvs = riffsheet_lib.camera.moves(path, ["step"] * 96, pts, 0, 1 / 24, 9 / 16)
+        # a 1.5x push-in about the frame's center over 4 s with a pan right of 0.2 at 1-2 s: two moves, the pan with
+        # its time. The pan makes all its change while the push goes on, the push a quarter of its own while the pan
+        # does: not one move; the push is toward the center, the pan not counted in it again (29ea55f printed
+        # `push in 1.50x toward 0.90,0.50` beside the pan: the pan twice)
+        mvs = framed_moves(4.0, z=lambda t: math.log(1.5) * t / 4, x=lambda t: -eased(t, 1.0, 2.0, 0.2))
         self.assertEqual(sorted(m["kind"] for m in mvs), ["place", "zoom"], mvs)
         pan = next(m for m in mvs if m["kind"] == "place")
         self.assertEqual(pan["axes"], "x")
@@ -997,11 +1093,88 @@ class PathMath(unittest.TestCase):
         self.assertRegex(riffsheet_lib.camera.move_words(pan), r"^pan right 0\.20 (0\.9|1\.)\d+-(1\.9|2\.0)\d+ s$")
         zoom = next(m for m in mvs if m["kind"] == "zoom")
         self.assertLessEqual(abs(zoom["scale"] - 1.5), SCALE, zoom)
-        # a push-in toward a point right of the middle moves the middle along: that shift goes on all through the
-        # push-in, one move, the point it grows about in its words
-        (mv,) = moves_of([(96, math.log(1.5), -0.2, 0)])
-        self.assertEqual((mv["kind"], mv["axes"]), ("zoom", "x"))
-        self.assertRegex(riffsheet_lib.camera.move_words(mv), r"^push in 1\.50x toward 0\.9\d,0\.50 ")
+        self.assertRegex(riffsheet_lib.camera.move_words(zoom), r"^push in 1\.50x toward 0\.(49|50|51),0\.50 ")
+
+    def test_an_off_center_push_in_is_one_push_toward_its_point(self):
+        # a push-in toward a point right of the middle moves the frame's center along: that shift goes on all
+        # through the push-in, one move, the point it grows about in its words, the shift in its values (the teapot)
+        for px, py in ((0.9, 0.5), (0.3, 0.2)):
+            (mv,) = framed_moves(4.0, z=lambda t: math.log(1.5) * eased(t, 0, 4, 1), about=(px, py))
+            self.assertEqual(mv["kind"], "zoom", mv)
+            self.assertTrue(mv["toward"], mv)
+            self.assertRegex(riffsheet_lib.camera.move_words(mv), rf"^push in 1\.50x toward {px:.2f},{py:.2f} ")
+            values = dict((name, v) for _, name, v, *_ in riffsheet_lib.camera.camera_values(only_moves([mv])))
+            self.assertAlmostEqual(values["move 1 toward x"], px, delta=0.01)
+
+    def test_amounts_measured_on_the_frame_not_on_the_first_picture(self):
+        # a 3x push-in toward a point near the right edge leaves the shot's first frame's center far off the frame
+        # (29ea55f cut the place on where that point went, and measured each move's shift as its motion: a lever)
+        push = lambda t: math.log(3) * eased(t, 0, 1.5, 1)  # noqa: E731
+        # then the picture turns 10 degrees about the center and pulls out 1.1x about it: nothing at the frame's
+        # center moves, so no pan or tilt (29ea55f: a pan or tilt of tenths of the frame from the lever)
+        mvs = framed_moves(
+            5.0,
+            z=lambda t: push(t) - math.log(1.1) * eased(t, 3.5, 4.5, 1),
+            turn=lambda t: eased(t, 2.0, 3.0, 10.0),
+            about=lambda t: (0.85, 0.5) if t < 1.6 else (0.5, 0.5),
+        )
+        self.assertEqual([m["kind"] for m in mvs], ["zoom", "zoom"], mvs)
+        self.assertTrue(mvs[0]["toward"], mvs)  # the first push's own shift is said by its point
+        self.assertRegex(riffsheet_lib.camera.move_words(mvs[0]), r"^push in 3\.00x toward 0\.8\d,0\.50 ")
+        self.assertNotIn("axes", mvs[1])
+        self.assertRegex(riffsheet_lib.camera.move_words(mvs[1]), r"^pull out 1\.(09|10)x toward 0\.50,0\.50 ")
+        # then, zoomed in, a pan of 0.1 of the frame while the picture turns 5 degrees: the pan as the frame's
+        # content moves, 0.10
+        mvs = framed_moves(
+            5.0,
+            z=push,
+            x=lambda t: -eased(t, 2.5, 3.5, 0.1),
+            turn=lambda t: eased(t, 2.5, 3.5, 5.0),
+            about=lambda t: (0.85, 0.5) if t < 1.6 else (0.5, 0.5),
+        )
+        pan = next(m for m in mvs if m["kind"] == "place")
+        self.assertLessEqual(abs(pan["shift"][0] + 0.1), PLACE, pan)
+        self.assertIn("pan right 0.10 ", riffsheet_lib.camera.move_words(pan))
+
+    def test_each_change_counted_once(self):
+        # a push-in 1.5x at 0-1.2 s joined to a pan of 0.3 at 0.2-2.6 s (0.22 of it in the first second), and a
+        # push-in 1.3x at 1.9-2.6 s on its own: each axis's amount from its own piece over its own time, so the
+        # second push-in is not counted again in the first (29ea55f: `push in 1.91x toward 0.83,0.50` and `push in
+        # 1.29x`, the pan in neither)
+        mvs = framed_moves(
+            3.3,
+            z=lambda t: eased(t, 0, 1.2, math.log(1.5)) + eased(t, 1.9, 2.6, math.log(1.3)),
+            x=lambda t: -eased(t, 0.2, 1.2, 0.22) - eased(t, 1.2, 2.6, 0.08),
+        )
+        zooms = [m for m in mvs if m["kind"] == "zoom"]
+        self.assertEqual(len(zooms), 2, mvs)
+        for mv, drawn in zip(zooms, (1.5, 1.3)):
+            self.assertLessEqual(abs(mv["scale"] - drawn), SCALE, mv)
+        first = zooms[0]
+        self.assertEqual(first["axes"], "x", first)
+        self.assertLessEqual(abs(first["shift"][0] + 0.3), PLACE, first)
+        words = riffsheet_lib.camera.move_words(first)
+        self.assertRegex(words, r"^push in 1\.(49|50|51)x 0\.\d+-1\.\d+ s and pan right 0\.(29|30) 0\.\d+-2\.\d+ s$")
+        names = [name for _, name, *_ in riffsheet_lib.camera.camera_values(only_moves([first]))]
+        for name in ("move 1 push in from", "move 1 push in to", "move 1 pan right from", "move 1 pan right to"):
+            self.assertIn(name, names)
+        # the words' numbers are the item's values
+        it = riffsheet_lib.ledger.item("camera:S1", "camera", (0, 3.3), words, riffsheet_lib.camera.camera_values(
+            only_moves([first])))  # fmt: skip
+        values = riffsheet_lib.coverage.item_values("", it, None, [])
+        for n in riffsheet_lib.sources.numbers(words):
+            self.assertTrue(riffsheet_lib.sources.agrees(n, values, 1 / 24), (n, words))
+
+    def test_the_largest_moves_by_how_far_the_content_moves(self):
+        # the SHOTS line's largest moves are ranked by how far each moves the frame's content, pans, tilts and zooms
+        # alike: a push-in of 1.10x with a pan of 0.45 outranks a tilt of 0.26 (29ea55f ranked a zoom by its scale)
+        C = riffsheet_lib.camera
+        tilt = {"kind": "place", "axes": "y", "from": 0.0, "to": 1.0, "scale": 1.0, "shift": [0.0, 0.26]}
+        both = {"kind": "zoom", "axes": "x", "from": 1.0, "to": 2.0, "scale": 1.1, "shift": [-0.45, 0.0],
+                "times": {"z": [1.0, 1.5], "x": [1.0, 2.0]}}  # fmt: skip
+        words = C.camera_words(only_moves([tilt, both]), most=1)
+        self.assertIn("push in 1.10x 1.000-1.500 s and pan right 0.45 1.000-2.000 s", words)
+        self.assertNotIn("tilt up", words)
 
     def test_a_tilt_under_a_running_bounce(self):
         # a runner's selfie at 30 fps: the picture bounces 0.01 up and down every 10 frames, tilts up 0.22 from 0.3 to
@@ -1082,28 +1255,31 @@ GRID = [[x, y] for y in (0.1, 0.3, 0.5, 0.7, 0.9) for x in (0.1, 0.3, 0.5, 0.7, 
 FOLLOWUPS = {}  # name -> (record, printout) of the `camera` runs over the third clip
 
 
-ALL_OUT = [  # the third clip's parts that are not background, as one run over the whole clip leaves them out
-    "0,0.09,1,0.23@0-1.467",  # C1's caption band
-    "0.2,0.3,0.8,1@1.5-3.967",  # the rectangle in front of C2 and C3
-    "0.1,0.09,0.9,0.2@5.5-8.467",  # C5 to C7: the three caption lines and the corner mark
-    "0.1,0.45,0.9,0.56@5.5-8.467",
-    "0.1,0.81,0.9,0.91@5.5-8.467",
-    "0.69,0.93,1,1@5.5-8.467",
-    "0,0,1,0.63@8.5-10.467",  # C8 and C9: the upper pane
-    "0,0.07,1,0.28@11.7-15.1",  # C11's caption band
+ALL_OUT = [  # the third clip's parts that are not background, as one run over the whole clip leaves them out, each
+    # for the shots' spans as SHOTS prints them (from a shot's start up to the next one's)
+    "0,0.09,1,0.23@0-1.5",  # C1's caption band
+    "0.2,0.3,0.8,1@1.5-4.0",  # the rectangle in front of C2 and C3's first second
+    "0.1,0.09,0.9,0.2@5.5-8.5",  # C5 to C7: the three caption lines and the corner mark
+    "0.1,0.45,0.9,0.56@5.5-8.5",
+    "0.1,0.81,0.9,0.91@5.5-8.5",
+    "0.69,0.93,1,1@5.5-8.5",
+    "0,0,1,0.63@8.5-10.5",  # C8 and C9: the upper pane
+    "0,0.07,1,0.28@12.1-15.1",  # C11's caption band
 ]
 
 
 def followups(d):
     """The `camera` runs over the third clip, made once: the caption band left out of C1; the rectangle left out of
-    C2, and of C3 for the first second, while it is there; all but the gray band left out of C4; and one run over the
-    whole clip with every part that is not background left out where it is (ALL_OUT)."""
+    C2, and of C3 for the first second, while it is there; all but the gray band left out of C4; one run over the
+    whole clip with every part that is not background left out where it is (ALL_OUT); and one with only a corner of
+    3% of the frame left out."""
     runs = {
         "caption": ["--shot", "S1", "--leave-out", "0,0.09,1,0.23"],
         "selfie": ["--shot", "S2", "--leave-out", "0.2,0.3,0.8,1"],
         "selfie_then": ["--shot", "S3", "--leave-out", f"0.2,0.3,0.8,1@{90 / FPS:.2f}-{119 / FPS:.2f}"],
         "flat": ["--shot", "S4", "--leave-out", "0,0.2,1,1"],
         "all": [x for box in ALL_OUT for x in ("--leave-out", box)],
+        "corner": ["--leave-out", "0,0,0.03,0.03"],
     }
     for name, args in runs.items():
         if name not in FOLLOWUPS:
@@ -1211,6 +1387,17 @@ class LeftOut(unittest.TestCase):
         ids = [it["id"] for it in riffsheet_lib.ledger.load(self.d) if it["id"].startswith("camera:caption:")]
         self.assertEqual(ids, ["camera:caption:S1"])
 
+    def test_a_box_s_time_holds_the_frames_its_printed_times_name(self):
+        # @S-E holds the frames from S up to E as the scan prints their times, not the frame at E: a shot's span or a
+        # split layout's copied as it is (12.267-16.167, the next shot starting at 16.167) leaves the next shot's
+        # first frame alone (29ea55f also covered it: a shot of 30 frames at 30 fps ending at 16.1333 s)
+        import riffsheet_lib.camerafollow as CF
+
+        box = CF.leave_out("0,0,1,0.5@12.267-16.167")
+        for t, want in ((12.266667, True), (16.133333, True), (16.166667, False), (12.233333, False)):
+            self.assertEqual(CF.covers(box, t), want, t)
+        refused(self, cs("camera", self.d, "--shot", "S1", "--leave-out", "0,0,1,0.5@1-1"), "S earlier than E")
+
     def test_refusals(self):
         r = cs("track", self.d, "--from", "0.2", "--to", "1.4")
         self.assertEqual(r.returncode, 2, r.stderr)
@@ -1239,11 +1426,13 @@ class Layers(unittest.TestCase):
 
     def test_held_captions_line_up_in_place(self):
         # C6 to C7, another picture under the same captions and mark: the whole picture's blocks in place are the
-        # captions', in enough rows to read the same framing; the scan says where they lie, every band on a caption
-        # line or on the mark
+        # captions', and the scan says where they lie, every band on a caption line or on the mark; on blocks of 16 by
+        # 28 they fill too few rows to read the same framing (29ea55f, on 8 by 14, read the same framing: 21 blocks
+        # in 7 rows)
         rec = cut_at(self.ix, 225)["framing"]
-        self.assertIs(rec["same_framing"], True, rec)
-        self.assertGreaterEqual(rec["in_place"]["rows"], riffsheet_lib.framing.PLACE_ROWS, rec)
+        self.assertIs(rec["same_framing"], False, rec)
+        self.assertGreaterEqual(rec["in_place"]["lined_up"], riffsheet_lib.framing.LINE_MIN, rec)
+        self.assertLess(rec["in_place"]["rows"], riffsheet_lib.framing.PLACE_ROWS, rec)
         for b in rec["in_place"]["bands"]:
             on = any(b[1] < (y + 60) / H + 0.01 and b[3] > y / H - 0.01 for y in LINES) or b[3] > MARK[1] / H
             self.assertTrue(on, (b, rec["in_place"]["bands"]))
@@ -1312,6 +1501,33 @@ class Layers(unittest.TestCase):
         self.assertEqual(spans, [im["span"] for im in self.all["images"]])
         self.assertEqual((spans[0][0], spans[-1][1]), (self.all["window"][0], self.all["window"][1]))
         self.assertIn("camera:all:cut:6 at 7.500 s: another picture", self.out)
+
+
+class SmallBoxLeftOut(unittest.TestCase):
+    """A box changes only what it covers: a run with a corner of 3% of the frame left out (nothing there but the
+    textures' corners) reads every shot and every shot change as the scan does (29ea55f switched to other blocks
+    whenever any box was active, and two real shot changes and five shots read otherwise)."""
+
+    def test_the_same_as_the_scan(self):
+        d = scan("camera3")
+        rec, _ = followups(d)["corner"]
+        ix = index(d)
+        C = riffsheet_lib.camera
+        for sh in rec["shots"]:
+            self.assertTrue(sh["left_out"], sh["id"])
+            got, want = sh["camera"], next(x for x in ix["shots"] if x["id"] == sh["id"])["camera"]
+            self.assertEqual(got.get("steady"), want.get("steady"), sh["id"])
+            self.assertEqual([C.move_words(m) for m in got.get("moves") or []],
+                             [C.move_words(m) for m in want.get("moves") or []], sh["id"])  # fmt: skip
+            self.assertEqual(bool(got.get("cadence")), bool(want.get("cadence")), sh["id"])
+        cuts = {iid: e for e, iid in riffsheet_lib.coverage.change_ids(ix["events"])}
+        for ch in rec["changes"]:
+            want = cuts[ch["id"]]["framing"]
+            self.assertEqual(
+                (ch["framing"].get("same_framing"), ch["framing"].get("change")),
+                (want.get("same_framing"), want.get("change")),
+                ch["id"],
+            )
 
 
 class NothingLeftOut(unittest.TestCase):
