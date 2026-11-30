@@ -1713,7 +1713,8 @@ def sheet_ledger_lines(d):
     out = [
         f"LEDGER ({len(items)} item(s) to account for: cite each in a source mark, use it in the judgment (a caption "
         f"reading a state, a line holding a transcriber's line's words, a segment boundary on a cut or its time "
-        f"written mm:ss.s in its segment), or list it under skip with why)"
+        f"written mm:ss.s in its segment), or list it under skip with why; a range such as loud:3-9 or "
+        f"state:cap:T2-T5 stands for each item in it, in a mark or under skip)"
     ]
     for it in items:
         a, b = it["time"]
