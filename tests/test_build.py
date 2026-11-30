@@ -596,6 +596,7 @@ class SourceMarkNames(MainClipCase):
             self.assertIn(row, r.stdout)
         self.assertIn("graphic:red    4.500–5.500 s   drawn element red", r.stdout)
         self.assertIn("SOURCE MARKS: wrap each checkable statement where it is written", r.stdout)
+        self.assertIn("so the mark holds only the words that state the measurement", r.stdout)
         self.assertNotIn("DETAIL WORDS", r.stdout)
         r = cs("color", self.d, "--at", "5.0", "--box", "0.13,0.17,0.31,0.24")
         ok(self, r)
