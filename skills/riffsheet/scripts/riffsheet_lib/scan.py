@@ -41,6 +41,7 @@ from .picture import (
 )
 from .scandir import forget_followups, label_word, nearest_frame, scratch_dir
 from .sheets import cell_dims, compose, fit_cell, label_fs, wrap
+from .sound import load_sound, measure_sound, record_sound, sound_lines
 from .transcript import join_words, load_words, speech_doubt, words_in
 from .util import die, even, fmt_t, warn, write_json, write_text
 
@@ -407,6 +408,7 @@ def cmd_scan(a):
     regions = region_settles(video, info, text_regions(M, events, base, info), N)
     fixed = fixed_layers(video, info, M["pts"], tmp)
     audio = measure_audio(video, words) if info["has_audio"] else None
+    sound = measure_sound(video, words, audio["silences"]) if audio else None
     shots = find_shots(M, events, info)
     # ---- split layouts and drawn elements, measured (offered to the agent as ready regions)
     panes = find_panes(video, info, pts, events, shots, tmp)
@@ -447,6 +449,7 @@ def cmd_scan(a):
     forget(out)  # a hearing record and cut sound files belong to the video they were made for
     # so do the records and pictures follow-up commands wrote, and the earlier scan's element records and pictures
     forget_followups(out, keep=[im["path"] for im in images])
+    record_sound(out, sound)  # DIR/sound.json and its ledger items (removed when there is no audio)
     for m in elements:  # written after them: an element of this scan may have the id of an earlier one
         write_json(
             os.path.join(out, "look", m["id"] + ".json"), element_record(m, m["id"]), indent=1, ensure_ascii=False
@@ -738,6 +741,8 @@ def summary_text(ix, out):
                 + (", ".join(f"{a:.1f}-{b:.1f} {f:.0f}" for a, b, f, _ in uv["pauses"]) or "none")
             )
         L.append("  RMS dB per 0.5 s from 0.0: " + " ".join(str(x) for x in au["rms_db_per_0_5s"]))
+        L.append("")
+        L += sound_lines(load_sound(out))
         L.append("")
     if ix.get("sound_at_cuts"):
         L += sound_at_lines(ix["sound_at_cuts"])
