@@ -145,9 +145,9 @@ def frame_interval(pts):
     return statistics.median(pts[i] - pts[i - 1] for i in range(1, len(pts)))
 
 
-def _v(out, kind, label, x):
+def _v(out, kind, label, x, way=None):
     if isinstance(x, (int, float)) and not isinstance(x, bool):
-        out.append((kind, label, x))
+        out.append((kind, label, x) + ((way,) if way else ()))
 
 
 def _times(out, label, a, b):
@@ -168,8 +168,9 @@ def _box(out, label, b):
 def item_values(d, item, src, pts):
     """The measured values of one ledger item, as (kind, label, value), kind one of ledger.VALUE_KINDS: time
     (seconds), db, share (a fraction of the frame or of a whole), scale (times as large), count, rate (per second)
-    or color (#RRGGBB). `src` is what the item stands for (scan_items), or None for an item a follow-up command
-    added; for an item of a kind this module does not know, its time and the values it carries."""
+    or color (#RRGGBB); an amount with a direction as (kind, label, value, way), way one of ledger.WAYS. `src` is
+    what the item stands for (scan_items), or None for an item a follow-up command added; for an item of a kind this
+    module does not know, its time and the values it carries."""
     out = []
     a, b = item["time"]
     _times(out, item["id"], a, b)
@@ -252,7 +253,7 @@ def item_values(d, item, src, pts):
         if v.get("kind") == "color":
             out.append(("color", v["name"], v["value"]))
         else:
-            _v(out, v.get("kind"), v.get("name"), v.get("value"))
+            _v(out, v.get("kind"), v.get("name"), v.get("value"), v.get("way"))
     return out
 
 

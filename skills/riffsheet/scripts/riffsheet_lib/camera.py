@@ -1107,16 +1107,17 @@ def zoom_values(name, s, words=("push in", "pull out")):
 def shift_values(name, dx, dy, camera=True):
     """The picture's shift as values: signed (right and down positive) and, as the words give it, each amount named
     by its direction: the camera's way (the picture moving left is a pan right, moving down a tilt up), or the
-    offset's own (right, left, down, up) when `camera` is False."""
+    offset's own (right, left, down, up) when `camera` is False. Each carries its way (ledger.WAYS): a number
+    written with a sign is compared only with the signed ones, one without only with the named ones."""
     if camera:
         side, vert = ("pan right" if dx < 0 else "pan left"), ("tilt up" if dy > 0 else "tilt down")
     else:
         side, vert = ("right" if dx >= 0 else "left"), ("down" if dy >= 0 else "up")
     return [
-        ("share", f"{name}picture shift x (right +)" if camera else f"{name}x (right +)", dx),
-        ("share", f"{name}picture shift y (down +)" if camera else f"{name}y (down +)", dy),
-        ("share", f"{name}{side}", abs(dx)),
-        ("share", f"{name}{vert}", abs(dy)),
+        ("share", f"{name}picture shift x (right +)" if camera else f"{name}x (right +)", dx, "signed"),
+        ("share", f"{name}picture shift y (down +)" if camera else f"{name}y (down +)", dy, "signed"),
+        ("share", f"{name}{side}", abs(dx), "named"),
+        ("share", f"{name}{vert}", abs(dy), "named"),
     ]
 
 

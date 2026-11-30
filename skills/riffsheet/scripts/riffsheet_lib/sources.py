@@ -54,10 +54,11 @@ COLOR_TOL = 40  # a written #RRGGBB agrees with a measured color within this man
 NUMBER_RE = re.compile(
     r"(?P<hex>#[0-9A-Fa-f]{6})(?![0-9A-Za-z])"
     r"|(?<![\w.:#])(?P<mm>\d{1,2}):(?P<ss>\d{2}(?:\.\d+)?)(?![\w:])"
-    r"|(?<![\w.:#])(?P<neg>(?<![\w.])[-−])?(?P<num>\d+(?:\.\d+)?)"
+    r"|(?<![\w.:#])(?P<sign>(?<![\w.])[-−+])?(?P<num>\d+(?:\.\d+)?)"
     r"(?:\s?(?P<unit>ms|seconds?|secs?|s|dB|db|%|frames?|fr|px|fps|x"
     r"|(?:(?:words?|characters?)\s?)?(?:/\s?s|per\s+second)))?(?![\w.]?\w)"
 )
+SIGNS = ("+", "-", "−")  # a number written with one of these is signed (comparable())
 RANGE_JOIN_RE = re.compile(r"\s*[-–—]\s*|\s+to\s+")  # what joins the two ends of a range: 1.0–2.0 s, 1.0 to 2.0 s
 UNIT_KIND = {
     "ms": "time",
@@ -209,7 +210,7 @@ def numbers(words):
         num = m.group("num")
         dec = len(num.partition(".")[2])
         val, prec = float(num), 0.5 * 10**-dec
-        if m.group("neg"):
+        if m.group("sign") in ("-", "−"):
             val = -val
         if unit == "fps":
             continue  # no item measures a frame rate
@@ -223,17 +224,33 @@ def numbers(words):
     return out
 
 
+def signed(number):
+    """Whether a number was written with a sign (+0.12, -0.05, −0.05)."""
+    return number[0][:1] in SIGNS
+
+
+def comparable(number, value):
+    """Whether a number is compared with a value: of its own kind, and, for an amount with a direction
+    (ledger.WAYS), a number written with a sign only with a signed amount and one without only with an amount
+    named by its direction, so the value it agrees with names the way that was measured (`pans right 0.13` where
+    the picture moved right 0.13 agrees with `pan left`, never with `picture shift x (right +)`)."""
+    way = value[3] if len(value) > 3 else None
+    return value[0] == number[1] and (way is None or (way == "signed") == signed(number))
+
+
 def agrees(number, values, frame):
     """The measured value a written number agrees with, as its label, or None. A number is compared only with the
     values of its own kind (a time with times, a scale with scales, a level with levels, a share with shares, a
-    count with counts, a rate with rates, a color with colors). A time agrees within one frame interval, or within
-    half a unit of its last digit when it is written coarser than that (2.3 agrees with 2.333 at 30 fps, 2.4 does
-    not); a level, a share, a scale or a rate within half a unit of its last digit, but at least FLOOR and at most
-    COARSEST; a count exactly; a color within COLOR_TOL levels in each channel."""
+    count with counts, a rate with rates, a color with colors), and with an amount with a direction only as
+    comparable() says. A time agrees within one frame interval, or within half a unit of its last digit when it is
+    written coarser than that (2.3 agrees with 2.333 at 30 fps, 2.4 does not); a level, a share, a scale or a rate
+    within half a unit of its last digit, but at least FLOOR and at most COARSEST; a count exactly; a color within
+    COLOR_TOL levels in each channel."""
     _, kind, val, prec = number
-    for vk, label, x in values:
-        if vk != kind:
+    for value in values:
+        if not comparable(number, value):
             continue
+        _, label, x = value[:3]
         if kind == "color":
             if _near(val, x, COLOR_TOL):
                 return label
@@ -584,15 +601,25 @@ KIND_NAME = {k: v.split(" (")[0] for k, v in KIND_WORDS.items()}
 
 
 def _nearest(n, values):
-    """The measured values of its kind nearest a number that agreed with none, for the message; when none of its
-    kind is measured, the kinds that are."""
+    """The measured values it is compared with nearest a number that agreed with none, for the message; when it is
+    compared with none (its sign matches no amount of its kind, or none of its kind is measured), why."""
     _, kind, val, _ = n
     if kind == "color":
-        cols = [f"{label} {x}" for vk, label, x in values if vk == "color"]
+        cols = [f"{v[1]} {v[2]}" for v in values if v[0] == "color"]
         return f"{n[0]} vs " + (", ".join(cols[:3]) if cols else "no color measured")
-    same = [(abs(x - val), label, x) for vk, label, x in values if vk == kind]
+    same = [(abs(v[2] - val), v[1], v[2]) for v in values if comparable(n, v)]
+    other = sorted((abs(v[2] - val), v[1], v[2]) for v in values if v[0] == kind and not comparable(n, v))
+    if not same and other:
+        how = (
+            "with a sign, so it is compared only with signed amounts"
+            if signed(n)
+            else "without a sign, so it is compared only with amounts named by their direction"
+        )
+        return f"{n[0]} is written {how}, and none is measured there: " + ", ".join(
+            f"{label} {x:g}" for _, label, x in other[:2]
+        )
     if not same:
-        kinds = sorted({vk for vk, _, _ in values}, key=list(KIND_WORDS).index)
+        kinds = sorted({v[0] for v in values}, key=list(KIND_WORDS).index)
         return f"{n[0]} is read as a {KIND_WORDS[kind]}, and no {kind} is measured there" + (
             f" (measured: {', '.join(KIND_WORDS[k] for k in kinds)}; write the number with its unit)" if kinds else ""
         )

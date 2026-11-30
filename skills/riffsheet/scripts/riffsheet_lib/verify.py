@@ -329,7 +329,7 @@ VALUES_HEAD = (
 def measured_text(head, summary, values):
     """One measurement as the verifier reads it: what it is, its summary, and each value measured with its unit."""
     lines = [head] + ([summary] if summary else []) + [VALUES_HEAD]
-    for k, label, x in values:
+    for k, label, x, *_ in values:
         lines.append(f"  {label}: " + (x if k == "color" else f"{x:g}{UNITS.get(k, '')}"))
     return "\n".join(lines) + "\n"
 

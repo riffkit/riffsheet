@@ -37,21 +37,28 @@ VALUE_KINDS = (
     "rate",  # per second
     "color",  # #RRGGBB
 )
+# how an amount with a direction keeps it: `signed`, its sign gives the direction, as its name says which way is
+# positive (`picture shift x (right +)`); or `named`, a size with no sign, the direction in its name (`pan left`). A
+# number written with a sign is compared only with signed amounts, one without a sign only with named ones (and
+# each with every value that has no direction), so the value a number agrees with names the way that was measured
+WAYS = ("signed", "named")
 
 
 def item(id_, kind, time, summary, values=None):
     """One ledger item: its id, its kind, its time range in seconds [a, b] and a one-line summary; `values`, the
-    numbers it measured, as (kind, name, value) with kind one of VALUE_KINDS, which a statement citing it as
-    measured is checked against. Kept as {"name", "kind", "value"}, in order; a value not measured (not a number)
-    is left out."""
+    numbers it measured, as (kind, name, value) or, for an amount with a direction, (kind, name, value, way) with
+    way one of WAYS; kind one of VALUE_KINDS. A statement citing it as measured is checked against them. Kept as
+    {"name", "kind", "value"} (and "way"), in order; a value not measured (not a number) is left out."""
     a, b = time
     out = {"id": id_, "kind": kind, "time": [round(float(a), 3), round(float(b), 3)], "summary": summary}
     vals = []
-    for k, name, v in values or ():
+    for k, name, v, *way in values or ():
         if k not in VALUE_KINDS:
             raise ValueError(f"value {name!r} of {id_}: kind {k!r} is not one of {', '.join(VALUE_KINDS)}")
+        if way and way[0] not in WAYS:
+            raise ValueError(f"value {name!r} of {id_}: way {way[0]!r} is not one of {', '.join(WAYS)}")
         if isinstance(v, (int, float)) and not isinstance(v, bool) or k == "color" and isinstance(v, str):
-            vals.append({"name": name, "kind": k, "value": v})
+            vals.append({"name": name, "kind": k, "value": v, **({"way": way[0]} if way else {})})
     if vals:
         out["values"] = vals
     return out

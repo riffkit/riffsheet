@@ -212,13 +212,13 @@ class Directions(unittest.TestCase):
 
         words = camera.move_words(self.CAM["moves"][1])
         self.assertEqual(words, "pan left 0.10 and tilt down 0.05 2.000-3.000 s")
-        values = [v[:3] for v in camera.camera_values(self.CAM)]
+        values = camera.camera_values(self.CAM)
         got = [(n[0], n[1], sources.agrees(n, values, FRAME)) for n in sources.numbers(words)]
         self.assertEqual(
             [x[:2] for x in got], [("0.10", "share"), ("0.05", "share"), ("2.000", "time"), ("3.000 s", "time")]
         )
         self.assertEqual([x[2] for x in got[2:]], ["move 1 to", "move 2 to"])  # move 1 ends where move 2 starts
-        self.assertTrue(all(x[2] for x in got), got)
+        self.assertEqual([x[2] for x in got[:2]], ["pan left", "tilt down"])  # named the way it was measured
         self.assertIn(
             "unresolved 1.000-1.200 s",
             camera.camera_words(dict(self.CAM, steady="handheld", unresolved=[{"from": 1.0, "to": 1.2}])),
@@ -227,7 +227,7 @@ class Directions(unittest.TestCase):
     def test_camera_values_carry_their_direction(self):
         from riffsheet_lib import camera
 
-        got = {name: (k, v) for k, name, v in camera.camera_values(self.CAM)}
+        got = {name: (k, v) for k, name, v, *_ in camera.camera_values(self.CAM)}
         self.assertEqual(got["pulled out over the shot"], ("scale", 1.25))
         self.assertEqual(got["scale (over 1: larger)"], ("scale", 0.8))
         self.assertEqual(got["picture shift x (right +)"], ("share", 0.1))
@@ -238,7 +238,7 @@ class Directions(unittest.TestCase):
         self.assertEqual(got["move 2 tilt down"], ("share", 0.05))
         self.assertNotIn("pan right", got)
         self.assertNotIn("move 1 push in", got)
-        values = [(k, name, v) for k, name, v in camera.camera_values(self.CAM)]
+        values = camera.camera_values(self.CAM)
 
         def agree(text):
             (n,) = sources.numbers(text)
@@ -247,16 +247,50 @@ class Directions(unittest.TestCase):
         self.assertEqual(agree("1.25x"), "pulled out over the shot")  # its name says out, whatever the words say
         self.assertEqual(agree("-0.05"), "picture shift y (down +)")  # a signed number agrees only with its sign
         self.assertEqual(agree("0.8x"), "scale (over 1: larger)")
-        framing = {name: v for _, name, v in camera.framing_values(
+        framing = {name: v for _, name, v, *_ in camera.framing_values(
             {"same_framing": True, "change": "pulled out", "scale": 0.64, "crop": [0.1, 0.1, 0.74, 0.74],
              "offset": [-0.08, 0.02], "turn": 0.0})}  # fmt: skip
         self.assertEqual(framing["pulled out"], 1.562)
         self.assertEqual(
             (framing["offset left"], framing["offset down"], framing["offset x (right +)"]), (0.08, 0.02, -0.08)
         )
+        self.assertEqual(agree("0.1"), "pan left")  # no sign: only an amount named by its direction
+        self.assertEqual(agree("+0.1"), "picture shift x (right +)")  # a sign: only a signed amount
+        self.assertIsNone(agree("-0.10"))  # written to a hundredth: not the y shift -0.05
         text = verify.measured_text("camera:S2 (camera), 0.000-4.000 s", "camera of S2", values)
         self.assertIn("  move 2 pan left: 0.1\n", text)
         self.assertIn("  move 1 pull out: 1.25x\n", text)
+
+    def test_a_wrong_way_amount_agrees_with_the_name_of_the_way_measured(self):
+        """`pans right 0.10` where the picture moved right 0.10 (the camera panned left): the number has no sign, so
+        it is compared only with the amounts named by their direction and agrees with `pan left`, never with the
+        signed `picture shift x (right +)`, which would read as a confirmation of "right". The ways ride on the
+        ledger item."""
+        from riffsheet_lib import camera
+
+        it = ledger.item("camera:S2", "camera", (0.0, 4.0), "camera of S2", camera.camera_values(self.CAM))
+        ways = {v["name"]: v.get("way") for v in it["values"]}
+        self.assertEqual(
+            (ways["picture shift x (right +)"], ways["pan left"], ways["drift"]), ("signed", "named", None)
+        )
+        src = sources.Sources(
+            "", {}, {"camera:S2": it}, lambda x: coverage.item_values("", x, None, []), {}, {}, False, FRAME
+        )
+
+        def mark(text):
+            src.take(text, [0.0, 4.0], "here", [])
+            return src.marks[-1]
+
+        m = mark("{the camera pans right 0.10|measured:camera:S2}")
+        self.assertEqual((m["checks"]["numbers agree"]["state"], m["agrees"]), ("passed", ["0.10 = pan left"]))
+        m = mark("{the picture shifts +0.10|measured:camera:S2}")
+        self.assertEqual(m["agrees"], ["+0.10 = picture shift x (right +)"])
+        m = mark("{the picture shifts -0.10|measured:camera:S2}")
+        self.assertEqual(m["checks"]["numbers agree"]["state"], "failed")
+        with self.assertRaises(ValueError):
+            ledger.item("x:1", "x", (0, 1), "", [("share", "a", 0.1, "sideways")])
+        msg = sources._nearest(sources.numbers("0.1")[0], [("share", "x (right +)", 0.1, "signed")])
+        self.assertIn("written without a sign, so it is compared only with amounts named by their direction", msg)
 
 
 class Claims(unittest.TestCase):

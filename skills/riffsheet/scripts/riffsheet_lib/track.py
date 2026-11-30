@@ -1693,13 +1693,14 @@ def move_values(rec, s):
         side = s["kind"]
         for key, v in (rec.get(side) or {}).items():
             kind = KEY_KINDS.get(key.split("_", 1)[1])
+            offset = key.endswith(("_dx", "_dy")) and isinstance(v, (int, float))  # signed: right and down +
             if kind:
-                out.append((kind, key, v))
-            if key.endswith(("_dx", "_dy")) and isinstance(v, (int, float)):
+                out.append((kind, key, v) + (("signed",) if offset else ()))
+            if offset:
                 way = ("right of" if v >= 0 else "left of") if key.endswith("_dx") else ("below" if v >= 0 else "above")
                 at = "starts" if side == "enter" else "ends"
                 held = "where it holds" if side == "enter" else "where it held"
-                out.append(("share", f"{side}: {at} {way} {held}", abs(v)))
+                out.append(("share", f"{side}: {at} {way} {held}", abs(v), "named"))
     return out
 
 
