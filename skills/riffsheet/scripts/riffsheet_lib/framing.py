@@ -1,10 +1,11 @@
 """The framing at each shot change: whether the picture after is the picture before shown larger (a crop of it: the
 same framing pushed in), shown smaller (pulled out) or at its own size, or another picture. Both ways round are
-fitted: the frame after as a crop of the frame before, and the frame before as a crop of the frame after; where the
-whole picture's fit finds no crop, the parts that stay in place decide, under the similarity at its own size the fit
-found (no motion where it found none).
+fitted: the frame after as a crop of the frame before, and the frame before as a crop of the frame after, the record
+read from one state whichever won; where the whole picture's fit finds no crop, the parts that stay in place decide,
+under the similarity at its own size the fit found (no motion where it found none or moves no corner a pixel).
 """
 
+import cmath
 import math
 
 from .camfit import (
@@ -34,6 +35,9 @@ LINE_SHARP = 0.3  # ... and matches this much worse LINE_REACH pixels away (its 
 LINE_TOL = 0.35  # ... and lines up when one similarity places it to within this many pixels (of CUT_PX)
 LINE_MIN = 5  # the same framing lines up at least this many blocks (any similarity fits two exactly) ...
 LINE_MARGIN = 3  # ... and this many more than the same test lines up against the frame turned upside down
+STILL_PX = 1.0  # a fit at its own size that moves no corner of the frame this many pixels (of CUT_PX) is no motion
+# the cut shows, the pull of what moves in front (on h3's six jump cuts 0.10 to 0.67 pixels: under it 57 to 130 blocks
+# lined up, where they were 78 to 131)
 PLACE_BLOCKS = (16, 28)  # the parts in place (in_place) are tested on blocks this many along the short side and the
 # long side: a person in the middle of a 4 x 6 grid leaves few blocks of the background without part of the person,
 # and a strip or a pane left between parts left out still holds blocks of its own (a split screen's lower pane at a
@@ -162,8 +166,8 @@ def framing(before, after, sizes, skip=None):
     the before: pushed in), smaller (pulled out) or at its own size, or another picture. `before`, `after`: the
     two frames at the cut sizes (a list by level); `skip`, what the agent leaves out of both (bytes by level, 1 = left
     out: a caption, a mark, another pane), not looked at. A crop the whole picture's fit finds (fitted_framing) stands;
-    else the parts in place decide (in_place), under the similarity at its own size the fit found, if any. Returns the
-    record."""
+    else the parts in place decide (in_place), under the similarity at its own size the fit found, if it moves the
+    frame at all. Returns the record."""
     rec = fitted_framing(before, after, sizes, skip)
     return in_place(before, after, sizes, rec, skip) if rec["same_framing"] is False else rec
 
@@ -181,16 +185,19 @@ def in_place(before, after, sizes, rec, skip=None):
     on smaller blocks (PLACE_BLOCKS) so most show either what stays or what changed. The frame after's blocks with
     sharp detail are looked for where the whole picture's similarity at its own size (`rec`'s "state", from the frame
     after's points to the frame before's: a small shift and turn) places them in the frame before, or where they were
-    when the fit found none (lined_up), and the test is made against the frame turned upside down. The same framing
-    when LINE_MIN or more line up, LINE_MARGIN more than by chance, in PLACE_ROWS rows of blocks or more (that share
-    of the rows the picture left in fills, and at least LINE_MIN rows); `rec` (the fitted test's record) then gives
-    way to it, with the similarity's shift and turn, else it gains the reason. Where the blocks in place lie is kept
-    either way (bands())."""
+    when the fit found none or one that moves no corner of the frame STILL_PX (lined_up), and the test is made against
+    the frame turned upside down. The same framing when LINE_MIN or more line up, LINE_MARGIN more than by chance, in
+    PLACE_ROWS rows of blocks or more (that share of the rows the picture left in fills, and at least LINE_MIN rows);
+    `rec` (the fitted test's record) then gives way to it (framed()), else it gains the reason. Where the blocks in
+    place lie is kept either way (bands())."""
     W0, H0 = sizes[0]
     anchor = center(sizes[0])
     skip0 = skip[0] if skip else None
     PH = spread_points(after[:1], sizes[:1], anchor, CUT_SPREAD_STEP, skip0, PLACE_BLOCKS)
-    state = rec.pop("state", None) or (1.0, 0.0) + anchor
+    state, rec = rec.get("state"), {k: v for k, v in rec.items() if k != "state"}
+    if not state or abs(state[0] * cmath.rect(1, state[1]) - 1) * math.hypot(W0, H0) / 2 + math.hypot(
+            state[2] - anchor[0], state[3] - anchor[1]) < STILL_PX:  # how far it moves a corner, at most  # fmt: skip
+        state = (1.0, 0.0) + anchor
     inl, sharp, (dx, dy) = lined_up(before[0], W0, H0, PH, state, skip0)
     n, (across, down) = len(inl), blocks_across(W0, H0, PLACE_BLOCKS)
     test = {"lined_up": n, "sharp_blocks": sharp, "rows": len({b // across for b in inl})}
@@ -206,20 +213,26 @@ def in_place(before, after, sizes, rec, skip=None):
         why = f"in place, {n} of its {sharp} blocks with sharp detail line up, in {test['rows']} row(s) of blocks"
         why += f", and {test['chance']} against the frame turned upside down" if "chance" in test else ""
         return dict(rec, in_place=test, why=f"{rec['why']}; {why}")
-    # the frame after's blocks lie (dx, dy) from where the similarity placed them in the frame before: where the frame
-    # before's picture lies in the frame after is the inverse of the two together
-    _, _, x, y = inverse((state[0], state[1], state[2] + dx, state[3] + dy), anchor)
-    cx, cy = (x + 0.5) / W0, (y + 0.5) / H0
+    # the frame after's blocks lie (dx, dy) from where the similarity placed them in the frame before
+    st = (state[0], state[1], state[2] + dx, state[3] + dy)
+    return {**{k: rec[k] for k in ("agreement", "blocks")}, **framed(st, anchor, W0, H0, True), "in_place": test}
+
+
+def framed(st, anchor, W0, H0, same=False):
+    """The same framing read from one state, from the frame after's points to the frame before's, whichever way round
+    it was fitted: the change, the picture after's size against the picture before's, the tighter frame's box in the
+    wider one (the frame after's in the frame before when pushed in, else the frame before's in the frame after; at its
+    own size, `same`, where the frame before's picture lies in the frame after), its offset from the middle, and the
+    turn from the frame after back to the frame before."""
+    s, _, x, y = st if st[0] < 1 and not same else inverse(st, anchor)
+    s, cx, cy = 1.0 if same else s, (x + 0.5) / W0, (y + 0.5) / H0
     return {
-        "agreement": rec["agreement"],
-        "blocks": rec["blocks"],
         "same_framing": True,
-        "change": "same size",
-        "scale": 1.0,
-        "crop": [round(v, 4) for v in (cx - 0.5, cy - 0.5, cx + 0.5, cy + 0.5)],
+        "change": "same size" if same else "pushed in" if st[0] < 1 else "pulled out",
+        "scale": 1.0 if same else round(1 / st[0], 3),
+        "crop": [round(v, 4) for v in (cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2)],
         "offset": [round(cx - 0.5, 4), round(cy - 0.5, 4)],
-        "turn": round(math.degrees(state[1]), 2),
-        "in_place": test,
+        "turn": round(math.degrees(st[1]), 2),
     }
 
 
@@ -269,12 +282,8 @@ def fitted_framing(before, after, sizes, skip=None):
     n = len(inl)
     rec.update(lined_up=n, sharp_blocks=sharp)
     if n < LINE_MIN:
-        return dict(
-            rec,
-            same_framing=False,
-            why=f"{n} of its {sharp} blocks with sharp detail line up under one similarity; the same framing lines "
-            f"up {LINE_MIN} or more",
-        )
+        why = f"{n} of its {sharp} blocks with sharp detail line up under one similarity; the same framing lines up "
+        return dict(rec, same_framing=False, why=f"{why}{LINE_MIN} or more")
     # the same test against the frame turned upside down: a different picture with the same detail
     flipped = [upside_down(oth[lv], *sizes[lv]) for lv in range(len(sizes))]
     fsk = [upside_down(skips[lv], *sizes[lv]) for lv in range(len(sizes))] if skips else None
@@ -284,27 +293,12 @@ def fitted_framing(before, after, sizes, skip=None):
         st0 = best_crop(ref, flipped, fsk)[2]
     rec["chance"] = chance = len(lined_up(flipped[0], W0, H0, ref.PH, st0, fsk and fsk[0])[0])
     if n < chance + LINE_MARGIN:
-        return dict(
-            rec,
-            same_framing=False,
-            why=f"{n} blocks line up, and {chance} line up against the frame turned upside down",
-        )
-    s = st[0]
-    if abs(math.log(s)) < SCALE_SAME:  # at its own size: the parts in place decide, under this similarity (in_place)
-        why = "the whole picture's fit lands at its own size"
-        return dict(rec, same_framing=False, why=why, state=st if ref.imgs is after else inverse(st, ref.anchor))
-    # a crop: the fit placed the tighter picture (the frame after when pushed in, else the frame before) in the wider
-    # frame; its box there, and the picture after's size against the picture before's
-    cx, cy = (st[2] + 0.5) / W0, (st[3] + 0.5) / H0
-    return dict(
-        rec,
-        same_framing=True,
-        change={"in": "pushed in", "out": "pulled out"}[way],
-        scale=round(1 / s if way == "in" else s, 3),
-        crop=[round(v, 4) for v in (cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2)],
-        offset=[round(cx - 0.5, 4), round(cy - 0.5, 4)],
-        turn=round(math.degrees(st[1]), 2),
-    )
+        why = f"{n} blocks line up, and {chance} line up against the frame turned upside down"
+        return dict(rec, same_framing=False, why=why)
+    st = st if ref.imgs is after else inverse(st, ref.anchor)  # from the frame after's points to the frame before's
+    if abs(math.log(st[0])) < SCALE_SAME:  # at its own size: the parts in place decide, under it (in_place)
+        return dict(rec, same_framing=False, why="the whole picture's fit lands at its own size", state=st)
+    return dict(rec, **framed(st, ref.anchor, W0, H0))  # a crop
 
 
 def in_place_words(ip):

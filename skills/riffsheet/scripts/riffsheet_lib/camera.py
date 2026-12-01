@@ -204,21 +204,12 @@ def chain(rows, a, b, pts, aspect):
         r = rows[i]
         if r is not None and "bridged" in r and r["bridged"][1] - r["bridged"][0] > 1:
             p, q = r["bridged"]
-            end = compose(path[-1], r, aspect)
-            start = path[-1]
-            for k in range(1, q - p + 1):
-                f = k / (q - p)
-                path.append(tuple(start[m] + (end[m] - start[m]) * f for m in range(4)))
-                known.append("across")
-            unresolved.append(
-                {
-                    "from": round(pts[p], 3),
-                    "to": round(pts[q], 3),
-                    "why": f"the frame-to-frame fit does not follow the picture ({_why(r['steps'][0])}); measured "
-                    f"across, from the frame before to the frame after (agreement {r['agreement']:.2f})",
-                    "measured_across": True,
-                }
-            )
+            start, end = path[-1], compose(path[-1], r, aspect)
+            path += [tuple(u + (v - u) * (k / (q - p)) for u, v in zip(start, end)) for k in range(1, q - p + 1)]
+            known += ["across"] * (q - p)
+            why = f"the frame-to-frame fit does not follow the picture ({_why(r['steps'][0])}); measured across, from "
+            why += f"the frame before to the frame after (agreement {r['agreement']:.2f})"
+            unresolved.append({"from": round(pts[p], 3), "to": round(pts[q], 3), "why": why, "measured_across": True})
             i = q
             continue
         if follows(r):
@@ -229,18 +220,11 @@ def chain(rows, a, b, pts, aspect):
         j = i
         while j + 1 < b and not follows(rows[j + 1]):
             j += 1
-        for _ in range(i, j + 1):
-            path.append(path[-1])
-            known.append(None)
-        unresolved.append(
-            {
-                "from": round(pts[i], 3),
-                "to": round(pts[j + 1], 3),
-                "why": f"the fit does not follow the picture ({_why(r)}): its content changes everywhere (motion "
-                f"blur, a graphic animating, light changing) or it holds too little detail; the path is held still "
-                f"across it",
-            }
-        )
+        path += [path[-1]] * (j + 1 - i)
+        known += [None] * (j + 1 - i)
+        why = f"the fit does not follow the picture ({_why(r)}): its content changes everywhere (motion blur, a "
+        why += "graphic animating, light changing) or it holds too little detail; the path is held still across it"
+        unresolved.append({"from": round(pts[i], 3), "to": round(pts[j + 1], 3), "why": why})
         i = j + 1
     return path, known, unresolved
 
@@ -340,43 +324,55 @@ def mostly(v, i, j, o0, o1):
 def measure(path, known, dt, aspect):
     """What the path's moves are measured on: the size channel cut into zoom pieces (one_way()), each with the point it
     grows about, and the place channels and their pieces at those points (place()). A zoom grows about the point its
-    own steps hold still, those no pan goes on in: a place piece that makes more than half of its change while the zoom
-    goes on (mostly(), as moves() joins pieces). The pans are found where the median of the zoom's steps' fixed points
-    (campath.median()) says the content holds, the zoom read there wherever it lies; where that reading holds two pans
-    or more of one axis, the median broke down (a pan's steps outweighed the zoom's own, which drift before and after
-    it), and of those pieces' own stretches (campath.still()) the one whose reading holds fewer pans of one axis is the
-    zoom's. With a pan, the zoom's own stretches (its measured steps outside its pans and half a smoothing window from
-    them, where the cutting does not tell) give the point (campath.still()); else the median does. The point is
-    said only where the zoom's own scale tells it from the frame's center (the content there moves at least MOVE_MIN
-    apart from the center's: the scale less 1 times how far it lies from the center) and it lies in the frame (a pan
-    made during a zoom is not told apart from a point far away); else the zoom is measured at the center, as a turn
-    with no zoom is. Returns (channels, place pieces, zoom pieces as (first, last) path indices, their points)."""
+    own stretches hold still, those no pan goes on in (a place piece making more than half of its change during it:
+    mostly()). Its pans are first read at the median of its steps' fixed points (campath.median()), wherever it lies.
+    A median pulled past half by a pan reads the zoom's own steps as pieces drifting before and after it: where the
+    reading holds two pieces or more of one axis, each one's stretch places the point along that axis (campath.still()),
+    taken when there, in the frame along that axis, the reading holds fewer pieces of the axis and none of them goes on
+    during that stretch (the piece explained away, not merged into another). Then, while it has pans, its own
+    stretches (outside its pans by half a smoothing window, where the cutting does not tell) give the point and the
+    pans are read there again, till they come back to pans read before (where its point and its pans agree); where the
+    rounds leave it no stretch of its own before that, the first round's point stands. The point is said only where
+    the zoom's own scale tells it from the center (moving the content there MOVE_MIN apart from the center's) and it
+    lies in the frame (a pan during a zoom is not told apart from a point far away); else the zoom is measured at the
+    center, as a turn with no zoom is. Returns (channels, place pieces, zoom pieces as (first, last) path indices, their
+    points)."""
     k = max(3, int(round(SMOOTH_S / dt)) | 1)
     hold = max(1, int(round(HOLD_S / dt)))
     z = [math.log(p[0]) for p in path]
     st = steps(path, aspect)
     runs = runs_of(known)
     zooms = [(r0 + i, r0 + j) for r0, r1 in runs for i, j in one_way(z[r0 : r1 + 1], k, hold)]
-    own = {q: [m for m in range(*q) if known[m] == "step"] for q in zooms}
-    at = {q: median([st[m] for m in own[q]]) for q in zooms}
+    at = {q: median([st[m] for m in range(*q) if known[m] == "step"]) for q in zooms}
 
-    def pans(q, c):  # the place pieces of the zoom q's stretch of measured steps, read with q at c, that go on during q
-        run = next(r for r in runs if r[0] <= q[0] < r[1])
-        ch, pcs = place(path, st, known, zooms, {**at, q: c}, k, hold, aspect, [run])
-        return [p for p in pcs if mostly(ch[p[0]], p[1], p[2], *q)]
+    def read(q, c):  # the zoom q read at c: its stretch's channels, and the place pieces that go on during q
+        ch, pcs = place(path, st, known, zooms, {**at, q: c}, k, hold, aspect, [r for r in runs if r[0] <= q[0] < r[1]])
+        return ch, [p for p in pcs if mostly(ch[p[0]], p[1], p[2], *q)]
 
-    def most(pcs):  # pans of one axis, at most
-        return max(sum(p[0] == c for p in pcs) for c in "xy") if pcs else 0
+    def own(q, i, j, skip=(), h=0):  # the zoom q's measured steps from i up to j, none within h steps of a skip piece
+        return [m for m in range(max(i, q[0]), min(j, q[1]))
+                if known[m] == "step" and not any(p[1] - h <= m < p[2] + h for p in skip)]  # fmt: skip
 
     for q in zooms:
-        over = pans(q, at[q])
-        for c in [still(st, [m for m in own[q] if p[1] <= m < p[2]], k) for p in over] if most(over) > 1 else []:
-            if c is not None and most(pans(q, c)) < most(over):
-                at[q], over = c, pans(q, c)
-        if over:
-            h = k // 2
-            c = still(st, [m for m in own[q] if not any(p[1] - h <= m < p[2] + h for p in over)], k)
-            at[q] = at[q] if c is None else c
+        pans = read(q, at[q])[1]
+        for c in "xy":
+            for p in [p for p in pans if p[0] == c] if sum(p[0] == c for p in pans) > 1 else []:
+                pt = still(st, own(q, p[1], p[2]), k, c, at[q])  # the point on p's axis, if p's stretch is the zoom's
+                if pt is None or (abs(pt.real) > aspect / 2 if c == "x" else abs(pt.imag) > 0.5):
+                    continue
+                ch, got = read(q, pt)
+                mine = [x for x in got if x[0] == c]
+                if len(mine) < sum(x[0] == c for x in pans) and not any(mostly(ch[c], *x[1:3], *p[1:3]) for x in mine):
+                    at[q], pans = pt, got
+        seen, taken = [], []
+        while pans and pans not in seen:  # its point from its own stretches, its pans read there, till they come back
+            seen.append(pans)
+            pt = still(st, own(q, *q, pans, k // 2), k)
+            if pt is None:  # none left before they agree: the first round's point stands
+                at[q] = taken[0] if taken else at[q]
+                break
+            taken.append(pt)
+            at[q], pans = pt, read(q, pt)[1]
     for q, c in at.items():
         d = (math.exp(z[q[1]] - z[q[0]]) - 1) * (c or 0j)
         told = abs(d.real) / aspect >= MOVE_MIN or abs(d.imag) >= MOVE_MIN
@@ -583,15 +579,9 @@ def camera_words(cam, most=None, what="camera (whole picture)"):
         parts.append(outside_words(cam))
     if cam.get("picture"):
         parts.append("picture " + picture_words(cam["picture"]))
-    if cam["unresolved"]:
-        parts.append(
-            "unresolved "
-            + ", ".join(
-                f"{fmt_t(u['from'])}-{fmt_t(u['to'])} s" + (" (measured across)" if u.get("measured_across") else "")
-                for u in cam["unresolved"]
-            )
-        )
-    return f"{what} " + "; ".join(parts)
+    spans = [f"{fmt_t(u['from'])}-{fmt_t(u['to'])} s" + " (measured across)" * bool(u.get("measured_across"))
+             for u in cam["unresolved"]]  # fmt: skip
+    return f"{what} " + "; ".join(parts + (["unresolved " + ", ".join(spans)] if spans else []))
 
 
 # ----------------------------------------------------------------------------- the scan's camera
@@ -664,10 +654,7 @@ def camera_values(cam):
         if mv["kind"] == "zoom":
             out += zoom_values(f"move {k} ", mv["scale"])
             if mv.get("toward"):
-                out += [
-                    ("share", f"move {k} toward x", mv["about"][0]),
-                    ("share", f"move {k} toward y", mv["about"][1]),
-                ]
+                out += [("share", f"move {k} toward {c}", v) for c, v in zip("xy", mv["about"])]
         if mv.get("axes"):
             out += shift_values(f"move {k} ", *mv["shift"], axes=mv["axes"])
         times = mv.get("times") or {}
@@ -676,10 +663,8 @@ def camera_values(cam):
                 name = " ".join(piece_words(mv, c).split()[:2])  # push in, pull out, pan right, tilt up ...
                 out += [("time", f"move {k} {name} from", t0), ("time", f"move {k} {name} to", t1)]
         if mv.get("picture"):
-            out += [
-                ("share", f"move {k} with the fit", mv["picture"]["with"]),
-                ("share", f"move {k} held", mv["picture"]["held"]),
-            ]
+            pic = mv["picture"]
+            out += [("share", f"move {k} with the fit", pic["with"]), ("share", f"move {k} held", pic["held"])]
     for k, u in enumerate(cam["unresolved"], 1):
         out += [("time", f"unresolved {k} from", u["from"]), ("time", f"unresolved {k} to", u["to"])]
     return out

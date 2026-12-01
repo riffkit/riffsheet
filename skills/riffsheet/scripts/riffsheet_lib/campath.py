@@ -110,19 +110,23 @@ def median(st):
     return c
 
 
-def still(st, ms, least):
+def still(st, ms, least, axis=None, c=0j):
     """Where the content holds still over the stretches of consecutive steps `ms` (path indices into st), each taken end
     to end (the content at a point that holds over every step holds over the stretch, whose fixed point is as certain as
-    its whole change of scale): their fixed points averaged, each weighed by its change of the scale's log squared. A
-    stretch counts where it holds `least` steps or more (a shorter one is not told from its shake) and its change of
-    scale moves the content more than its turn (else its fixed point is where it turns about). None when none counts."""
+    its whole change of scale): their fixed points averaged, each weighed by its change of the scale's log squared.
+    Along one `axis` ("x" across, "y" down), the other coordinate kept at c's: where the content holds still along that
+    axis (a pan along the other axis moves a stretch's fixed point along that one alone, the turn aside). A stretch
+    counts where it holds `least` steps or more (a shorter one is not told from its shake) and its change of scale
+    moves the content more than its turn (else its fixed point is where it turns about). None when none counts."""
     num, den, A, T, n0 = 0j, 0.0, 1, 0, 0
     for n, m in enumerate(ms):
         A, T = st[m][0] * A, st[m][0] * T + st[m][1]
         if n + 1 == len(ms) or ms[n + 1] != m + 1:  # the stretch ends
-            w = math.log(abs(A)) ** 2
-            if n + 1 - n0 >= least and w > cmath.phase(A) ** 2:
-                num, den = num + w * -T / (A - 1), den + w
+            w, a = math.log(abs(A)) ** 2, A - 1
+            if n + 1 - n0 >= least and w > cmath.phase(A) ** 2:  # the content at p moves a p + T over it
+                p = {"x": complex((a.imag * c.imag - T.real) / a.real, c.imag),
+                     "y": complex(c.real, -(a.imag * c.real + T.imag) / a.real)}.get(axis, -T / a)  # fmt: skip
+                num, den = num + w * p, den + w
             A, T, n0 = 1, 0, n + 1
     return num / den if den > 0 else None
 
@@ -197,7 +201,7 @@ def picture_checks(F, a, path, known, aspect, dt, mask=None):
     per check, path indices and sets of cells."""
     W0, H0 = F.msizes[0]
     anchor = center(F.msizes[0])
-    still = (1.0, 0.0) + anchor
+    rest = (1.0, 0.0) + anchor
     every = max(1, int(round(CHECK_EVERY_S / dt)))
     within = int(round(CELL_WITHIN_S / dt))
     half = CELL_PX / 2 - 0.5
@@ -214,7 +218,7 @@ def picture_checks(F, a, path, known, aspect, dt, mask=None):
                 break
             img_k = F.motion[0][a + k]
             P = cell_points(img_k, W0, H0, anchor)
-            cells = set(block_sims(img_k, W0, H0, P, still)) - _touched(mask and mask(a + k), W0)
+            cells = set(block_sims(img_k, W0, H0, P, rest)) - _touched(mask and mask(a + k), W0)
             # each cell's middle, from the anchor; then the first frame the path moves it SEPARATE_PX, or the frame
             # it moves it farthest within CELL_WITHIN_S
             mid = {c: ((c % W0) * CELL_PX + half - anchor[0], (c // W0) * CELL_PX + half - anchor[1]) for c in cells}
@@ -244,7 +248,7 @@ def picture_checks(F, a, path, known, aspect, dt, mask=None):
                 Pm = [p for p in P if p[2] in group]
                 img_m = F.motion[0][a + m]
                 s, r, x, y = relative(path[k], path[m], aspect)
-                here = block_sims(img_m, W0, H0, Pm, still)
+                here = block_sims(img_m, W0, H0, Pm, rest)
                 there = block_sims(img_m, W0, H0, Pm, (s, r, anchor[0] + x * W0, anchor[1] + y * H0), mm and mm[0])
                 for q in group:
                     h_, t_ = here.get(q, -1.0), there.get(q, -1.0)

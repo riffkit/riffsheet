@@ -503,6 +503,42 @@ class Framing(unittest.TestCase):
             self.assertLessEqual(abs(rec["offset"][0] + shift / W), BOX, (shift, rec))  # the picture moved left
             self.assertGreaterEqual(rec["in_place"]["rows"], riffsheet_lib.framing.PLACE_ROWS, (shift, rec))
             self.assertTrue(riffsheet_lib.framing.framing_words(rec).startswith("same framing, same size, "), rec)
+            # the fitted similarity is read, not taken out of the fitted record; one that moves no corner of the frame
+            # a pixel is no motion: the blocks in place are those found where they were (on h3's jump cuts the fit's
+            # sub-pixel pull, the person's motion, cost up to 25 blocks)
+            fit = riffsheet_lib.framing.fitted_framing(F.cut[0], F.cut[1], F.csizes)
+            self.assertIn("state", fit)
+            riffsheet_lib.framing.in_place(F.cut[0], F.cut[1], F.csizes, fit)
+            self.assertIn("state", fit)
+            ax, ay = riffsheet_lib.camfit.center(F.csizes[0])
+            same = (F.cut[0], F.cut[0], F.csizes)
+            none = riffsheet_lib.framing.in_place(*same, {k: v for k, v in fit.items() if k != "state"})
+            self.assertEqual(riffsheet_lib.framing.in_place(*same, dict(fit, state=(1.0, 0.0, ax + 0.4, ay))), none)
+
+    def test_a_crop_s_change_and_turn_from_one_state(self):
+        # the frame after the frame before's picture shown 1.33x larger (pushed in) or smaller (pulled out) and turned
+        # 3 degrees: the change, the scale and the turn read from one state, the frame after's points to the frame
+        # before's, so the turn is -3 as at its own size. 474761b took them from whichever of the two fits won: the
+        # turn +3 pulled out and -3 pushed in, and a push in drawn this way read `pulled out 1.33x` with a scale of
+        # 1.333 (the frame before fitted as a crop of the frame after past scale 1)
+        work = os.path.join(clips.WORK, "cropturn")
+        os.makedirs(work, exist_ok=True)
+        tex = os.path.join(work, "texture.png")
+        texture_png(tex, 43, COLORS[2])
+        for change, zooms in (("pushed in", (1.0, 4 / 3)), ("pulled out", (4 / 3, 1.0))):
+            for k, (zoom, deg) in enumerate(zip(zooms, (0, 3))):
+                cw, ch, x, y = crop_of(zoom, 0, 0)
+                ff("-i", tex, "-vf", f"rotate={deg}*PI/180,crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos",
+                   "-frames:v", "1", os.path.join(work, f"{change[-2:]}_{k}.png"))  # fmt: skip
+            clip = os.path.join(work, f"{change[-2:]}.mp4")
+            ff("-framerate", "1", "-i", os.path.join(work, f"{change[-2:]}_%d.png"), "-c:v", "libx264", "-crf", "16",
+               "-pix_fmt", "yuv420p", clip)  # fmt: skip
+            F = riffsheet_lib.camfit.decode(clip, {"width": W, "height": H}, 2, [0, 1], work)
+            rec = riffsheet_lib.framing.framing(F.cut[0], F.cut[1], F.csizes)
+            self.assertEqual((rec["same_framing"], rec["change"]), (True, change), rec)
+            self.assertLessEqual(abs(rec["scale"] - zooms[1] / zooms[0]), SCALE, rec)
+            self.assertLessEqual(abs(rec["turn"] + 3), 0.15, rec)
+            self.assertRegex(riffsheet_lib.framing.framing_words(rec), rf"^same framing {change} 1\.3\dx$")
 
     def test_summary_and_ledger(self):
         d = scan("camera")
@@ -995,6 +1031,16 @@ def camera_of(path, fps=24):
     return C.shot_camera(rows, 0, len(path) - 1, pts, {"width": 360, "height": 640}, Flat(len(path)))[0]
 
 
+def noisy_moves(path, noise, seed, fps=24):
+    """moves() over a drawn path whose states after the first are each off by the fit's noise (sd `noise` on the
+    scale's log, the turn and the place alike)."""
+    rnd = random.Random(seed)
+    path = [path[0]] + [(s * math.exp(rnd.gauss(0, noise)), r + rnd.gauss(0, noise), x + rnd.gauss(0, noise),
+                         y + rnd.gauss(0, noise)) for s, r, x, y in path[1:]]  # fmt: skip
+    pts = [i / fps for i in range(len(path))]
+    return riffsheet_lib.camera.moves(path, ["step"] * (len(path) - 1), pts, 0, 1 / fps, 9 / 16)
+
+
 class PathMath(unittest.TestCase):
     """The path's own definitions on drawn paths: a move is a steady change one way at any speed, ended by a hold
     or a turn back, across, down and in size each on its own; the shake is the path straying from its course, with a
@@ -1297,30 +1343,75 @@ class PathMath(unittest.TestCase):
     def test_a_push_s_point_through_the_fit_s_noise(self):
         # a 1.5x push over 4 s toward a point off the center, a pan of 0.2 over a quarter or half of it toward the
         # point's side or away from it, every path state off by the fit's noise (0.0002 to 0.0005 of the frame, its
-        # scale's log and its turn alike, as the review's grids drew it): one step's fixed point moves by a tenth of the
-        # frame at that noise, and 02a37d8, taking the median of them, read the point up to 0.11 off with the pan on the
-        # point's side, or no point and one pan over the whole push (0.75 and a pan right over half: wrong on 6 of 6
-        # seeds). The push's own stretches, each end to end, keep its point within 0.02 and the pan within 0.025 of the
-        # content's motion there
+        # scale's log and its turn alike, as the review's grids drew it), three draws of it: one step's fixed point
+        # moves by a tenth of the frame at that noise, and 02a37d8, taking the median of them, read the point up to 0.11
+        # off with the pan on the point's side, or no point and one pan over the whole push (0.75 and a pan right over
+        # half: wrong on 6 of 6 seeds). The push's own stretches, each end to end, keep its point within 0.02, the pan
+        # within 0.025 of the content's motion there over the drawn times, and its start within 0.35 s of the drawn one
         for px, way, share, noise, seed in itertools.product((0.25, 0.65, 0.75), (1, -1), (0.25, 0.5), (0.0002, 0.0005),
-                                                               (0,)):  # fmt: skip
+                                                               (0, 1, 2)):  # fmt: skip
             t0, t1 = 2 - 2 * share, 2 + 2 * share
             drawn = {"z": lambda t: math.log(1.5) * t / 4, "about": (px, 0.5),
                      "x": lambda t, t0=t0, t1=t1, way=way: -0.2 * way * eased(t, t0, t1, 1.0)}  # fmt: skip
-            path = framed_path(4.0, **drawn)
-            rnd = random.Random(seed)
-            path = [path[0]] + [
-                (s * math.exp(rnd.gauss(0, noise)), r + rnd.gauss(0, noise), x + rnd.gauss(0, noise),
-                 y + rnd.gauss(0, noise)) for s, r, x, y in path[1:]]  # fmt: skip
-            mvs = riffsheet_lib.camera.moves(path, ["step"] * 96, [i / 24 for i in range(97)], 0, 1 / 24, 9 / 16)
-            case = (px, way, share, noise, mvs)
+            mvs = noisy_moves(framed_path(4.0, **drawn), noise, seed)
+            case = (px, way, share, noise, seed, mvs)
             (zoom,) = [m for m in mvs if m["kind"] == "zoom"]
             self.assertLessEqual(abs(zoom["about"][0] - px), 0.02, case)
             self.assertLessEqual(abs(zoom["about"][1] - 0.5), 0.02, case)
             pans = [m for m in mvs if m.get("axes")]
             self.assertEqual([m["axes"] for m in pans], ["x"], case)
-            want = drawn_motion(*pans[0]["times"]["x"], (px, 0.5), **drawn)
+            want = drawn_motion(t0, t1, (px, 0.5), **drawn)
             self.assertLessEqual(abs(pans[0]["shift"][0] - want[0]), 0.025, (case, want))
+            self.assertLessEqual(abs(pans[0]["times"]["x"][0] - t0), 0.35, case)
+
+    def test_two_pans_in_one_push(self):
+        # a 1.5x push over 4 s, linear or eased, toward a point, and two pans of 0.12 at different times: one way then
+        # the other, both the same way, or a pan and then a tilt, with no noise and with the fit's noise (0.0005).
+        # 474761b took the first pan's own point as the push's (2.05, 0.50 for a push toward 0.75, outside the frame:
+        # its reading holds one pan fewer), lost the point there and printed `pan right 0.23 0.333-2.583 s` over the
+        # first pan and the pause; and with the noise its median, pulled by a pan on each axis, read a center push
+        # `toward 0.59,0.59` with a drift `pan left 0.03`. Each pan is the content's motion at the point over its own
+        # time, within 0.025, its start and end within 0.35 s of the drawn ones; the point within 0.03 (none said for
+        # the center)
+        points, kinds = ((0.75, 0.5), (0.35, 0.3), (0.5, 0.5)), ("x+x-", "x+x+", "x+y+", "x-y-")
+        for lin, (px, py), kind, noise in itertools.product((True, False), points, kinds, (0.0, 0.0005)):
+            s1, s2, ax2 = 1 if kind[1] == "+" else -1, 1 if kind[3] == "+" else -1, kind[2]
+            first = lambda t, s1=s1: -s1 * eased(t, 0.4, 1.4, 0.12)  # noqa: E731
+            second = lambda t, s2=s2: -s2 * eased(t, 2.6, 3.6, 0.12)  # noqa: E731
+            z = (lambda t: math.log(1.5) * t / 4) if lin else (lambda t: eased(t, 0, 4, math.log(1.5)))
+            drawn = {"z": z, "about": (px, py), "x": first, "y": second}
+            if ax2 == "x":
+                drawn = {"z": z, "about": (px, py), "x": lambda t, f=first, g=second: f(t) + g(t)}
+            mvs = noisy_moves(framed_path(4.0, **drawn), noise, 7)
+            case = (lin, px, py, kind, noise, mvs)
+            (zoom,) = [m for m in mvs if m["kind"] == "zoom"]
+            if (px, py) == (0.5, 0.5):
+                self.assertNotIn("toward", zoom, case)
+            else:
+                self.assertLessEqual(max(abs(zoom["about"][0] - px), abs(zoom["about"][1] - py)), 0.03, case)
+            pieces = sorted((t0, c, m["shift"]["xy".index(c)], t1) for m in mvs for c, (t0, t1) in m["times"].items()
+                            if c != "z" and abs(m["shift"]["xy".index(c)]) >= 0.03)  # fmt: skip
+            self.assertEqual([p[1] for p in pieces], ["x", ax2], case)
+            for (t0, c, v, t1), (d0, d1) in zip(pieces, ((0.4, 1.4), (2.6, 3.6))):
+                want = drawn_motion(d0, d1, (px, py), **drawn)["xy".index(c)]
+                self.assertLessEqual(abs(v - want), 0.025, (case, c, want))
+                self.assertLessEqual(max(abs(t0 - d0), abs(t1 - d1)), 0.35, case)
+
+    def test_an_eased_push_with_a_pan_over_half_of_it(self):
+        # an eased 1.5x push over 4 s toward a point, an eased pan or tilt of 0.2 over its middle half, the fit's noise
+        # 0.0002 (the common real shape: both ease in and out together): the point within 0.035, the pan within 0.03
+        # of the content's motion there, one place move on the drawn axis
+        for (px, py), ax, way in itertools.product(((0.3, 0.35), (0.7, 0.65), (0.2, 0.5)), "xy", (1, -1)):
+            shift = lambda t, way=way: -0.2 * way * eased(t, 1, 3, 1.0)  # noqa: E731
+            drawn = {"z": lambda t: eased(t, 0, 4, math.log(1.5)), "about": (px, py), ax: shift}
+            mvs = noisy_moves(framed_path(4.0, **drawn), 0.0002, 11)
+            case = (px, py, ax, way, mvs)
+            (zoom,) = [m for m in mvs if m["kind"] == "zoom"]
+            self.assertLessEqual(max(abs(zoom["about"][0] - px), abs(zoom["about"][1] - py)), 0.035, case)
+            pans = [(m, c) for m in mvs for c in m.get("axes", "") if abs(m["shift"]["xy".index(c)]) >= 0.03]
+            self.assertEqual([c for _, c in pans], [ax], case)
+            want = drawn_motion(1, 3, (px, py), **drawn)["xy".index(ax)]
+            self.assertLessEqual(abs(pans[0][0]["shift"]["xy".index(ax)] - want), 0.03, (case, want))
 
     def test_a_pan_across_two_zooms_is_measured_at_the_center(self):
         # a push of 1.5x toward (0.25, 0.5), then one toward (0.75, 0.5), and a pan right of 0.2 from the first into the
