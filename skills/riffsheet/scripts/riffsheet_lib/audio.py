@@ -630,7 +630,8 @@ def _comb(x, lo, hi):
 
 def pulse(bands):
     """Whether the onsets repeat at one period, per band: the best period from PULSE_MIN_S to PULSE_MAX_S (at most a
-    sixth of the track, so its third multiple falls within half of it), with the chance level from shuffled copies."""
+    sixth of the track, so its third multiple falls within half of it), with the chance level from the same onsets
+    shuffled."""
     n = min(bands.ms // 10, round(PULSE_LONGEST_S * 100))
     lo, hi = round(PULSE_MIN_S * 100), min(round(PULSE_MAX_S * 100), n // (2 * PULSE_MULTIPLES))
     if hi < lo:
@@ -772,7 +773,7 @@ def measure_audio(video, words):
         "rms_db_per_0_5s": half_second_levels(times, db),
         "facts": loudness_facts(times, db, speech, events),
         "quiet": quiet,
-        "under_voice": under_voice(samples, words, quiet.get("stretches") or []),
+        "under_voice": under_voice(samples, words, under_voice_stretches(quiet)),
     }
     if bands:
         full = bands.levels("full")
@@ -784,7 +785,7 @@ def measure_audio(video, words):
                 {b: round(bands.level(b, k * 10, k * 10 + 10), 1) for b in ("sub", "low", "mid", "high")},
                 loudest_period(samples, k * ONSET_BLOCK_S),
             ]
-        out["bands_in_quiet"] = bands_over(bands, quiet.get("stretches") or [])
+        out["bands_in_quiet"] = bands_over(bands, under_voice_stretches(quiet))
         out["mono"] = not bands.has("side")
         out["side_under_mix_db"] = (
             None if out["mono"] else round(bands.level("full", 0, bands.ms) - bands.level("side", 0, bands.ms), 1)
@@ -813,6 +814,19 @@ def loudest_period(samples, t):
         if hz and start < t + ONSET_BLOCK_S and start + 0.04 > t and (best is None or r > best[1]):
             best = [round(hz), round(r, 2)]
     return best
+
+
+UNDER_VOICE_MIN = 3  # quiet stretches between the transcriber's words enough to measure under the voice on alone
+
+
+def under_voice_stretches(quiet):
+    """The quiet stretches UNDER THE VOICE measures: those between the transcriber's words, where the level and the
+    words agree that the voice pauses, when there are UNDER_VOICE_MIN of them or more (a stretch inside a word can be
+    a closure or a soft consonant); otherwise all of them (a recognizer that stretches its words over every pause
+    leaves none between them)."""
+    st = quiet.get("stretches") or []
+    between = [x for x in st if not x.get("in_word")]
+    return between if len(between) >= UNDER_VOICE_MIN else st
 
 
 def bands_over(bands, spans):

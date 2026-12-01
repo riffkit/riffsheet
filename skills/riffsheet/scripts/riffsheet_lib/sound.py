@@ -44,6 +44,7 @@ from .audio import (
     mono_16k,
     speech_level,
     track_end,
+    under_voice_stretches,
 )
 from .media import run
 from .util import read_json, write_json
@@ -570,7 +571,8 @@ def quiet_lines(au, heard):
         f"  QUIET STRETCHES ({QUIET_MIN_S:g} s or more where the level above 60 Hz stays nearer the track's floor, the "
         f"{FLOOR_PCT}th percentile of its 10 ms levels without digital silence, than its "
         + ("speech level, the median inside the transcriber's words" if q.get("speech_from") == "words" else "median")
-        + "; edges to 10 ms; level = the whole track's power over each; the SOUND WINDOWS `pause` windows)"
+        + "; edges to 10 ms; level = the whole track's power over each; (in a word) = a transcriber's word spans it; "
+        "SOUND WINDOWS measures each as a `pause`, or `quiet` with no words)"
     )
     if "threshold_db" in q:
         L = [head + f": floor {q['floor_db']:.0f} dB, speech {q['speech_db']:.0f} dB, below {q['threshold_db']:.0f} dB"]
@@ -602,6 +604,14 @@ def under_voice_line(au):
     if uv.get("pauses") is None or "speech_db" not in uv:
         return []
     n = len(uv["pauses"])
+    q = au.get("quiet") or {}
+    used = under_voice_stretches(q)
+    which = (
+        f"measured on the {len(used)} quiet stretches between the transcriber's words, where the level and the words "
+        "agree the voice pauses"
+        if len(used) < len(q.get("stretches") or [])
+        else "measured on every quiet stretch"
+    )
     head = {
         "no_continuous_bed": f"NO CONTINUOUS BED: in {uv['silent']} of {n} quiet stretches the level falls to near "
         f"silence and none stays up",
@@ -616,11 +626,11 @@ def under_voice_line(au):
     if bq:
         mono = au.get("mono")
         together = (
-            f" In the quiet stretches together: {bq['full']:.0f} dB ({uv['speech_db'] - bq['full']:.0f} dB under the "
+            f" In those stretches together: {bq['full']:.0f} dB ({uv['speech_db'] - bq['full']:.0f} dB under the "
             f"speech); " + bands_text(bq, mono) + (" (mono: both channels the same)" if mono else "") + "."
         )
     return [
-        f"  UNDER THE VOICE (measured; quote this): {head}. Speech median {uv['speech_db']:.0f} dB; quietest 20 ms in "
+        f"  UNDER THE VOICE ({which}; quote this): {head}. Speech median {uv['speech_db']:.0f} dB; quietest 20 ms in "
         f"each quiet stretch (near silence = {BED_SILENT_DB} dB under speech or below {BED_SILENT_FLOOR_DB}; "
         f"stays up = within {BED_UP_DB} dB and above {BED_UP_FLOOR_DB}): "
         + (", ".join(f"{a:.2f}-{b:.2f} s {f:.0f} dB" for a, b, f, _ in uv["pauses"]) or "none")
@@ -725,7 +735,7 @@ def sound_block(au, heard, wins):
         )
     else:
         L.append(
-            f"  loudness events {how} (speech not transcribed: none is set against words): " + (", ".join(ev) or "none")
+            f"  loudness events (speech not transcribed: none is set against words) {how}: " + (", ".join(ev) or "none")
         )
     L.append(
         "  momentary loudness peaks: " + (", ".join(f"{t:.1f} s" for t in au["loudness_peaks_momentary"]) or "none")
