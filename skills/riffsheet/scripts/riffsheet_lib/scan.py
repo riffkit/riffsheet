@@ -434,8 +434,12 @@ def cmd_scan(a):
     camera = InThread(measure_camera, video, info, pts, events, shots, os.path.join(tmp, "camera"))
     regions = region_settles(video, info, text_regions(M, events, base, info), N)
     fixed = fixed_layers(video, info, M["pts"], tmp)
-    # each word's start and end measured on the sound (the recognizer's kept), before anything is set against them
-    voice = measure_voice(video, words, tmeta) if words and info["has_audio"] else None
+    # each word's start and end measured on the sound (the recognizer's kept), before anything is set against them;
+    # a cut in one frame marks where a jump cut may splice the sound, known to a frame
+    hard = [e["t"] for e in events if e["kind"] == "cut" and e["transition"] == "cut" and e["onset"] == "abrupt"]
+    fi = statistics.median(pts[i] - pts[i - 1] for i in range(1, N)) if N > 1 else 0.0
+    voice = measure_voice(video, words, tmeta, hard, fi) if words and info["has_audio"] else None
+    voice = voice or ({"state": "not_measured", "why": "the clip has no audio track"} if words else None)
     measured = bool(voice) and voice.get("state") == "measured" and not voice.get("bed_under_voice")
     audio = measure_audio(video, words, measured) if info["has_audio"] else None
     sound = measure_sound(video, words, audio["silences"]) if audio else None
