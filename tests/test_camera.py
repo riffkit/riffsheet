@@ -22,7 +22,7 @@ subject and brighter light, two other pictures under one caption, and a split sc
 The thresholds these clips check (framing.LINE_MIN, PLACE_ROWS, camera.SHAKE, MOVE_MIN) also hold on real clips: on a
 talking-head video cut from one wide take, every punch-in and punch-out lines up 6 to 15 blocks against 0 for the
 picture turned upside down, while the cuts between handheld takes of one object line up 3 at most; at a cut to a new
-outfit in one framing, or a jump cut, the parts in place line up in 13 to 25 rows of 16 x 28 blocks, at cuts to other
+outfit in one framing, or a jump cut, the parts in place line up in 13 to 28 rows of 16 x 28 blocks, at cuts to other
 pictures (caption lines held over both among them) in 8 at most; locked shots shake under 0.0005 in both components and
 hand-held shots 0.0013 to 0.007 in the larger one. On 15 real clips, the whole picture's moves on shots from a still
 camera (a tripod shot with someone walking in front, a laptop lowered toward a propped camera, a person leaning back)

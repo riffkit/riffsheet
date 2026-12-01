@@ -41,7 +41,7 @@ PLACE_BLOCKS = (16, 28)  # the parts in place (in_place) are tested on blocks th
 PLACE_ROWS = 10  # ... and line up in at least this many rows of blocks (of the 28), or that share of the rows the
 # picture left in fills (its pixels as whole rows: with 3/4 of the picture left out, 3 rows), and never in fewer rows
 # than LINE_MIN: blocks in a line or two (a caption line, a watermark) make no framing however little is left in. At the
-# 84 shot changes of 21 real clips, the same framing at its own size lined up in 13 to 25 rows (10 where only the lower
+# 84 shot changes of 21 real clips, the same framing at its own size lined up in 13 to 28 rows (10 where only the lower
 # pane of a split screen kept its framing), other pictures in 8 at most, those with caption lines or a mark held over
 # both included (five caption bands over a fade: 8); a follow-up that leaves out the person but not a caption line and a
 # watermark held over two other pictures lines them up in 4 rows. A caption line, a bar or a logo drawn over two other
