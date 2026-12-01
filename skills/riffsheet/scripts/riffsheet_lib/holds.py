@@ -9,29 +9,35 @@ moment is the picture alone). A frame's layer is then the pixels that differ fro
    move at all: a fade is no hold). The frames
    between two holds each differ from both neighbours: an entrance or exit animation, a word shown for a frame,
    or a blank.
-2. Two holds are one display when their layers are the same (nothing gone, nothing new), or when the later
-   layer is the earlier one moved, scaled or faded: the two layers keep one shape (the same aspect), the fit
-   that takes one box onto the other correlates, and the later layer lies inside the earlier one carried by
-   the fit (a word added beside it is no animation).
-3. Each frame between two displays is measured against the layer of each: a frame whose layer lies inside
-   the next display's layer (part of it: a wipe, a fade, a first frame) or is that layer carried by a fit is
-   its arrival; the same against the display before is its departure. A frame with no layer is a blank. The
-   departure runs on from the display before, the arrival back from the display after; a blank frame stops
-   either, and the frames left between are displays of their own: a word shown for a frame, or a pose of an
-   animation the fit did not match (its first frame, scaled far past the layer it brings); they are marked so
-   the agent reads them."""
+2. Two holds are one display when their layers are the same (nothing gone, nothing new), when the whole region
+   moved a pixel or two, when what differs is no drawn strokes (a person or light), or when the later layer is
+   the earlier one moved, scaled or faded: the two layers keep one shape (the same aspect), the fit that takes
+   one box onto the other correlates, and the later layer lies inside the earlier one carried by the fit (a word
+   added beside it is no animation); a fit that hardly moves or scales the layer explains no new strokes.
+3. Each frame between two displays is measured against each of them, on the pixels where the two differ: it
+   shows one when it shows part of that one's layer with its own values and little else (a wipe, the layer
+   itself), when it is that one faded (its values along the step from the other display to that one, a share
+   of it a viewer sees), when it is that one moved or scaled, or when it is a pose of it (centered on it, with
+   its aspect: a pop's first frame scaled past the fit), the nearer pose winning and a tie going to the display
+   before. A frame with no layer and no trace of either is a blank; one whose layer is no drawn strokes is the
+   display before going on. The departure runs on from the display before, the arrival back from the display
+   after; a blank frame stops either, and the frames left between are displays of their own: a word shown for
+   a frame, or a frame no display explains; they are marked so the agent reads them.
+
+Where the least drawn moment is not the picture alone (a part of the picture changes between the holds, so the
+layer reaches nearly every row of the region), the holds do not separate the caption, and `separable` says so."""
 
 import math
+import statistics
 
+from .constants import EXACT_T
 from .util import _pc, above
 
 CELL = 8  # side of the cells (analysis px) the picture behind is chosen in
 EDGE_STEP = 24  # a gray step this large between neighbouring pixels counts toward a cell's edge energy
 SAME_ASPECT = 1.25  # a layer moved, scaled or faded keeps its aspect within this factor
 FIT_MIN = 0.7  # normalized correlation from which a layer carried by the fit is the same layer
-FIT_SAME = 0.85  # ... and, where the fit hardly moves or scales it (under 10%, 2 px) yet strokes are new, from this
-NEAR_SCALE = 1.1
-FIT_POSE = 0.5  # ... and from which a frame between two holds is a pose of an animation, given nothing outside
+NEAR_SCALE = 1.1  # a fit under this scale (and 2 px of shift) hardly moves the layer: it explains no new strokes
 OUTSIDE_MAX = 0.15  # a layer carried by the fit leaves at most this share of the other layer outside it
 PART_MIN = 0.15  # a frame showing at least this share of a layer, and little else, shows part of it
 FIT_POINTS = 240  # pixels of a layer, and around it, the fit correlates
@@ -42,6 +48,13 @@ SHIFT_TRIES = 2  # shifts (analysis px) tried around the one the boxes give
 MOVE_MAX = 2  # a frame holds while fewer than this many times the smallest layer change of its pixels move at all
 HOLDS_MIN = 3  # a still stretch holds again and again: at least this many holds
 DRIFT_PX = 2  # two holds whose whole region differs by a shift of at most this many analysis px are one picture
+TRACE = 0.02  # a frame shows a layer while it keeps this share of the layer's contrast over the picture behind (about
+# 2% of its opacity, the least of it a viewer sees) and what it keeps stands clear of compression noise (2 x EXACT_T)
+FADE_FIT = 0.1  # ... and the frame is that layer faded when what is left over is under this share of its contrast
+POSE_CENTER = 0.25  # a pose of an animation (a pop's first frame, scaled far past the fit) is centered within this
+# share of the layer's size of its center, with its aspect
+EDGE_SHARE = 0.5  # what differs is drawn strokes when at least this share of it sits on such edges
+ROWS_MAX = 0.9  # a caption (a few lines in a box given with a margin) leaves rows free: a layer on more is the picture
 
 
 def _ones(n):
@@ -53,10 +66,11 @@ class StillStates:
     the analysis size (aw x ah), `hi` the per-frame masks of pixels that changed by more than the layer
     threshold from the frame before, `T` the smallest layer change in pixels."""
 
-    def __init__(self, G, aw, ah, s, e, hi, lo, chg_t, T):
+    def __init__(self, G, aw, ah, s, e, hi, lo, chg_t, T, edges):
         self.G, self.aw, self.ah, self.s, self.e = G, aw, ah, s, e
         self.n = aw * ah
         self.hi, self.lo, self.T, self.chg_t = hi, lo, T, chg_t
+        self.edges = edges  # frame -> mask of pixels on drawn strokes (the region's edge test)
         self.tab = above(chg_t)
         self.encache, self.bg = {}, None
 
@@ -96,6 +110,11 @@ class StillStates:
         bg = self.background()
         return int.from_bytes(bytes(abs(p - q) for p, q in zip(self.G[f], bg)).translate(self.tab), "big")
 
+    def near_bg(self, f):
+        """Pixels of frame f that differ from the picture behind by more than compression noise either way."""
+        bg = self.background()
+        return int.from_bytes(bytes(abs(p - q) for p, q in zip(self.G[f], bg)).translate(above(2 * EXACT_T)), "big")
+
     def differ(self, f0, f1):
         return int.from_bytes(bytes(abs(p - q) for p, q in zip(self.G[f0], self.G[f1])).translate(self.tab), "big")
 
@@ -108,6 +127,18 @@ class StillStates:
         ys = [k // self.aw for k in ks]
         xs = [k % self.aw for k in ks]
         return min(xs), min(ys), max(xs) + 1, max(ys) + 1
+
+    def boxmask(self, M, grow=FIT_REACH):
+        """The pixels of M's box, grown by `grow` px."""
+        b = self.box(M)
+        if not b:
+            return 0
+        aw, ah = self.aw, self.ah
+        x0, y0, x1, y1 = max(0, b[0] - grow), max(0, b[1] - grow), min(aw, b[2] + grow), min(ah, b[3] + grow)
+        out = bytearray(self.n)
+        for y in range(y0, y1):
+            out[y * aw + x0 : y * aw + x1] = b"\x01" * (x1 - x0)
+        return int.from_bytes(bytes(out), "big")
 
     def fit(self, L0, f0, L1, f1):
         """Layer L1 (frame f1) as layer L0 (frame f0) moved, scaled or faded: (correlation, scale, pixels of L1
@@ -178,6 +209,48 @@ class StillStates:
             dy - dy0 + round((b1[1] + b1[3]) / 2 - cy),
         )
 
+    def opacity(self, t, rep, other, M):
+        """How much of the display shown by frame rep frame t keeps, over the pixels M where that display shows
+        its layer and the frame `other` (the display on the other side of t, or the least drawn moment) shows
+        what lies behind: frame t's values projected on the step from `other` to rep. A fade, and a cross-fade
+        from the other display, move along that step; a blank frame stays where `other` is. None when frame t
+        is not that display faded (more than FADE_FIT of the step's energy left over), or M is too small."""
+        mb = M.to_bytes(self.n, "big")
+        g, r, o = self.G[t], self.G[rep], other
+        # where the step is large; the share kept is the median over them, so the edge of a layer the masks missed
+        # (antialiasing, a soft shadow) does not count as part of a fade
+        xs = [(r[k] - o[k], g[k] - o[k]) for k in range(self.n) if mb[k] and abs(r[k] - o[k]) > self.chg_t]
+        den = sum(x * x for x, _ in xs)
+        if len(xs) < self.T // 2 or not den:
+            return None
+        a = statistics.median(y / x for x, y in xs)
+        left = sum((y - a * x) ** 2 for x, y in xs)
+        if left > FADE_FIT * den:
+            return None
+        # what the frame keeps, in gray levels: a difference between two frames each held to within compression
+        # noise (EXACT_T) reaches twice that from the noise alone, so less is a ghost of the encoding, not seen
+        return a if a * math.sqrt(den / len(xs)) >= 2 * EXACT_T else 0.0
+
+    def drawn(self, t, M):
+        """Do the pixels M of frame t sit mostly on drawn strokes (edges)? A word, a mark or an emoji does; a
+        person, a hand or a change of light moving into the region mostly does not."""
+        m = _pc(M)
+        return m > 0 and _pc(M & self.edges(t)) >= EDGE_SHARE * m
+
+    def pose(self, L, Lt):
+        """Is Lt the layer L at another scale (a pop's first frame): its box centered on L's, with its aspect?
+        Returns how far it is from that (0 = the same center and aspect), or None."""
+        b0, b1 = self.box(L), self.box(Lt)
+        if not b0 or not b1:
+            return None
+        w0, h0, w1, h1 = b0[2] - b0[0], b0[3] - b0[1], b1[2] - b1[0], b1[3] - b1[1]
+        da = abs(math.log((w0 / h0) / (w1 / h1)))
+        size = max(w0, h0)
+        dc = max(abs((b0[0] + b0[2]) - (b1[0] + b1[2])), abs((b0[1] + b0[3]) - (b1[1] + b1[3]))) / 2 / size
+        if da > math.log(SAME_ASPECT) or dc > POSE_CENTER:
+            return None
+        return da / math.log(SAME_ASPECT) + dc / POSE_CENTER
+
     def carried(self, r, L1):
         return r is not None and r[0] >= FIT_MIN and r[2] < max(self.T, OUTSIDE_MAX * _pc(L1))
 
@@ -208,11 +281,15 @@ class StillStates:
                 return True, "the same layer"
         if self.shifted(xb, y0):
             return True, "the whole region moved a pixel or two (the camera drifting), the layer with it"
+        Dg, Dn = LX & self.differ(xb, y0), LY & self.differ(y0, xb)
+        if not self.drawn(xb, Dg) and not self.drawn(y0, Dn):
+            return True, "what differs is no drawn strokes (a person or light in the picture behind)"
+
         r = self.fit(LX, xb, LY, y0)
-        # a fit that hardly moves or scales the layer must match it closely to explain new strokes: another word
-        # of the same length in the same place correlates too, only less
+        # a fit that hardly moves or scales the layer explains no new strokes: a layer that stayed in place and
+        # gained strokes (a letter typed, a word added, another word of the same length) changed
         near = r is not None and abs(math.log(r[1])) < math.log(NEAR_SCALE) and abs(r[3]) <= 2 and abs(r[4]) <= 2
-        if self.carried(r, LY) and not (near and new >= self.T and r[0] < FIT_SAME):
+        if self.carried(r, LY) and not (near and new >= self.T):
             X["ref"] = y0
             return True, f"the layer moved, scaled or faded (correlation {r[0]:.2f}, scale {r[1]:.2f})"
         return False, f"{gone} px of the layer gone, {new} new"
@@ -238,10 +315,58 @@ class StillStates:
         return False
 
     def classify(self, t, A, B):
-        """'A' (shows the display before), 'B' (the display after), 'a'/'b' (a pose of either, weakly),
-        'blank' (no layer) or 'own' for a frame t between two displays."""
+        """'A' (shows the display before), 'B' (the display after), 'a'/'b' (a pose of either's animation),
+        'blank' (no layer over the picture behind) or 'own' for a frame t between two displays. A frame shows a
+        display when it shows part of its layer with that layer's own values (a wipe, or the layer itself), the
+        layer faded (TRACE of it or more: a fade's first and last frames count), or the layer moved or scaled."""
         Lt = self.layer(t)
         n = _pc(Lt)
+        # what tells the two displays apart: the pixels where they differ (a part the two share, or what both
+        # differ from the least drawn moment by, says nothing about which one a frame shows)
+        Dab = self.differ(A["b"], B["a"]) if A and B else -1
+        res = []
+        for lab, d, rep in (("A", A, A and A["b"]), ("B", B, B and B["a"])):
+            if not d:
+                continue
+            L = self.layer(rep)
+            nL = _pc(L)
+            if nL < self.T:
+                continue
+            own = L & Dab
+            same = _pc(Lt & own & ~self.differ(t, rep))
+            # what else the frame draws: its layer where it differs from this display
+            other = _pc(Lt & self.differ(t, rep))
+            if same >= PART_MIN * _pc(own) and same >= self.T // 2 and other < max(self.T, OUTSIDE_MAX * n):
+                res.append((1.0 + same / nL, lab))
+                continue
+            far = B if lab == "A" else A
+            if far:
+                # where the display on the other side shows the picture behind (to within compression noise
+                # either way: a light fill over a light picture is no part of its layer, yet no picture either)
+                fr = far["a"] if lab == "A" else far["b"]
+                M, other = own & ~self.near_bg(fr), self.G[fr]
+            else:
+                M, other = L, self.background()
+            a = self.opacity(t, rep, other, M)
+            # a fade of a layer drawn as an outline and a fill, each faded, is no blend inside the layer's box (the
+            # fill shows the outline's color through it); nothing else may show outside that box
+            if a is not None and a >= TRACE and _pc(Lt & ~self.boxmask(L)) < max(self.T, OUTSIDE_MAX * n):
+                res.append((a, lab))
+                continue
+            if n < self.T or not self.drawn(t, Lt):
+                continue
+            r = self.fit(L, rep, Lt, t)
+            if self.carried(r, Lt):
+                res.append((r[0], lab))
+            else:
+                # of a pose of either display, the nearer in shape and place
+                p = self.pose(L, Lt)
+                if p is not None:
+                    res.append((-1.0 - p, lab.lower()))
+        if res:
+            # a frame that matches both displays equally well is the one before going on: the layer changed only
+            # where a frame shows the next one better
+            return max(res, key=lambda x: (x[0], x[1] in ("A", "a")))[1]
         if n < self.T:
             # no layer over the picture behind: a blank between two layers; next to a display that shows no
             # layer over it either (a caption that stays through the stretch is part of the picture chosen),
@@ -250,23 +375,27 @@ class StillStates:
                 if d and _pc(self.layer(rep)) < self.T:
                     return lab
             return "blank"
-        res = []
-        for lab, d, rep in (("A", A, A and A["b"]), ("B", B, B and B["a"])):
-            if not d:
-                continue
-            L = self.layer(rep)
-            if _pc(L) < self.T:
-                continue
-            inside, outside = _pc(Lt & L), _pc(Lt & ~L)
-            if outside < max(self.T, OUTSIDE_MAX * n) and inside >= PART_MIN * _pc(L):
-                res.append((1.0 + inside / _pc(L), lab))
-                continue
-            r = self.fit(L, rep, Lt, t)
-            if self.carried(r, Lt):
-                res.append((r[0], lab))
-            elif r is not None and r[0] >= FIT_POSE and r[2] < max(self.T, OUTSIDE_MAX * n):
-                res.append((r[0] - 1.0, lab.lower()))
-        return max(res)[1] if res else "own"
+        if not self.drawn(t, Lt):
+            # no drawn strokes: the picture behind changing (a person, a hand, light), not the layer
+            return "A" if A else "B"
+        return "own"
+
+    def starts_bare(self):
+        """Does the stretch's first hold show the picture with nothing over it (under the smallest change)?"""
+        h = self.holds()
+        return bool(h) and _pc(self.layer(h[0][0])) < self.T
+
+    def separable(self):
+        """Is the layer of each hold the caption, not the picture as well? Where a part of the picture changes
+        between the holds (bars growing, a page scrolling in steps), what differs from the least drawn moment
+        reaches from the top of the region to the bottom; a caption, a few lines in a box given with a margin,
+        leaves rows free (ROWS_MAX)."""
+        for a, _ in self.holds():
+            mb = self.layer(a).to_bytes(self.n, "big")
+            rows = sum(1 for y in range(self.ah) if b"\x01" in mb[y * self.aw : (y + 1) * self.aw])
+            if rows >= ROWS_MAX * self.ah:
+                return False
+        return True
 
     def displays(self):
         """[(first, last, transition or None, kind, info)] over [s, e]: kind is 'hold' (a display that holds),

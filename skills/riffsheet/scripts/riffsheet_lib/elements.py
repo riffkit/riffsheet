@@ -23,9 +23,14 @@ EL_NATIVE_MAX = 1280  # box refinement decodes the search area at native pixels 
 EL_FAR = 4 * EL_TOL  # a pixel this far from its held value shows something else: the element is not there
 EL_MIN_PX = 20  # fewer pixels than this holding together is no element (specks of the picture)
 EL_INSIDE_MIN = 0.05  # the pixels that come and go together must cover this share of the rough box
-EL_FADE_FRAMES = 20  # a fade or slide is looked for over this many frames before it settles (after it leaves)
-EL_FADE_NEAR = 0.95  # a frame of a fade still shows the element while it lies under this share of the picture's
-# distance from it: 5% of the element's own contrast, the least a viewer sees over compression noise
+EL_FADE_S = 0.67  # an element that fades, slides or wipes in (out) is far from where it was within this long
+EL_TRACE = 0.02  # a frame still shows the element while it keeps this share of its contrast over the picture
+# without it: about 2% of its opacity, the least of a mark a viewer sees
+EL_FADE_MAX_S = 2.0  # a fade, slide or wipe is followed for at most this long before it settles (after it leaves)
+EL_STILL_S = 0.1  # the picture without it: the region holds for this long ...
+EL_STILL_STEP = 2.0  # ... changing by at most this many gray levels on average (compression noise)
+EL_FADE_NEAR = 0.8  # where the picture behind moves: a frame still shows the element while it lies under this share of
+# the typical distance between the picture and the element (most of it left)
 EL_SUPPORT = 0.08  # an edge row (column) of the box holds at least this share of the widest row (column)
 EL_BOX_INSIDE = 0.7  # what was measured must lie this much inside the box pointed at, else it is another layer
 EL_FULL_FRAME = 0.6  # what came and went with it covering this share of the frame is a full-frame card
@@ -103,7 +108,7 @@ def _hold_ends(Mk, r, N, ONE):
     return dead, born
 
 
-def _find_once(video, W, H, N, r, rough, grow, tmp, cuts=()):
+def _find_once(video, W, H, N, r, rough, grow, tmp, cuts=(), fps=30.0):
     """One search over the area `grow` makes: returns (why, None) when the evidence does not
     settle where the element is, else (None, found)."""
     f = _Found()
@@ -126,6 +131,7 @@ def _find_once(video, W, H, N, r, rough, grow, tmp, cuts=()):
     # holding; pixels that stop within two frames of the reference are the picture moving
     nxt_cut = min([c for c in cuts if c > r] + [N])
     prv_cut = max([c for c in cuts if c <= r] + [0])
+    fade_n = max(3, round(EL_FADE_S * fps))
 
     def gone_by(table, fr, fwd):
         # a drawn element leaves (arrives) on one frame, jumping between its color and the picture's, or
@@ -136,10 +142,10 @@ def _find_once(video, W, H, N, r, rough, grow, tmp, cuts=()):
             return table[fr]
         far = 0
         if fwd:
-            for k in range(fr, min(fr + EL_FADE_FRAMES, nxt_cut if fr < nxt_cut else N)):
+            for k in range(fr, min(fr + fade_n, nxt_cut if fr < nxt_cut else N)):
                 far |= Jf[k]
         else:
-            for k in range(max(prv_cut if fr > prv_cut else 0, fr - EL_FADE_FRAMES), fr):
+            for k in range(max(prv_cut if fr > prv_cut else 0, fr - fade_n), fr):
                 far |= Jf[k]
             if fr == 0:
                 far = -1
@@ -213,7 +219,7 @@ def _find_once(video, W, H, N, r, rough, grow, tmp, cuts=()):
     # there where its first slice is
     f.first = a_
     reach = 0
-    for fr in range(max(prv_cut, a_ - EL_FADE_FRAMES), a_ - 2):
+    for fr in range(max(prv_cut, a_ - fade_n), a_ - 2):
         reach |= gone_by(born, fr, False) if fr in born else 0
     grown = int.from_bytes(bytes(keep), "big") | (reach & EB & INB)
     if grown != int.from_bytes(bytes(keep), "big"):
@@ -224,7 +230,7 @@ def _find_once(video, W, H, N, r, rough, grow, tmp, cuts=()):
             for q in added:
                 keep[q] = 1
             group = g2
-            alive = {fr: born[fr].to_bytes(n, "big") for fr in born if max(prv_cut, a_ - EL_FADE_FRAMES) <= fr < a_ - 2}
+            alive = {fr: born[fr].to_bytes(n, "big") for fr in born if max(prv_cut, a_ - fade_n) <= fr < a_ - 2}
             firsts = [fr for fr, bb in alive.items() if any(bb[q] for q in added)]
             if firsts:
                 f.first = min(firsts)
@@ -249,65 +255,105 @@ def _touches(f):
     )
 
 
-def _visible_edges(video, f, W, H, N, cuts, tmp):
-    """The element holds from frame a_ (in place) until frame b_. A fade or slide shows as frames before
-    a_ (after b_) whose colors already lie part of the way to the element's: its first visible frame
-    is the first one clearly nearer to the element than the picture was before it came. Returns the
-    first frame showing it and the first frame not showing it."""
+def _visible_edges(video, f, W, H, N, cuts, tmp, fps):
+    """The element holds from frame a_ (in place) until frame b_. A fade, slide or wipe shows as frames before a_
+    (after b_) that hold part of it: each such frame's colors lie part of the way from the picture without it to
+    the element. The share of the way (its opacity) is measured against the picture without it, which is where
+    the region holds again, before the element came and after it left: each frame's colors projected on the step
+    from that picture to the element, over the pixels where that step is large. The first frame showing it is
+    the first of the frames before a_ that each keep at least EL_TRACE of it; the first frame not showing it is
+    the first after b_ that keeps less. Where the region never holds within EL_FADE_MAX_S (a moving picture
+    behind it), the picture without it is not measured: the edge is the first frame nearer the picture than
+    the element, and it is reported as such. Returns (first frame showing it, first frame not showing it,
+    {side: why} for an edge measured only to the nearer side)."""
     a_, b_ = f.a_, f.b_
     cx, cy, cw, ch = f.px
     eb_ = _bbox(f.eb, f.ow, f.oh, min_px=1)
     first = getattr(f, "first", a_)
     ex = (cx + eb_[0] * cw / f.ow, cy + eb_[1] * ch / f.oh, cx + eb_[2] * cw / f.ow, cy + eb_[3] * ch / f.oh)
-    a0, b0 = a_, b_
+    a0, b0, rough = a_, b_, {}
     ew = max(2, even(min(120, int(ex[2] - ex[0]))))
     eh_ = max(2, round(ew * (ex[3] - ex[1]) / max(1, ex[2] - ex[0]) / 2) * 2)
     epx = _box_px([ex[0] / W, ex[1] / H, ex[2] / W, ex[3] / H], W, H)
-    near = list(range(max(0, a_ - EL_FADE_FRAMES), a_ + 1)) + list(
-        range(max(0, b_ - 1), min(N, b_ + EL_FADE_FRAMES + 1))
-    )
-    R_ = decode_rgb(video, near, epx, ew, eh_, tmp)
+    cset = set(cuts)
+    prev_cut = max([c for c in cuts if c <= a_] or [0])
+    next_cut = min([c for c in cuts if c >= b_] or [N])
+    span = max(3, round(EL_FADE_MAX_S * fps))
+    still_run = max(2, round(EL_STILL_S * fps))
+    # a cut is a hard edge: an element that starts (ends) on a cut is not faded across it
+    before = [] if a_ in cset else list(range(max(prev_cut, a_ - span), a_))
+    after = [] if b_ >= N or b_ in cset else list(range(b_, min(next_cut, b_ + span + 1)))
+    R_ = decode_rgb(video, sorted(set(before + [a_] + ([b_ - 1] if after else []) + after)), epx, ew, eh_, tmp)
     if not R_:
-        return a0, b0
+        return a0, b0, rough
 
-    def dist(fr, ref):
-        # per pixel the largest step of the three color planes (a red mark on white differs in green and blue)
-        A_, B_ = R_[fr], R_[ref]
+    def mean_step(p, q):
+        # mean over the pixels of the largest step of the three color planes (a red mark on white differs in
+        # green and blue only)
+        A_, B_ = R_[p], R_[q]
         return sum(
             max(abs(A_[k] - B_[k]), abs(A_[k + 1] - B_[k + 1]), abs(A_[k + 2] - B_[k + 2]))
             for k in range(0, len(A_), 3)
         ) / (len(A_) / 3)
 
-    cset = set(cuts)
-    prev_cut = max([c for c in cuts if c <= a_] or [0])
-    next_cut = min([c for c in cuts if c >= b_] or [N])
+    def without(frames):
+        # the picture without the element: the first frame, going away from it, from which the region holds for
+        # EL_STILL_S (still_run frames) to within compression noise
+        for i, fr in enumerate(frames):
+            run_ = frames[i : i + still_run + 1]
+            if len(run_) == still_run + 1 and mean_step(run_[0], run_[-1]) <= EL_STILL_STEP:
+                return fr
+        return None
 
-    def far_end(dv, frames):
-        # the picture without the element: its distance from the element at the far end of the stretch
-        # looked at (a fade may take most of it), the median of the last third
-        k = max(3, len(frames) // 3)
-        return statistics.median([dv[fr] for fr in frames[-k:]])
+    def opacity(fr, E, P):
+        A_, e, p = R_[fr], R_[E], R_[P]
+        num = den = 0
+        for k in range(0, len(e), 3):
+            d = (e[k] - p[k], e[k + 1] - p[k + 1], e[k + 2] - p[k + 2])
+            if max(abs(v) for v in d) < EL_FAR:
+                continue
+            num += sum((A_[k + c] - p[k + c]) * d[c] for c in range(3))
+            den += sum(v * v for v in d)
+        return num / den if den else None
 
-    # a cut is a hard edge: an element that starts (ends) on a cut is not faded across it
-    before = [] if a_ in cset else [fr for fr in range(max(prev_cut, a_ - EL_FADE_FRAMES), a_)]
-    if len(before) >= 3:
-        dv = {fr: dist(fr, a_) for fr in before}
-        base = far_end(dv, before[::-1])
-        fr = a_
-        while fr - 1 in dv and dv[fr - 1] <= EL_FADE_NEAR * base and base > 2 * EL_TOL:
-            fr -= 1
-        a0 = fr
+    def nearer_edge(frames, ref):
+        # a moving picture behind: the typical distance of the frames well away (5 or more) from the element is
+        # the picture's; a frame within EL_FADE_NEAR of that distance from the element still shows it
+        dv = {fr: mean_step(fr, ref) for fr in frames}
+        base = statistics.median([dv[fr] for fr in frames[5:]] or list(dv.values()))
+        if base <= 2 * EL_TOL:
+            return None
+        k = 0
+        while k < len(frames) and dv[frames[k]] <= EL_FADE_NEAR * base:
+            k += 1
+        return k
+
+    if before:
+        back = before[::-1]
+        # where a cut lies a frame or two before the element settles, the frame at the cut is the picture without it
+        P = without(back) if len(back) > still_run else back[-1] if back[-1] == prev_cut else None
+        if P is not None and opacity(a_, a_, P) is not None:
+            fr = a_
+            while fr - 1 > P and (opacity(fr - 1, a_, P) or 0) >= EL_TRACE:
+                fr -= 1
+            a0 = fr
+        elif len(back) >= 3:
+            k = nearer_edge(back, a_)
+            if k is not None:
+                a0, rough["on"] = a_ - k, "the picture behind moves before it comes"
     a0 = min(a0, first)
-    if b_ < N and b_ not in cset:
-        after = [fr for fr in range(b_, min(next_cut, b_ + EL_FADE_FRAMES + 1))]
-        if len(after) >= 3:
-            dv = {fr: dist(fr, b_ - 1) for fr in after}
-            base = far_end(dv, after)
+    if len(after) >= 3:
+        P = without(after)
+        if P is not None and opacity(b_ - 1, b_ - 1, P) is not None:
             fr = b_
-            while fr in dv and dv[fr] <= EL_FADE_NEAR * base and base > 2 * EL_TOL:
+            while fr < P and (opacity(fr, b_ - 1, P) or 0) >= EL_TRACE:
                 fr += 1
-            b0 = min(fr, next_cut)
-    return a0, b0
+            b0 = fr
+        else:
+            k = nearer_edge(after, b_ - 1)
+            if k is not None:
+                b0, rough["off"] = min(b_ + k, next_cut), "the picture behind moves after it leaves"
+    return a0, b0, rough
 
 
 def _native_mask(F, life, pre, post, sw, sh):
@@ -413,12 +459,13 @@ def measure_element(video, info, pts, rough, t, tmp, cuts=()):
     appeared and the frame after it left. Returns a dict; values that the evidence does not settle are
     left out with the reason."""
     W, H, N = info["width"], info["height"], len(pts)
+    fps = (N - 1) / max(1e-9, pts[-1] - pts[0]) if N > 1 else 30.0
     r = nearest_frame(pts, t)
     bw, bh = rough[2] - rough[0], rough[3] - rough[1]
     grow = 0.5
     out = {"rough_box": rough, "at": round(pts[r], 3)}
     for attempt in range(4):
-        why, f = _find_once(video, W, H, N, r, rough, grow, tmp, cuts)
+        why, f = _find_once(video, W, H, N, r, rough, grow, tmp, cuts, fps)
         if why:
             out["why"] = why
             return out
@@ -427,7 +474,7 @@ def measure_element(video, info, pts, rough, t, tmp, cuts=()):
             continue
         break
     a_, b_ = f.a_, f.b_
-    a0, b0 = _visible_edges(video, f, W, H, N, cuts, tmp)
+    a0, b0, rough_edge = _visible_edges(video, f, W, H, N, cuts, tmp, fps)
     # a drawn element shows something new; a still part of the picture uncovered by something moving
     # away showed the same pixels before (or again after)
     again = [fr for fr in range(N) if fr < a0 - 2 or fr > b0 + 2]
@@ -446,6 +493,13 @@ def measure_element(video, info, pts, rough, t, tmp, cuts=()):
             "crosses_cuts": [round(pts[c], 3) for c in cuts if a0 < c < b0],
         }
     )
+    if rough_edge:
+        # an edge over a moving picture: no still picture to measure its first or last trace against
+        out["edges_unresolved"] = {
+            k: f"{why}: given at the first frame {EL_FADE_NEAR:.0%} of the way from the element to the picture; read "
+            f"the frames for its {'first' if k == 'on' else 'last'} trace"
+            for k, why in rough_edge.items()
+        }
     # coarse box (analysis pixels) in frame fractions
     cx, cy, cw, ch = f.px
     bb = f.bb
@@ -877,6 +931,8 @@ def element_line(m, name):
     s += f", off {m['off']:.3f} s" + (" (to the end)" if m.get("until_end") else "")
     if m.get("leaving_from") is not None:
         s += f" (leaving from {m['leaving_from']:.3f} s)"
+    for k, why in (m.get("edges_unresolved") or {}).items():
+        s += f"; {k} unresolved to the frame ({why})"
     if m.get("box"):
         b = m["box"]
         s += (
