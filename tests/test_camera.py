@@ -1006,6 +1006,16 @@ def framed_moves(seconds, fps=24, **kw):
     return riffsheet_lib.camera.moves(path, ["step"] * (len(path) - 1), pts, 0, 1 / fps, 9 / 16)
 
 
+def measured_at_center(test, mvs, drawn, tol, case):
+    """A push given no point is measured at the frame's center: no move says `toward`, and each pan or tilt it prints
+    is the content's motion at the center over the piece's own times (no point where one exists is vague, not wrong)."""
+    for m in mvs:
+        test.assertNotIn("toward", m, case)
+        for c in m.get("axes", ""):
+            want = drawn_motion(*m["times"][c], (0.5, 0.5), **drawn)["xy".index(c)]
+            test.assertLessEqual(abs(m["shift"]["xy".index(c)] - want), tol, (case, c, want))
+
+
 def only_moves(mvs):
     """A shot's camera record holding these moves (for the words and values)."""
     return {"measured": True, "steady": "smooth", "unresolved_share": 0.0, "scale": 1.0,
@@ -1352,11 +1362,10 @@ class PathMath(unittest.TestCase):
         # a 1.5x push over 4 s toward a point, a pan right of 0.2 over the middle half or three quarters of it, both
         # steady: the steps' fixed points split into the push's own and the pan's, and the median of them breaks down
         # (1a80c97: `toward 0.99,0.50` with pans both ways around the drawn one at half; at three quarters toward 0.30,
-        # `toward 0.96,0.50` and two pans left, the drawn pan gone). The push's own steps drift where the median puts
-        # it, before and after the pan: their own point is the push's, and the pan is one, the content's motion there.
-        # The point on the pan's side too (0.7 with a pan right, 0.3 with a pan left): there the median lies outside
-        # the frame and 02a37d8, reading at the center, printed one pan over the whole push (0.34 for 0.22 drawn) and
-        # no point
+        # `toward 0.96,0.50` and two pans left, the drawn pan gone). The push's own drift where the median puts it,
+        # before and after the pan, explains the frames as closely as the push about the drawn point with its pan does,
+        # so the two readings tell the points apart nowhere and the push has no point (the owner's rule, 2026-12-02;
+        # ee61bc7 took the drawn point): it is measured at the center, the pan one pan there
         for px, way in ((0.5, 1), (0.3, 1), (0.7, 1), (0.3, -1)):
             for share in (0.5, 0.75):
                 t0, t1 = 2 - 2 * share, 2 + 2 * share
@@ -1365,12 +1374,9 @@ class PathMath(unittest.TestCase):
                 mvs = framed_moves(4.0, **drawn)
                 pans = [m for m in mvs if "x" in m.get("axes", "")]
                 self.assertEqual(len(pans), 1, (px, way, share, mvs))
-                want = drawn_motion(*pans[0]["times"]["x"], (px, 0.5), **drawn)
-                self.assertLessEqual(abs(pans[0]["shift"][0] - want[0]), PLACE, (px, way, share, pans, want))
-                self.assertLessEqual(abs(pans[0]["times"]["x"][0] - t0), SECONDS, (px, way, share, pans))
                 (zoom,) = [m for m in mvs if m["kind"] == "zoom"]
-                toward = rf"toward {px:.2f},0\.50 " if px != 0.5 else r"\d"
-                self.assertRegex(riffsheet_lib.camera.move_words(zoom), rf"^push in 1\.50x {toward}", (px, way, share))
+                self.assertRegex(riffsheet_lib.camera.move_words(zoom), r"^push in 1\.50x \d", (px, way, share))
+                measured_at_center(self, mvs, drawn, PLACE, (px, way, share, mvs))
 
     def test_a_push_s_point_through_the_fit_s_noise(self):
         # a 1.5x push over 4 s toward a point off the center, a pan of 0.2 over a quarter or half of it toward the
@@ -1379,7 +1385,10 @@ class PathMath(unittest.TestCase):
         # moves by a tenth of the frame at that noise, and 02a37d8, taking the median of them, read the point up to 0.11
         # off with the pan on the point's side, or no point and one pan over the whole push (0.75 and a pan right over
         # half: wrong on 6 of 6 seeds). The push's own stretches, each end to end, keep its point within 0.02, the pan
-        # within 0.025 of the content's motion there over the drawn times, and its start within 0.35 s of the drawn one
+        # within 0.025 of the content's motion there over the drawn times, and its start within 0.35 s of the drawn one.
+        # With a pan over a quarter of it the point is always said; over half, where the reading at the median and the
+        # one at the push's own point both explain the frames, no point is (21 of the 36 draws) and the push is measured
+        # at the center
         for px, way, share, noise, seed in itertools.product((0.25, 0.65, 0.75), (1, -1), (0.25, 0.5), (0.0002, 0.0005),
                                                                (0, 1, 2)):  # fmt: skip
             t0, t1 = 2 - 2 * share, 2 + 2 * share
@@ -1388,6 +1397,9 @@ class PathMath(unittest.TestCase):
             mvs = noisy_moves(framed_path(4.0, **drawn), noise, seed)
             case = (px, way, share, noise, seed, mvs)
             (zoom,) = [m for m in mvs if m["kind"] == "zoom"]
+            if "about" not in zoom and share > 0.25:
+                measured_at_center(self, mvs, drawn, 0.025, case)
+                continue
             self.assertLessEqual(abs(zoom["about"][0] - px), 0.02, case)
             self.assertLessEqual(abs(zoom["about"][1] - 0.5), 0.02, case)
             pans = [m for m in mvs if m.get("axes")]
@@ -1419,6 +1431,9 @@ class PathMath(unittest.TestCase):
             (zoom,) = [m for m in mvs if m["kind"] == "zoom"]
             if (px, py) == (0.5, 0.5):
                 self.assertNotIn("toward", zoom, case)
+            elif "about" not in zoom:  # two readings explain the frames: no point, measured at the center
+                measured_at_center(self, mvs, drawn, 0.025, case)
+                continue
             else:
                 self.assertLessEqual(max(abs(zoom["about"][0] - px), abs(zoom["about"][1] - py)), 0.03, case)
             pieces = sorted((t0, c, m["shift"]["xy".index(c)], t1) for m in mvs for c, (t0, t1) in m["times"].items()
@@ -1431,19 +1446,55 @@ class PathMath(unittest.TestCase):
 
     def test_an_eased_push_with_a_pan_over_half_of_it(self):
         # an eased 1.5x push over 4 s toward a point, an eased pan or tilt of 0.2 over its middle half, the fit's noise
-        # 0.0002 (the common real shape: both ease in and out together): the point within 0.035, the pan within 0.03
-        # of the content's motion there, one place move on the drawn axis
+        # 0.0002 (the common real shape: both ease in and out together). The push's drift before and after the pan
+        # explains the frames at the median as closely as the drawn point and pan do, so the push has no point in all
+        # twelve (before the owner's rule of 2026-12-02 the point was read within 0.035): it is measured at the center,
+        # each pan or tilt there within 0.03 of the content's motion at the center
         for (px, py), ax, way in itertools.product(((0.3, 0.35), (0.7, 0.65), (0.2, 0.5)), "xy", (1, -1)):
             shift = lambda t, way=way: -0.2 * way * eased(t, 1, 3, 1.0)  # noqa: E731
             drawn = {"z": lambda t: eased(t, 0, 4, math.log(1.5)), "about": (px, py), ax: shift}
             mvs = noisy_moves(framed_path(4.0, **drawn), 0.0002, 11)
             case = (px, py, ax, way, mvs)
             (zoom,) = [m for m in mvs if m["kind"] == "zoom"]
-            self.assertLessEqual(max(abs(zoom["about"][0] - px), abs(zoom["about"][1] - py)), 0.035, case)
-            pans = [(m, c) for m in mvs for c in m.get("axes", "") if abs(m["shift"]["xy".index(c)]) >= 0.03]
-            self.assertEqual([c for _, c in pans], [ax], case)
-            want = drawn_motion(1, 3, (px, py), **drawn)["xy".index(ax)]
-            self.assertLessEqual(abs(pans[0][0]["shift"]["xy".index(ax)] - want), 0.03, (case, want))
+            self.assertNotIn("about", zoom, case)
+            self.assertTrue([m for m in mvs if ax in m.get("axes", "")], case)
+            measured_at_center(self, mvs, drawn, 0.03, case)
+
+    def test_two_readings_that_explain_the_frames_give_no_point(self):
+        # Where the zoom read at the median of its steps' fixed points and the zoom read at the point a pan's stretch
+        # gives (fewer pieces of the axis) both leave under the least move, 0.02, of the zoom's path outside their
+        # moves, the frames do not tell the two points apart: the tool picks neither, the push has no point and is
+        # measured at the center (the owner's rule, 2026-12-02). A linear 1.5x push toward (0.3, 0.5) with a steady
+        # pan right of 0.2 over its middle half reads so: `push in 1.50x` and the pan at the center, 0.17 where the
+        # content at the point moves 0.22. With the pan over its middle quarter the median is the push's point, no
+        # second reading is tried, and the point is said
+        for share, told in ((0.25, True), (0.5, False)):
+            t0, t1 = 2 - 2 * share, 2 + 2 * share
+            pan = lambda t, a=t0, b=t1: -0.2 * min(1.0, max(0.0, (t - a) / (b - a)))  # noqa: E731
+            drawn = {"z": lambda t: math.log(1.5) * t / 4, "about": (0.3, 0.5), "x": pan}
+            mvs = framed_moves(4.0, **drawn)
+            (zoom,) = [m for m in mvs if m["kind"] == "zoom"]
+            (p,) = [m for m in mvs if "x" in m.get("axes", "")]
+            if told:
+                self.assertLessEqual(abs(zoom["about"][0] - 0.3), 0.02, mvs)
+                want = drawn_motion(*p["times"]["x"], (0.3, 0.5), **drawn)[0]
+                self.assertLessEqual(abs(p["shift"][0] - want), PLACE, (mvs, want))
+            else:
+                self.assertNotIn("about", zoom, mvs)
+                measured_at_center(self, mvs, drawn, PLACE, mvs)
+        # Two opposite pans of 0.08 in an eased 2x push about the center: before the rule the second pan's own point
+        # was taken, reading the first pan, the pause and the time up to the second as one (`push in 1.99x toward
+        # 0.89,0.50 0.125-3.875 s and pan left 0.41 0.208-3.083 s`); now no point, and both pans as drawn
+        for s1 in (1, -1):
+            f = lambda t, s1=s1: -s1 * eased(t, 0.2, 1.0, 0.08) + s1 * eased(t, 2.0, 4.0, 0.08)  # noqa: E731
+            drawn = {"z": lambda t: eased(t, 0, 4, math.log(2.0)), "x": f}
+            mvs = framed_moves(4.0, **drawn)
+            measured_at_center(self, mvs, drawn, PLACE, (s1, mvs))
+            pans = sorted(m["times"]["x"] + [m["shift"][0]] for m in mvs if "x" in m.get("axes", ""))
+            self.assertEqual(len(pans), 2, (s1, mvs))
+            for (a, b, v), (d0, d1) in zip(pans, ((0.2, 1.0), (2.0, 4.0))):
+                self.assertLessEqual(max(abs(a - d0), abs(b - d1)), 0.35, (s1, mvs))
+                self.assertLessEqual(abs(v - drawn_motion(d0, d1, (0.5, 0.5), **drawn)[0]), 0.025, (s1, mvs))
 
     def test_a_pan_across_two_zooms_is_measured_at_the_center(self):
         # a push of 1.5x toward (0.25, 0.5), then one toward (0.75, 0.5), and a pan right of 0.2 from the first into the

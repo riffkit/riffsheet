@@ -329,7 +329,10 @@ def measure(path, known, dt, aspect):
     A median pulled past half by a pan reads the zoom's own steps as pieces drifting before and after it: where the
     reading holds two pieces or more of one axis, each one's stretch places the point along that axis (campath.still()),
     taken when there, in the frame along that axis, the reading holds fewer pieces of the axis and none of them goes on
-    during that stretch (the piece explained away, not merged into another). Then, while it has pans, its own
+    during that stretch (the piece explained away, not merged into another). Where that reading and the median's both
+    explain the zoom's frames within the least move (nothing of its stretch lies outside the reading's moves, on either
+    axis, by MOVE_MIN or more), the frames do not tell the two apart, and neither is picked: the zoom has no point and
+    is measured at the center, as below. Otherwise, while it has pans, its own
     stretches (outside its pans by half a smoothing window, where the cutting does not tell) give the point and the
     pans are read there again, till they come back to pans read before (where its point and its pans agree); where the
     rounds leave it no stretch of its own before that, the first round's point stands. The point is said only where
@@ -353,17 +356,26 @@ def measure(path, known, dt, aspect):
         return [m for m in range(max(i, q[0]), min(j, q[1]))
                 if known[m] == "step" and not any(p[1] - h <= m < p[2] + h for p in skip)]  # fmt: skip
 
+    def explains(q, ch, pans):  # nothing of the zoom q's own stretch lies outside its moves by MOVE_MIN or more
+        part = [x if q[0] <= m < q[1] else None for m, x in enumerate(known)]
+        out = outside(ch, part, pans + [("z",) + q])
+        return max(out["x"], out["y"]) < MOVE_MIN
+
     for q in zooms:
-        pans = read(q, at[q])[1]
+        first = read(q, at[q])
+        median_at, (ch, pans) = at[q], first
         for c in "xy":
             for p in [p for p in pans if p[0] == c] if sum(p[0] == c for p in pans) > 1 else []:
                 pt = still(st, own(q, p[1], p[2]), k, c, at[q])  # the point on p's axis, if p's stretch is the zoom's
                 if pt is None or (abs(pt.real) > aspect / 2 if c == "x" else abs(pt.imag) > 0.5):
                     continue
-                ch, got = read(q, pt)
+                chp, got = read(q, pt)
                 mine = [x for x in got if x[0] == c]
-                if len(mine) < sum(x[0] == c for x in pans) and not any(mostly(ch[c], *x[1:3], *p[1:3]) for x in mine):
-                    at[q], pans = pt, got
+                if len(mine) < sum(x[0] == c for x in pans) and not any(mostly(chp[c], *x[1:3], *p[1:3]) for x in mine):
+                    at[q], ch, pans = pt, chp, got
+        if at[q] != median_at and explains(q, *first) and explains(q, ch, pans):
+            at[q] = None  # two readings explain its frames: it has no point, and is measured at the center
+            continue
         seen, taken = [], []
         while pans and pans not in seen:  # its point from its own stretches, its pans read there, till they come back
             seen.append(pans)
