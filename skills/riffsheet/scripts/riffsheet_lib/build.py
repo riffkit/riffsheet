@@ -1471,6 +1471,19 @@ def music_words(s):
     return out
 
 
+def sound_at_record(c):
+    """A change's record under sound_at_picture as riffsheet.json holds it: its events' type, onset, offset from the
+    change and level (index.json keeps each band's change and a rise's climb beside them)."""
+
+    def ev(x):
+        return {k: x[k] for k in ("type", "t", "dt", "db")}
+
+    return {k: c[k] for k in ("id", "kind", "span")} | {
+        "on": [ev(x) for x in c["on"]],
+        "nearest": ev(c["nearest"]) if c.get("nearest") else None,
+    }
+
+
 def sound_at_picture_doc(s):
     """Which shot changes, flashes and dips, and caption appearances a sound event falls on, as scan
     measured for the picture changes and the same way for each caption's measured on time (tool-measured:
@@ -1490,7 +1503,7 @@ def sound_at_picture_doc(s):
         "cuts": {
             "summary": sound_at_summary(sc, change_noun(sc["changes"], "cuts", "shot changes")),
             "by_chance": sc["by_chance"],
-            "changes": sc["changes"],
+            "changes": [sound_at_record(c) for c in sc["changes"]],
         },
     }
     fl = sc.get("flashes")
@@ -1498,12 +1511,12 @@ def sound_at_picture_doc(s):
         doc["flashes"] = {
             "summary": sound_at_summary(fl, change_noun(fl["changes"], "flashes or dips", "flashes and dips")),
             "by_chance": fl["by_chance"],
-            "changes": fl["changes"],
+            "changes": [sound_at_record(c) for c in fl["changes"]],
         }
     doc["captions"] = {
         "summary": sound_at_summary(cap, "caption appearances"),
         "by_chance": cap["by_chance"],
-        "changes": cap["changes"],
+        "changes": [sound_at_record(c) for c in cap["changes"]],
     }
     return doc
 

@@ -9,8 +9,6 @@ import time
 
 from . import VERSION, ledger, util
 from .audio import (
-    BED_SILENT_DB,
-    BED_UP_DB,
     ONSET_BLOCK_S,
     SOUND_WORDS,
     change_noun,
@@ -45,7 +43,7 @@ from .picture import (
 )
 from .scandir import forget_followups, label_word, nearest_frame, scratch_dir
 from .sheets import cell_dims, compose, fit_cell, label_fs, wrap
-from .sound import load_sound, measure_sound, record_sound, sound_lines
+from .sound import load_sound, measure_sound, record_sound, sound_block
 from .transcript import join_words, load_words, speech_doubt, words_in
 from .util import InThread, die, even, fmt_t, warn, write_json, write_text
 
@@ -220,12 +218,23 @@ def sound_at_cuts(audio, events, info, pts):
     return res
 
 
+def sound_at_how(x):
+    """How far an event on a change lies from its first frame, and for a rise or drop each band's change."""
+    bands = x.get("bands")
+    return (
+        f"{x['dt']:+.2f} s"
+        + (f", climbing until {x['until']:.2f} s" if x.get("until") else "")
+        + ("; " + ", ".join(f"{b} {v[0]:+.0f} dB" for b, v in bands.items()) if bands else "")
+    )
+
+
 def sound_at_lines(res):
     """The scan summary's lines for sound_at_cuts."""
     fl = res.get("flashes") or {"changes": []}
     L = [
-        "SOUND AT THE CUTS (measured: a sound event's onset, refined to 10 ms, within one frame interval plus "
-        "10 ms of the change; times only, not what the sound is)",
+        "SOUND AT THE CUTS (measured: a sound event's onset, on 10 ms levels, within one frame interval plus "
+        "10 ms of the change, with each band's change; `inside the climb of` = a rise still climbing at it, not "
+        "counted as on it; times only, not what the sound is)",
         "  " + sound_at_summary(res, change_noun(res["changes"], "cuts", "shot changes")),
     ]
     if fl["changes"]:
@@ -235,12 +244,16 @@ def sound_at_lines(res):
         a, b = c["span"]
         when = f"{fmt_t(a)} s" if a == b else f"{fmt_t(a)}–{fmt_t(b)} s"
         if c["on"]:
-            what = "on " + ", ".join(f"{SOUND_WORDS[x['type']]} {x['t']:.2f} s ({x['dt']:+.2f} s)" for x in c["on"])
+            what = "on " + ", ".join(f"{SOUND_WORDS[x['type']]} {x['t']:.2f} s ({sound_at_how(x)})" for x in c["on"])
         elif c["nearest"]:
             x = c["nearest"]
             what = f"no sound event on it; nearest {SOUND_WORDS[x['type']]} {x['t']:.2f} s ({x['dt']:+.2f} s)"
         else:
             what = "no sound event within 1 s"
+        if c.get("inside"):
+            what += "; inside the climb of " + ", ".join(
+                f"rise {x['t']:.2f} s ({sound_at_how(x)})" for x in c["inside"]
+            )
         L.append(f"  {c['id']} {c['kind']} {when}: {what}")
     return L
 
@@ -471,7 +484,7 @@ def cmd_scan(a):
     regions = region_settles(video, info, text_regions(M, events, base, info), N)
     fixed = fixed_layers(video, info, M["pts"], tmp)
     audio = measure_audio(video, words) if info["has_audio"] else None
-    sound = measure_sound(video, words, audio["silences"]) if audio else None
+    sound = measure_sound(video, words, audio["quiet"]["stretches"]) if audio else None
     # ---- split layouts and drawn elements, measured (offered to the agent as ready regions)
     panes = find_panes(video, info, pts, events, shots, tmp)
     elements = element_candidates(video, info, pts, shots, events, fixed, tmp, regions=regions, panes=panes)
@@ -801,81 +814,7 @@ def summary_text(ix, out):
     L.append("")
     au = ix.get("audio")
     if au:
-        L.append("SOUND (mixed track; cannot tell voice from music)")
-        L.append(
-            "  silences < -40 dB, >= 0.3 s: " + (", ".join(f"{a:.1f}–{b:.1f} s" for a, b in au["silences"]) or "none")
-        )
-        ev = [f"{e['t']:.1f} s {e['type']} {e['db']:.0f} dB" for e in au["events"] if not e["during_speech"]]
-        ns = sum(1 for e in au["events"] if e["during_speech"])
-        if heard:
-            L.append(
-                "  loudness events with no word under them: "
-                + (", ".join(ev) or "none")
-                + f"  (+{ns} during speech, in index.json)"
-            )
-        else:
-            L.append(
-                "  loudness events (speech not transcribed: none is set against words): " + (", ".join(ev) or "none")
-            )
-        L.append(
-            "  momentary loudness peaks: " + (", ".join(f"{t:.1f} s" for t in au["loudness_peaks_momentary"]) or "none")
-        )
-        fx = au.get("facts") or {}
-        if fx:
-            L.append("  LOUDNESS FACTS (quote these, not memory; 100 ms RMS of the mixed track):")
-            L.append(
-                f"    level ranges from {fx['min'][1]:.0f} dB at {fx['min'][0]:.1f} s to {fx['max'][1]:.0f} dB "
-                f"at {fx['max'][0]:.1f} s"
-            )
-            L.append(
-                "    quietest 0.3 s stretches: "
-                + "; ".join(
-                    f"{a:.1f}–{b:.1f} s {v:.0f} dB"
-                    + ((" (a word overlaps it)" if sp else " (no word)") if heard else "")
-                    for a, b, v, sp in fx["quietest"]
-                )
-            )
-            L.append(
-                "    deepest drops: "
-                + (
-                    "; ".join(
-                        f"{t:.1f} s to {d:.0f} dB ({dd:+.0f} dB in 0.3 s"
-                        + ((", under a word" if sp else ", no word") if heard else "")
-                        + ")"
-                        for t, d, dd, sp in fx["deepest_drops"]
-                    )
-                    or "none"
-                )
-            )
-            L.append(
-                (
-                    "    sound with no word under it (>= 0.3 s above -40 dB): "
-                    if heard
-                    else "    sound (>= 0.3 s above -40 dB; speech not transcribed, so words are not known): "
-                )
-                + ("; ".join(f"{a:.1f}–{b:.1f} s {v:.0f} dB" for a, b, v in fx["sound_without_words"]) or "none")
-            )
-        uv = au.get("under_voice") or {}
-        if uv.get("pauses") is not None and "speech_db" in uv:
-            n = len(uv["pauses"])
-            head = {
-                "no_continuous_bed": f"NO CONTINUOUS BED: in {uv['silent']} of {n} pauses the level falls to near "
-                f"silence and none stays up",
-                "something_continues": f"SOMETHING CONTINUES under the voice (music or ambience; the tool cannot "
-                f"tell which): in {uv['continues']} of {n} pauses the level stays up",
-                "unclear": f"UNCLEAR: {uv['continues']} of {n} pauses stay up, {uv['silent']} fall to near silence",
-                "too_few_pauses": f"NOT MEASURABLE: only {n} pause(s) of 0.12 s or more between words",
-            }[uv["verdict"]]
-            L.append(
-                f"  UNDER THE VOICE (measured; quote this): {head}. Speech median {uv['speech_db']:.0f} dB; "
-                f"quietest 20 ms in each pause (near silence = {BED_SILENT_DB} dB under speech or below -55; "
-                f"stays up = "
-                f"within {BED_UP_DB} dB and above -50): "
-                + (", ".join(f"{a:.1f}-{b:.1f} s {f:.0f} dB" for a, b, f, _ in uv["pauses"]) or "none")
-            )
-        L.append("  RMS dB per 0.5 s from 0.0: " + " ".join(str(x) for x in au["rms_db_per_0_5s"]))
-        L.append("")
-        L += sound_lines(load_sound(out))
+        L += sound_block(au, heard, load_sound(out))
         L.append("")
     if ix.get("sound_at_cuts"):
         L += sound_at_lines(ix["sound_at_cuts"])

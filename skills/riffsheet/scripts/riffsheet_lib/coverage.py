@@ -52,7 +52,7 @@ def change_ids(events):
 def scan_items(ix):
     """(item, the measurement it stands for) for each item `scan` puts in the ledger, in this order: the picture
     changes (shot changes by how they come in, flashes and dips, each kind numbered from 1 in time order), the
-    transcriber's lines (`line:LN`, N as on the build sheet), the loudness events SOUND lists (`loud:N`), the
+    transcriber's lines (`line:LN`, N as on the build sheet), the loudness peaks and rises SOUND lists (`loud:N`), the
     split layouts (`split:N`), the drawn elements scan offers (`graphic:Gn`) and each shot's camera (`camera:Sn`).
     A shot change's item holds its framing (framing.framing_values) and a camera item the shot's camera
     (camera.camera_values) as values."""
@@ -96,6 +96,8 @@ def scan_items(ix):
     for e in au.get("events", []):
         if ran and e.get("during_speech"):
             continue  # SOUND lists the events with no word under them when the words are known
+        if e["type"] == "cliff_drop":
+            continue  # a sound stopping: the rise or peak that started it is the item, the drop is printed beside it
         k += 1
         t = e["t"] if e.get("onset_t") is None else e["onset_t"]
         word = {"peak": "loudness peak", "cliff_rise": "loudness rise", "cliff_drop": "loudness drop"}[e["type"]]
@@ -223,6 +225,11 @@ def item_values(d, item, src, pts):
         _v(out, "time", "listed at", e["t"])
         _v(out, "db", "level", e["db"])
         _v(out, "db", "step", e.get("delta_db"))
+        for b, (change, level) in (e.get("bands") or {}).items():
+            _v(out, "db", f"{b} change", change)
+            _v(out, "db", f"{b} level", level)
+        if e.get("until_t") and e["until_t"] > e["t"]:
+            _v(out, "time", "climbing until", e["until_t"])
     elif kind == "split" and src:
         P = src["pane"]
         _v(out, "share", "seam", P["seam"])

@@ -53,6 +53,12 @@ PUBLIC_TEXT = tuple(
 )
 
 W, H, FPS = 360, 640, 30
+# a voice-like sound for the sound tests: a 150 Hz fundamental and its harmonics, falling off as a voice's do
+VOICE = (
+    "0.06*(sin(2*PI*150*t)+0.8*sin(2*PI*300*t)+0.6*sin(2*PI*450*t)+0.5*sin(2*PI*600*t)+0.4*sin(2*PI*900*t)"
+    "+0.3*sin(2*PI*1350*t)+0.15*sin(2*PI*2400*t))"
+)
+TAKES = ((0.1, 1.1), (1.2, 2.2), (2.3, 3.5), (3.6, 4.9))  # the takes clip's voice: each from a cut
 WORK = None  # temporary folder, made in setUpModule
 CLIPS = {}  # name -> path
 SCANS = {}  # (clip name, scan arguments...) -> scan folder (made on first use)
@@ -448,6 +454,51 @@ def make_clips():
             path,
         )
         CLIPS[name] = path
+    # takes, 5 s: four takes joined by hard cuts at 1.2, 2.3 and 3.6, as a talking head is cut. Each take's voice (a
+    # voice-like harmonic sound at 150 Hz, VOICE) starts on the take's first frame and stops 0.1 s before the next
+    # cut; a faint pink noise (a room's floor, about -60 dB) runs under all of it
+    takes = os.path.join(WORK, "takes clip.mp4")
+    gate = "+".join(f"between(t,{a:g},{b:g})" for a, b in TAKES)
+    ff(
+        "-f",
+        "lavfi",
+        "-i",
+        f"testsrc2=s={W}x{H}:r={FPS}:d=1.2",
+        "-f",
+        "lavfi",
+        "-i",
+        f"smptehdbars=s={W}x{H}:r={FPS}:d=1.1",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=0x3050C0:s={W}x{H}:r={FPS}:d=1.3",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=0xC08030:s={W}x{H}:r={FPS}:d=1.4",
+        "-f",
+        "lavfi",
+        "-i",
+        f"aevalsrc=exprs='{VOICE}*({gate})':s=16000:d=5",
+        "-f",
+        "lavfi",
+        "-i",
+        "anoisesrc=c=pink:a=0.002:r=16000:d=5:seed=7",
+        "-filter_complex",
+        "[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0,format=yuv420p[v];[4:a][5:a]amix=inputs=2:normalize=0[a]",
+        "-map",
+        "[v]",
+        "-map",
+        "[a]",
+        "-c:v",
+        "libx264",
+        "-crf",
+        "18",
+        "-c:a",
+        "aac",
+        takes,
+    )
+    CLIPS["takes"] = takes
     # jumpcut: 3 s on a still gray-blue background. A moving test pattern 100x180 (the "person") jumps
     # from x 120, y 300 to x 170, y 340 between part frames 29 and 30: the same things, rearranged, in
     # one frame (a jump cut inside one framing). At 2.0 s a magenta block 210x150 pops on at x 90, y 40

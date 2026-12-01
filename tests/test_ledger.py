@@ -58,8 +58,11 @@ def scan_index(ran=True):
                     "db": -20.0,
                     "delta_db": 16.0,
                     "during_speech": False,
+                    "until_t": 3.05,
+                    "bands": {"full": [16.0, -20.5], "sub": [18.0, -31.0]},
                 },
-                {"t": 7.0, "onset_t": None, "type": "cliff_drop", "db": -60.0, "delta_db": -30, "during_speech": False},
+                {"t": 7.0, "onset_t": None, "type": "peak", "db": -18.0, "delta_db": 9.0, "during_speech": False},
+                {"t": 7.5, "onset_t": 7.5, "type": "cliff_drop", "db": -60.0, "delta_db": -30, "during_speech": False},
             ]
         },
         "panes": [{"id": "P1", "axis": "top/bottom", "seam": 0.5, "on": 6.0, "off": 8.0, "panes": [[0, 0, 1, 0.5]]}],
@@ -80,13 +83,22 @@ class Items(unittest.TestCase):
                 ("line:L0", [0.5, 1.4], "transcriber's line L0 “One two.”"),
                 ("line:L1", [5.0, 5.4], "transcriber's line L1 “Three”"),
                 ("loud:1", [2.99, 2.99], "loudness rise, -20 dB"),  # the peak under a word is not listed
-                ("loud:2", [7.0, 7.0], "loudness drop, -60 dB"),  # no onset found: placed at its time
+                ("loud:2", [7.0, 7.0], "loudness peak, -18 dB"),  # no onset found: placed at its time
                 ("split:1", [6.0, 8.0], "split layout top/bottom, seam at 0.500"),
             ],
         )
-        # with the words not known, every loudness event is listed
+        # with the words not known, every peak and rise is listed; a drop (a sound stopping) never is
         loud = [it["id"] for it, _ in coverage.scan_items(scan_index(ran=False)) if it["kind"] == "loud"]
         self.assertEqual(loud, ["loud:1", "loud:2", "loud:3"])
+
+    def test_a_rise_carries_each_band_it_climbs_in(self):
+        """A loudness rise's values hold what SOUND prints of it: its onset, level and step, each band's change and
+        level, and where its climb ends, so a statement quoting the sub band's climb agrees with it."""
+        (it, src) = [(it, src) for it, src in coverage.scan_items(scan_index()) if it["id"] == "loud:1"][0]
+        vals = coverage.item_values("", it, src, [])
+        for v in (("db", "sub change", 18.0), ("db", "full change", 16.0), ("db", "sub level", -31.0)):
+            self.assertIn(v, vals)
+        self.assertIn(("time", "climbing until", 3.05), vals)
 
     def test_text_items_leave_out_states_showing_no_layer(self):
         states = [
