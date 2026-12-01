@@ -124,8 +124,12 @@ def still(st, ms, least, axis=None, c=0j):
         if n + 1 == len(ms) or ms[n + 1] != m + 1:  # the stretch ends
             w, a = math.log(abs(A)) ** 2, A - 1
             if n + 1 - n0 >= least and w > cmath.phase(A) ** 2:  # the content at p moves a p + T over it
-                p = {"x": complex((a.imag * c.imag - T.real) / a.real, c.imag),
-                     "y": complex(c.real, -(a.imag * c.real + T.imag) / a.real)}.get(axis, -T / a)  # fmt: skip
+                if axis == "x":  # the real part of a p + T is 0, p's y kept at c's
+                    p = complex((a.imag * c.imag - T.real) / a.real, c.imag)
+                elif axis == "y":  # the imaginary part is 0, p's x kept at c's
+                    p = complex(c.real, -(a.imag * c.real + T.imag) / a.real)
+                else:  # a p + T is 0
+                    p = -T / a
                 num, den = num + w * p, den + w
             A, T, n0 = 1, 0, n + 1
     return num / den if den > 0 else None

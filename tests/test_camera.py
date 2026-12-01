@@ -503,9 +503,9 @@ class Framing(unittest.TestCase):
             self.assertLessEqual(abs(rec["offset"][0] + shift / W), BOX, (shift, rec))  # the picture moved left
             self.assertGreaterEqual(rec["in_place"]["rows"], riffsheet_lib.framing.PLACE_ROWS, (shift, rec))
             self.assertTrue(riffsheet_lib.framing.framing_words(rec).startswith("same framing, same size, "), rec)
-            # the fitted similarity is read, not taken out of the fitted record; one that moves no corner of the frame
-            # a pixel is no motion: the blocks in place are those found where they were (on h3's jump cuts the fit's
-            # sub-pixel pull, the person's motion, cost up to 25 blocks)
+            # the fitted similarity is read, not taken out of the fitted record; one under which no more blocks line up
+            # than where they were does not replace no motion: the frame against itself reads the same under a fitted
+            # state 0.4 pixels off as under none
             fit = riffsheet_lib.framing.fitted_framing(F.cut[0], F.cut[1], F.csizes)
             self.assertIn("state", fit)
             riffsheet_lib.framing.in_place(F.cut[0], F.cut[1], F.csizes, fit)
@@ -514,6 +514,38 @@ class Framing(unittest.TestCase):
             same = (F.cut[0], F.cut[0], F.csizes)
             none = riffsheet_lib.framing.in_place(*same, {k: v for k, v in fit.items() if k != "state"})
             self.assertEqual(riffsheet_lib.framing.in_place(*same, dict(fit, state=(1.0, 0.0, ax + 0.4, ay))), none)
+
+    def test_a_shift_under_a_pixel_lines_up_under_the_likelier_state(self):
+        # a sharp picture moved 1 and 2 texture pixels at a cut (0.4 and 0.76 of a pixel of the 192-pixel picture the
+        # cut is fitted on): no motion and the fit's own shift are both hypotheses for it, and the blocks in place are
+        # those of the one more of them line up under, no fewer than under either alone. ee61bc7 took no motion wherever
+        # the fit moved no corner of the frame a pixel: here 310 and 340 blocks where the fit lines up 349 and 354 (on
+        # real frames moved 1-3 pixels, 99 to 177 where the fit lined up 144 to 221)
+        work = os.path.join(clips.WORK, "shifted")
+        os.makedirs(work, exist_ok=True)
+        tex = os.path.join(work, "texture.png")
+        life = "life=s=144x256:ratio=0.45:seed=47:mold=0:life_color=#D0D040:death_color=#303010"
+        sharp = "trim=end_frame=1,scale=720:1280:flags=bicubic,gblur=sigma=1,format=rgb24"  # cells of 5 texture pixels
+        ff("-f", "lavfi", "-i", life, "-vf", sharp, "-frames:v", "1", tex)
+        Fr, fit_ = riffsheet_lib.framing, riffsheet_lib.camfit
+        for shift in (1, 2):
+            for k, dx in enumerate((0, shift)):
+                cw, ch, x, y = crop_of(1.0, dx, 0)
+                ff("-i", tex, "-vf", f"crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos", "-frames:v", "1",
+                   os.path.join(work, f"s{shift}_{k}.png"))  # fmt: skip
+            clip = os.path.join(work, f"s{shift}.mp4")
+            ff("-framerate", "1", "-i", os.path.join(work, f"s{shift}_%d.png"), "-c:v", "libx264", "-crf", "16",
+               "-pix_fmt", "yuv420p", clip)  # fmt: skip
+            F = fit_.decode(clip, {"width": W, "height": H}, 2, [0, 1], work)
+            rec = Fr.framing(F.cut[0], F.cut[1], F.csizes)
+            self.assertEqual((rec["same_framing"], rec["change"]), (True, "same size"), (shift, rec))
+            self.assertLessEqual(abs(rec["offset"][0] + shift / BASE / W), BOX / 4, (shift, rec))
+            (w0, h0), anchor = F.csizes[0], fit_.center(F.csizes[0])
+            PH = fit_.spread_points(F.cut[1][:1], F.csizes[:1], anchor, fit_.CUT_SPREAD_STEP, None, Fr.PLACE_BLOCKS)
+            state = Fr.fitted_framing(F.cut[0], F.cut[1], F.csizes)["state"]
+            under = [len(Fr.lined_up(F.cut[0][0], w0, h0, PH, s)[0]) for s in ((1.0, 0.0) + anchor, state)]
+            self.assertLess(under[0], under[1], (shift, under))  # the shift is there: the fit lines up more
+            self.assertEqual(rec["in_place"]["lined_up"], max(under), (shift, under))
 
     def test_a_crop_s_change_and_turn_from_one_state(self):
         # the frame after the frame before's picture shown 1.33x larger (pushed in) or smaller (pulled out) and turned
