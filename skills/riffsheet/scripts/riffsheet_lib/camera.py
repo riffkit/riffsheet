@@ -315,9 +315,7 @@ def place(path, st, known, zooms, points, k, hold, aspect, runs=None):
     to where it sits in its last (campath.moved()) is at least MOVE_MIN. A piece's point is that of the zooms it goes on
     during when they share one, else the frame's center. Returns (channels, [(channel, first, last path index,
     amount)])."""
-    at = [0j] * len(st)
-    for q in zooms:
-        at[q[0] : q[1]] = [points[q] or 0j] * (q[1] - q[0])
+    at = [next((points[q] or 0j for q in zooms if q[0] <= m < q[1]), 0j) for m in range(len(st))]
     ch = channels(path, aspect, at)
     out = []
     for r0, r1 in runs or runs_of(known):
@@ -334,15 +332,14 @@ def place(path, st, known, zooms, points, k, hold, aspect, runs=None):
 
 def measure(path, known, dt, aspect):
     """What the path's moves are measured on: the size channel cut into zoom pieces (one_way()), each with the point it
-    grows about (campath.point()), and the place channels and their pieces at those points (place()). A zoom's point is
-    chosen among the readings its steps allow: the median of all its steps' fixed points, and the median of those of
-    its steps inside each piece cut at that point that goes on during it, and of those in none (the groups its steps
-    split into: a pan during part of a zoom gives its steps fixed points of their own), each said only as
-    campath.point() says it. Each is read by cutting its stretch of measured steps at it: the reading with the fewest
-    pieces is taken, then the one leaving least of the zoom's own steps outside them on the place axes (outside(),
-    where it reaches MOVE_MIN), then the earlier: a pan is not explained by a point that moves the content back and
-    forth around it, nor a point by a pan. Returns (channels, place pieces, zoom pieces as (first, last) path indices,
-    their points)."""
+    grows about (campath.point(): the median of its steps' fixed points), and the place channels and their pieces at
+    those points (place()). A pan during part of a zoom gives the steps it covers fixed points of their own, and the
+    median breaks down at half the zoom's weight: where the zoom read at the median holds two pieces or more of one axis
+    (pans the other way around a pan taken into the point), or leaves MOVE_MIN or more of its own steps outside its
+    pieces, the medians of its steps' groups are tried (the steps inside each piece over it, and those in none), each
+    said only as campath.point() says it, and one is taken when the zoom read at it holds one piece at most of each axis
+    and its stretch of measured steps leaves less outside its pieces, or as much in fewer pieces. Returns (channels,
+    place pieces, zoom pieces as (first, last) path indices, their points)."""
     k = max(3, int(round(SMOOTH_S / dt)) | 1)
     hold = max(1, int(round(HOLD_S / dt)))
     z = [math.log(p[0]) for p in path]
@@ -354,23 +351,27 @@ def measure(path, known, dt, aspect):
         sub = [st[m] for m in range(*q) if known[m] == "step" and (keep is None or m in keep)]
         return point(sub, aspect, MOVE_MIN, math.exp(z[q[1]] - z[q[0]]))
 
-    def read(q, c):  # the zoom q read at the point c: (pieces, what is left outside them), the pieces over it
-        run = [r for r in runs if r[0] <= q[0] < r[1]]
-        ch, pcs = place(path, st, known, zooms, {**points, q: c}, k, hold, aspect, run)
+    def read(q, c):  # the zoom q read at the point c: (what its stretch leaves outside the pieces, the pieces), what
+        # the zoom's own steps leave outside them, and whether the pieces hold one at most of each axis over the zoom
+        run = next(r for r in runs if r[0] <= q[0] < r[1])
+        ch, pcs = place(path, st, known, zooms, {**points, q: c}, k, hold, aspect, [run])
+        left = [outside(ch, known, pcs, span) for span in (run, q)]
+        left = [sum(o[n] for n in "xy" if o[n] >= MOVE_MIN) for o in left]
         over = [p for p in pcs if p[2] > q[0] and p[1] < q[1]]
-        left = outside(ch, known, over, q)
-        return (len(pcs), sum(left[n] for n in "xy" if left[n] >= MOVE_MIN)), over
+        return (left[0], len(pcs)), left[1], len({p[0] for p in over}) == len(over), over
 
     points = {q: at(q) for q in zooms}
     for q in zooms:
-        best, over = read(q, points[q])
+        best, own, one, over = read(q, points[q])
+        if one and not own:  # one piece at most of each axis over the zoom, and nothing left: the median holds
+            continue
         tried = [points[q]]
-        for g in over and over + [None]:  # each piece's steps, then those of none
+        for g in over + [None]:  # each piece's steps, then those of none
             c = at(q, range(g[1], g[2]) if g else {m for m in range(*q) if not any(p[1] <= m < p[2] for p in over)})
             if c not in tried:
                 tried.append(c)
-                got = read(q, c)[0]
-                if got < best:
+                got, _, one, _ = read(q, c)
+                if one and got < best:
                     best, points[q] = got, c
     return place(path, st, known, zooms, points, k, hold, aspect) + (zooms, points)
 
