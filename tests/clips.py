@@ -12,13 +12,17 @@ command also proves it copes with such paths.
 
 import atexit
 import json
+import math
 import os
+import random
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILL = os.path.join(ROOT, "skills", "riffsheet")  # the skill folder: what an install puts in the skills folder
@@ -518,6 +522,98 @@ def make_clips():
             f,
         )
     CLIPS["main_transcript"] = tr
+
+
+SPEECH_SR = 16000
+
+
+def speech_samples(parts, dur, floor_db=-65.0, bed_db=None, seed=7):
+    """A speech-like sound drawn sample by sample, so every onset and offset is known to the sample: `parts` are
+    (kind, start, end, level in dBFS, pitch in Hz). 'voiced' is a harmonic tone (12 harmonics, each 6 dB per octave
+    under the one before, as a voice's spectrum falls) with 2 ms ramps at its edges; 'hiss' is noise above about
+    4 kHz (white noise differenced twice: 12 dB per octave up to the top of the band, like a sibilant); 'breath' is
+    noise with no period and most of its energy low (white noise summed with a leak), like a breath. Under it
+    all: a floor of white noise at floor_db (a quiet room), and with bed_db a held chord at that level (a music
+    bed), from the first sample to the last. Levels are RMS over the part. Returns 16 kHz samples as floats."""
+    sr = SPEECH_SR
+    n = round(dur * sr)
+    rnd = random.Random(seed)
+    out = [rnd.gauss(0.0, 1.0) * 10 ** (floor_db / 20) for _ in range(n)]
+    if bed_db is not None:
+        chord = (220.0, 277.18, 329.63)  # A major, held
+        a = 10 ** (bed_db / 20) / math.sqrt(len(chord) / 2)
+        for i in range(n):
+            out[i] += a * sum(math.sin(2 * math.pi * f * i / sr) for f in chord)
+    ramp = round(0.002 * sr)
+    for kind, t0, t1, db, f0 in parts:
+        i0, i1 = round(t0 * sr), round(t1 * sr)
+        if kind == "voiced":
+            ks = [k for k in range(1, 13) if k * f0 < sr / 2]
+            a = 10 ** (db / 20) / math.sqrt(sum((1 / k) ** 2 for k in ks) / 2)
+            seg = [a * sum(math.sin(2 * math.pi * k * f0 * (i - i0) / sr) / k for k in ks) for i in range(i0, i1)]
+        else:
+            w = [rnd.gauss(0.0, 1.0) for _ in range(i1 - i0 + 2)]
+            if kind == "hiss":
+                d = [w[i + 2] - 2 * w[i + 1] + w[i] for i in range(i1 - i0)]
+            else:  # "breath": noise with no period, most of it low (a leaky sum of white noise)
+                d, y = [], 0.0
+                for x in w[: i1 - i0]:
+                    y = 0.9 * y + x
+                    d.append(y)
+            rms = math.sqrt(sum(x * x for x in d) / len(d))
+            seg = [x / rms * 10 ** (db / 20) for x in d]
+        for j, x in enumerate(seg):
+            g = min(1.0, (j + 1) / ramp, (len(seg) - j) / ramp)
+            out[i0 + j] += x * g
+    return out
+
+
+def speech_clip(name, parts, dur, segments, bed_db=None):
+    """A clip of a still picture over speech_samples(parts, dur, bed_db=...), with its sound as 16-bit PCM (no
+    codec moves an edge), and a transcript of `segments` [(text, [(word, start, end), ...]), ...] as a recognizer
+    would write it: CLIPS[name] and CLIPS[name + "_transcript"]."""
+    wav = os.path.join(WORK, name + ".wav")
+    with wave.open(wav, "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(SPEECH_SR)
+        x = speech_samples(parts, dur, bed_db=bed_db)
+        f.writeframes(struct.pack("<%dh" % len(x), *(max(-32767, min(32767, round(v * 32767))) for v in x)))
+    path = os.path.join(WORK, name + ".mov")
+    ff(
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=0x405060:s=64x112:r=10:d={dur}",
+        "-i",
+        wav,
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "pcm_s16le",
+        "-shortest",
+        path,
+    )
+    tr = os.path.join(WORK, name + " transcript.json")
+    segs = [
+        {
+            "start": ws[0][1],
+            "end": ws[-1][2],
+            "text": text,
+            "no_speech_prob": 0.01,
+            "words": [{"start": a, "end": b, "word": " " + w, "prob": 0.95} for w, a, b in ws],
+        }
+        for text, ws in segments
+    ]
+    with open(tr, "w", encoding="utf-8") as f:
+        json.dump({"language": "en", "segments": segs}, f)
+    CLIPS[name], CLIPS[name + "_transcript"] = path, tr
 
 
 def setUpModule():

@@ -121,25 +121,21 @@ def high_band(video, end):
 # ----------------------------------------------------------------------------- windows
 def windows(words, dur, silences):
     """The windows measured: [kind, from, to, m0, m1], in order, where m0..m1 is the part measured for the
-    bed and continuity. With words: each pause UNDER THE VOICE measures (its part 0.03 s in from the words;
-    the first and last run to the track's edges) and each stretch of words between pauses (measured whole).
+    bed and continuity. With words: each pause UNDER THE VOICE measures, from the end of the word before it to the
+    start of the word after it (the first from the track's start, the last to its end), measured 0.03 s in from
+    the words, and each stretch of words between pauses (measured whole).
     With none: the `silences` and the stretches of sound between them, each measured 0.03 s in from its edges."""
     out = []
     if words:
         t = 0.0
         for g0, g1 in pause_spans(words, dur):
-            if any(w["start"] <= g0 and w["end"] >= t for w in words):
-                out.append(["words", t, g0, t, g0])
-                start = g0
-            else:
-                start = t  # only the margin before the first pause: it runs from the track's start
-            out.append(["pause", start, g1, g0, g1])
-            t = g1
+            a, b = max(0.0, g0 - PAUSE_EDGE_S), min(dur, g1 + PAUSE_EDGE_S)  # the pause: word end to next start
+            if a - t > 1e-9:
+                out.append(["words", t, a, t, a])
+            out.append(["pause", a, b, g0, g1])
+            t = b
         if dur - t > 1e-9:
-            if any(w["end"] >= t for w in words) or not out:
-                out.append(["words", t, dur, t, dur])
-            else:
-                out[-1][2] = dur  # the margin after the last pause
+            out.append(["words", t, dur, t, dur])
     else:
         t = 0.0
         for a, b in silences:
@@ -456,8 +452,9 @@ def sound_lines(wins):
         "inferred:sound:N; all of it in DIR/sound.json)",
         "  windows: "
         + (
-            "each pause between words that UNDER THE VOICE measures (the first from the track's start, the last "
-            "to its end) and each stretch of words between them"
+            "each pause between words that UNDER THE VOICE measures, from the end of the word before it to the "
+            "start of the word after it (the first from the track's start, the last to its end), and each stretch of "
+            "words between them"
             if has_words
             else f"with no words known, each stretch of sound and each silence (below -40 dB for 0.3 s or more, "
             f"falling to {BED_SILENT_FLOOR_DB} dB or lower); one window when the track has no such silence"

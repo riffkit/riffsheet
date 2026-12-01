@@ -47,6 +47,7 @@ from .sheets import cell_dims, compose, fit_cell, label_fs, wrap
 from .sound import load_sound, measure_sound, record_sound, sound_lines
 from .transcript import join_words, load_words, speech_doubt, words_in
 from .util import InThread, die, even, fmt_t, warn, write_json, write_text
+from .voice import measure_voice, voice_lines
 
 # ----------------------------------------------------------------------------- scan
 OVERVIEW_STEP_S = 0.5  # the overview shows a frame every half second ...
@@ -433,7 +434,10 @@ def cmd_scan(a):
     camera = InThread(measure_camera, video, info, pts, events, shots, os.path.join(tmp, "camera"))
     regions = region_settles(video, info, text_regions(M, events, base, info), N)
     fixed = fixed_layers(video, info, M["pts"], tmp)
-    audio = measure_audio(video, words) if info["has_audio"] else None
+    # each word's start and end measured on the sound (the recognizer's kept), before anything is set against them
+    voice = measure_voice(video, words, tmeta) if words and info["has_audio"] else None
+    measured = bool(voice) and voice.get("state") == "measured" and not voice.get("bed_under_voice")
+    audio = measure_audio(video, words, measured) if info["has_audio"] else None
     sound = measure_sound(video, words, audio["silences"]) if audio else None
     # ---- split layouts and drawn elements, measured (offered to the agent as ready regions)
     panes = find_panes(video, info, pts, events, shots, tmp)
@@ -470,6 +474,7 @@ def cmd_scan(a):
         "panes": panes,
         "elements": elements,
         "scdet": [{"t": round(t, 3), "score": s} for t, s in M["scdet"]],
+        "voice": voice,
         "audio": audio,
         "sound_at_cuts": sound_at_cuts(audio, events, info, pts),
         "images": images,
@@ -518,6 +523,7 @@ def summary_text(ix, out):
     tm = ix.get("transcript_meta")
     if tm:
         L.append(f"transcript: {tm['words']} words, {len(tm['lines'])} lines, language {tm['language']}")
+        L += voice_lines(ix)
         for ln in tm["lines"]:
             doubt = speech_doubt(ln, tm)
             ii = [i for i, w in enumerate(ix["_words"]) if w["seg"] == ln["i"]]

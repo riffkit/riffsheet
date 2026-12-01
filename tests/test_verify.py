@@ -300,17 +300,18 @@ class Verify(unittest.TestCase):
         self.assertEqual(told[1], self.ledger["cut:1"]["summary"])
         self.assertEqual(told[2], verify.VALUES_HEAD)
         self.assertIn("  cut:1 start: 2 s", told)
-        # a sound claim: the sound of the cited items' window, 0.5 s either side, and the numbers measured there
-        self.assertEqual(c["c4"]["pack"], ["packs/sound_00.00_02.77.wav", "packs/sound_00.00_02.77.json"])
+        # a sound claim: the sound of the cited items' window, 0.5 s either side, and the numbers measured there (the
+        # first pause runs to the start of the first word, 2.3 s)
+        self.assertEqual(c["c4"]["pack"], ["packs/sound_00.00_02.80.wav", "packs/sound_00.00_02.80.json"])
         self.assertEqual([x["id"] for x in c["c4"]["cites"]], ["sound:1"])
         self.assertEqual(c["c4"]["cites"][0]["measured"], self.sound[0])
         with wave.open(pack("c4")) as w:
             self.assertEqual((w.getnchannels(), w.getframerate()), (1, 32000))
-            self.assertAlmostEqual(w.getnframes() / w.getframerate(), 2.77, delta=0.05)
+            self.assertAlmostEqual(w.getnframes() / w.getframerate(), 2.80, delta=0.05)
         nums = json.loads(read(pack("c4", 1)))
-        self.assertEqual(nums["window"], [0.0, 2.77])
+        self.assertEqual(nums["window"], [0.0, 2.8])
         self.assertTrue(nums["level_dbfs_per_100ms"])
-        self.assertTrue(all(0.0 <= t < 2.77 for t, _ in nums["level_dbfs_per_100ms"]))
+        self.assertTrue(all(0.0 <= t < 2.8 for t, _ in nums["level_dbfs_per_100ms"]))
         self.assertEqual([x["id"] for x in nums["sound_windows"]], ["sound:1", "sound:2", "sound:3"])
         self.assertEqual([x["word"] for x in nums["words_recognized"]], ["hello"])
         # a heard: clip that listen did not cut: the statement's own stretch, and a note saying so

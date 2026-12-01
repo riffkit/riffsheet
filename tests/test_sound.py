@@ -65,7 +65,8 @@ class Windows(unittest.TestCase):
         w = sound.windows(words, 3.0, [])
         self.assertEqual([x[0] for x in w], ["pause", "words", "pause", "words", "pause"])
         spans = [(round(a, 2), round(b, 2)) for _, a, b, _, _ in w]
-        self.assertEqual(spans, [(0.0, 0.47), (0.47, 1.43), (1.43, 1.97), (1.97, 2.63), (2.63, 3.0)])
+        # each pause from the end of the word before to the start of the word after: the words' own edges
+        self.assertEqual(spans, [(0.0, 0.5), (0.5, 1.4), (1.4, 2.0), (2.0, 2.6), (2.6, 3.0)])
         # the pauses are measured where UNDER THE VOICE measures them
         self.assertEqual([(x[3], x[4]) for x in w if x[0] == "pause"], audio.pause_spans(words, 3.0))
         # the words between them are measured whole, a gap of 0.05 s (too short for a pause) inside them

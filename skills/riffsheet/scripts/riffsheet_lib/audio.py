@@ -301,13 +301,19 @@ def refine_onsets(events, samples):
         e["onset_t"] = round(k * ONSET_BLOCK_S, 2)
 
 
-def measure_audio(video, words):
+def measure_audio(video, words, at_onsets=False):
+    """The SOUND block's measures. With `at_onsets` (the words' times measured on the sound, voice.py), a loudness event
+    is set against the words at its refined onset: such a word can start inside the 100 ms block the event is listed
+    at."""
     end = track_end(video)
     times, db = rms_series(video, end)
     speech = speech_test(words)
     events = sorted(cliffs(times, db, speech) + peaks(times, db, speech), key=lambda e: e["t"])
     samples = mono_16k(video, end)
     refine_onsets(events, samples)
+    for e in events if at_onsets else ():
+        if e["onset_t"] is not None:
+            e["during_speech"] = speech(e["onset_t"])
     return {
         "rms_100ms": {"t": times, "db": db},
         "silences": silences(times, db),
