@@ -20,7 +20,7 @@ from .audio import (
 )
 from .camera import HOLD_S, MOVE_MIN, SHAKE, TURN, camera_words, measure_camera
 from .capabilities import STAGE_RECORDS, stage_lines, stages_of, untested_lines
-from .constants import LONG_VIDEO_S, REGION_SETTLE_MIN
+from .constants import LONG_VIDEO_S, REGION_SETTLE_MIN, STEP_X, STILL_LOCKED
 from .coverage import scan_items
 from .elements import element_candidates, element_line, element_record, find_panes
 from .framing import LINE_MARGIN, LINE_MIN, PLACE_ROWS, framing_words
@@ -29,6 +29,7 @@ from .media import extract_cells, probe, run, run_timeout_for, set_timeout
 from .picture import (
     FIX_MOVING,
     FLASHES,
+    STEP_SIDE,
     between_frames,
     between_line,
     find_events,
@@ -119,7 +120,11 @@ def find_shots(M, events, info):
         else:
             s_eff = s
         s_eff = min(s_eff, e - 1)
-        L = e - s_eff
+        # a gradual change into the next shot is its own: with a switch frame inside it (picture.switch_frame) the next
+        # shot starts there, and this shot's frames of the change, before it, are left out as the next shot's are
+        nxt = cuts[k] if k < len(cuts) else None
+        e_clean = max(s_eff + 1, nxt["span_frames"][0]) if nxt and nxt["onset"] == "gradual" else e
+        L = e_clean - s_eff
         lo, hi = s_eff + int(L * REP_FROM), s_eff + max(1, int(L * REP_TO))
         rng = range(lo, max(lo + 1, hi))
         rep = min(rng, key=lambda i: g[i] + (g[i + 1] if i + 1 < N else 0) + (abs(i - (lo + hi) / 2) * 1e-6))
@@ -134,7 +139,7 @@ def find_shots(M, events, info):
                 "rep_frame": rep,
                 "rep_t": round(pts[rep], 3),
                 "inner_events": [x["id"] for x in events if x["kind"] != "cut" and s <= x["frame"] < e],
-                **still_of_shot(M, s_eff + 2, e - 1),
+                **still_of_shot(M, s_eff + 2, e_clean - 1),
             }
         )
     return shots
@@ -162,9 +167,41 @@ def flash_words(e, box):
 def jump_words(e):
     """How a jump cut inside one framing is described in the summary."""
     b = ",".join(f"{x:.2f}" for x in e["box"])
+    alone = "; " + one_frame_words(e) + ";" if e.get("one_frame") else ","
     return (
-        f"jump cut (only box {b} changed, {e['changed_fraction']:.2f} of the frame, its colors "
+        f"jump cut (only box {b} changed, {e['changed_fraction']:.2f} of the frame{alone} its colors "
         f"{e['jump_cut']['same_colors']:.2f} alike: the same scene rearranged, check on events.jpg)"
+    )
+
+
+def one_frame_words(e):
+    """What a change found by the region that changes in one frame (picture.step_events) measured there."""
+    of = e["one_frame"]
+    b = ",".join(f"{x:.2f}" for x in of["box"])
+    x = f"at least {of['x']:g}x its change" if of["x"] is not None else "with no change"
+    return (
+        f"in that frame alone {of['share']:.2f} of the frame (box {b}), {x} into each of the {STEP_SIDE} frames before "
+        f"and after it; the rest of the picture {e['rest_still']:.2f} still"
+    )
+
+
+def gradual_words(e):
+    """How a gradual change named a cut comes in: where the picture switches inside it (picture.switch_frame), or
+    that no switch frame is measured."""
+    a, b = e["span"]
+    sw = e.get("switch")
+    if sw:
+        x = f"{sw['x']:g}x the largest" if sw["x"] is not None else "with none"
+        return (
+            f"cut at {fmt_t(sw['t'])} s #{sw['frame']} inside a gradual change {fmt_t(a)}–{fmt_t(b)} s (the "
+            f"picture's change into it {x} into the {STEP_SIDE} frames before and after it; the change's frames before "
+            f"it end the shot before, and neither shot's camera measures the change's frames)"
+        )
+    steps = e.get("switch_steps") or []
+    which = "no frame of it changes" if not steps else "frames " + ", ".join(f"#{p}" for p in steps) + " each change"
+    return (
+        f"gradual change {fmt_t(a)}–{fmt_t(b)} s, peak {fmt_t(e['peak_t'])} s, no switch frame measured ({which} "
+        f"{STEP_X:g}x as much as each of the {STEP_SIDE} frames before and after it)"
     )
 
 
@@ -540,7 +577,16 @@ def summary_text(ix, out):
         "frame of one level or a frame lighter or darker than both pictures; or a dissolve, each frame inside a "
         "mix of the two; or at a jump cut: in one frame a tenth of the picture or more changes while the rest "
         "holds, and its colors stay alike. A flash or dip after which the same framing comes back starts none: it "
-        "is listed with the changes below). still = share of the picture whose pixels hold through the shot, and "
+        "is listed with the changes below). Found where the whole picture's change spikes in one frame [spike], by "
+        "scene detection [scdet], or where a region changes in that frame alone [step]: at least half of the cells "
+        f"that change in that frame change {STEP_X:g}x as much as into each of the {STEP_SIDE} frames before and after "
+        "(two, so a frame shown "
+        f"twice does not make motion look like a jump), the region is a local change of a tenth of the frame or more "
+        f"and the rest of the picture holds ({STILL_LOCKED:.2f} of it or more pixel-still, as a locked camera reads), "
+        "then tested as a jump cut. A gradual change named a cut happens at the frame inside it whose "
+        f"whole-picture change is {STEP_X:g}x the largest into the {STEP_SIDE} frames before and after it, the switch "
+        "(a cut hidden in a whip pan's blur); with none, or more than one, no switch frame is measured. "
+        "still = share of the picture whose pixels hold through the shot, and "
         "per second. At each shot change the frame "
         "after is fitted to the frame before as a crop of it, and the other way round (a similarity of the whole "
         "picture): 'same framing pushed in 1.56x' = the picture after is the part of the picture before in the box "
@@ -588,13 +634,15 @@ def summary_text(ix, out):
             ce = [e for e in ix["events"] if e["kind"] == "cut" and e["frame"] == sh["frames"][0]]
             if ce:
                 e = ce[0]
-                word = {"fade": "fade", "dissolve": "dissolve"}.get(e.get("transition"), "gradual change")
+                word = {"fade": "fade", "dissolve": "dissolve"}.get(e.get("transition"))
                 came = (
                     jump_words(e)
                     if e.get("jump_cut")
                     else "cut"
                     if e["onset"] == "abrupt"
                     else f"{word} {fmt_t(e['span'][0])}–{fmt_t(e['span'][1])} s, peak {fmt_t(e['peak_t'])} s"
+                    if word
+                    else gradual_words(e)
                 )
                 how = f"  in by {came} [{'+'.join(e['found_by'])}]"
                 for r in e.get("flat_frames", []):
@@ -613,6 +661,12 @@ def summary_text(ix, out):
                     )
                 if e.get("framing"):
                     how += "; " + framing_line(e["framing"])
+                    unswitched = e["onset"] == "gradual" and "switch" in e and not e["switch"]
+                    if unswitched and e["framing"].get("same_framing"):
+                        how += (
+                            "; no frame switches and the framing after is the same: a fast push, pull or pan reads "
+                            "so too, check on `frames` whether it is a cut"
+                        )
         inner = ""
         if sh["inner_events"]:
             inner = "  inner: " + ", ".join(
@@ -646,6 +700,8 @@ def summary_text(ix, out):
         if e["kind"] in FLASHES:
             bs, what = flash_words(e, bs)
         flag = "  POSSIBLE JUMP CUT, check on jumps.jpg" if e.get("possible_jump_cut") else ""
+        if e.get("one_frame"):
+            flag += f"  [step] {one_frame_words(e)}"
         L.append(f"  {e['id']} {fmt_t(e['t'])} s {e['kind']:<5} {bs}  ({what}){flag}")
         L += [f"      {between_line(r)} (measured)" for r in e.get("between", [])]
     if any(e.get("possible_jump_cut") for e in other):

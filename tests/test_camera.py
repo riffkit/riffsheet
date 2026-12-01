@@ -1947,8 +1947,13 @@ class Layers(unittest.TestCase):
         spans = [views[riffsheet_lib.details.view_name(im["path"])]["span"] for im in self.all["images"]]
         self.assertEqual(spans, [im["span"] for im in self.all["images"]])
         self.assertEqual((spans[0][0], spans[-1][1]), (self.all["window"][0], self.all["window"][1]))
-        # each shot's span runs up to the next shot's first frame (the last one's, to the video's end), as SHOTS prints
-        self.assertEqual([sh["window"][1] for sh in self.all["shots"]], [sh["end"] for sh in self.ix["shots"]])
+        # each shot's span runs up to the next shot's first frame (the last one's, to the video's end), as SHOTS prints,
+        # but where the next shot comes in by a gradual change with a switch frame inside it: the change's own frames
+        # are measured by neither shot, so C10's span ends where the change begins (frame 351, 11.700 s), and C11, drawn
+        # from frame 363, starts at the switch (12.100 s; at ee61bc7 the shot started at the change's first frame)
+        ends = [sh["end"] for sh in self.ix["shots"]]
+        self.assertEqual((ends[9], cut_at(self.ix, 363)["switch"]["frame"]), (12.1, 363))
+        self.assertEqual([sh["window"][1] for sh in self.all["shots"]], ends[:9] + [11.7] + ends[10:])
         self.assertIn("camera:all:cut:6 at 7.500 s: another picture", self.out)
 
 

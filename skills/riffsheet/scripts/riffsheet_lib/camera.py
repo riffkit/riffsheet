@@ -586,14 +586,17 @@ def camera_words(cam, most=None, what="camera (whole picture)"):
 
 # ----------------------------------------------------------------------------- the scan's camera
 def shot_spans(events, shots):
-    """Each shot's first clean frame (after a gradual change's own frames) and last frame, and for each shot
-    change (by its event's first frame) the frame before it and the shot's first clean frame."""
+    """Each shot's first clean frame (after a gradual change's own frames) and last clean frame (before the gradual
+    change into the next shot, whose frames before its switch frame are this shot's: picture.switch_frame), and for each
+    shot change (by its event's first frame) the frame before it and the shot's first clean frame."""
     cuts = {e["frame"]: e for e in events if e["kind"] == "cut"}
     spans, pairs = [], {}
     for sh in shots:
         s, e = sh["frames"]
         ce = cuts.get(s) if s > 0 else None
         first = min(e, ce["span_frames"][1] + 1) if ce and ce["onset"] == "gradual" else s
+        nxt = cuts.get(e + 1)
+        e = max(first, nxt["span_frames"][0] - 1) if nxt and nxt["onset"] == "gradual" else e
         spans.append((first, e))
         if ce and ce["span_frames"][0] >= 1:
             pairs[s] = (ce["span_frames"][0] - 1, first)
