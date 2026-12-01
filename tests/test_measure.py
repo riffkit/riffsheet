@@ -1020,6 +1020,23 @@ class SoundAtCuts(unittest.TestCase):
         self.assertAlmostEqual(sc["by_chance"], 3 * 7 * 2 * sc["tolerance_s"] / 4.0, delta=0.02)
         self.assertIn("2 of 3 cuts", read(os.path.join(scan("train"), "summary.txt")))
 
+    def test_voice_takes_start_on_the_cuts(self):
+        """A talking head cut take to take: each take's voice starts on its first frame, out of a room's floor about
+        -60 dB, and each cut lands on that rise, timed to the 10 ms block that holds the cut; chance stays small with
+        four rises in 5 s."""
+        sc, ch = self.changes("takes")
+        self.assertEqual([c[0] for c in ch], [1.2, 2.3, 3.6])
+        for c in sc["changes"]:
+            rises = [x for x in c["on"] if x["type"] == "cliff_rise"]
+            self.assertEqual(len(rises), 1, c)
+            self.assertLessEqual(abs(rises[0]["t"] - c["span"][0]), 0.01, c)
+            self.assertGreaterEqual(rises[0]["bands"]["full"][0], 30)  # out of the floor: 30 dB or more at once
+        self.assertEqual(sc["rises"], 4)  # the first take's voice at 0.1 s has no cut
+        self.assertLess(sc["by_chance"], 0.5)
+        summary = read(os.path.join(scan("takes"), "summary.txt"))
+        self.assertIn("3 of 3 cuts land on a loudness peak or rise", summary)
+        self.assertIn("E1 cut 1.200 s: on rise 1.20 s", summary)
+
     def test_cuts_with_no_sound_events(self):
         sc = index(scan("main", "--transcript", CLIPS["main_transcript"]))["sound_at_cuts"]
         self.assertEqual([c["on"] for c in sc["changes"]], [[], []])  # a steady tone: nothing on the cuts

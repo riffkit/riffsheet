@@ -29,12 +29,30 @@ class Levels(unittest.TestCase):
         times, db = series((1.0, -20), (0.5, -60), (0.5, -20), (0.2, -60), (0.5, -20), (0.4, -60))
         self.assertEqual(audio.silences(times, db), [[1.0, 1.5], [2.7, 3.1]])
 
-    def test_cliffs(self):
-        times, db = series((1.0, -45), (1.0, -20), (1.0, -45))
-        ev = audio.cliffs(times, db, no_speech)
-        self.assertEqual(
-            [(e["t"], e["type"], e["delta_db"]) for e in ev], [(1.0, "cliff_rise", 25.0), (2.0, "cliff_drop", -25.0)]
-        )
+    def test_rises_and_drops_on_10_ms_levels(self):
+        """band_changes: a climb of 15 dB or more from the quietest 0.1 s before a step to the loudest 0.1 s from it,
+        at the step where it climbs most; a slower climb is no event, nor is a smaller one."""
+        flat = [-50.0] * 100
+
+        def changes(L, full=None):
+            return [(j, sign, round(ch, 1)) for j, sign, ch, _ in audio.band_changes(L, full or L)]
+
+        step = flat[:30] + [-25.0] * 40 + flat[:30]  # a 25 dB step up at block 30 and down at block 70
+        self.assertEqual(changes(step), [(30, 1, 25.0), (70, -1, 25.0)])
+        # a boom: 22 dB over 0.08 s, steepest at block 41 (+8 dB), then held
+        swell = flat[:40] + [-46.0, -38.0, -34.0, -31.0, -30.0, -29.0, -28.5, -28.0] + [-28.0] * 52
+        self.assertEqual(changes(swell)[0][:2], (41, 1))
+        self.assertGreaterEqual(changes(swell)[0][2], 21.5)
+        # a fade-in of 20 dB over 0.5 s climbs 4 dB in any 0.1 s: no event
+        fade = flat[:20] + [-50.0 + 0.4 * k for k in range(50)] + [-30.0] * 30
+        self.assertEqual(changes(fade), [])
+        self.assertEqual(changes(flat[:30] + [-38.0] * 70), [])  # 12 dB: under 15
+        # a band 20 dB under the whole track's level at its top holds a hundredth of the power: not counted
+        self.assertEqual(changes(step, full=[x + 20 for x in step]), [])
+        self.assertEqual(changes(step, full=[x + 9 for x in step])[0][:2], (30, 1))
+        # two steps 20 ms apart in one climb are one rise, at the larger step
+        two = flat[:30] + [-40.0, -40.0, -25.0] + [-25.0] * 67
+        self.assertEqual([c[:2] for c in changes(two) if c[1] == 1], [(32, 1)])
 
     def test_peak_stands_above_both_sides(self):
         times, db = series((1.0, -30), (0.3, -12), (1.0, -30))
@@ -79,7 +97,10 @@ class LoudnessFacts(unittest.TestCase):
     def test_range_quietest_drops_and_sound_without_words(self):
         times, db = series((1.0, -20), (0.5, -50), (1.0, -20))
         speech = audio.speech_test([{"start": 0.0, "end": 1.0}])
-        events = audio.cliffs(times, db, speech)
+        events = [
+            {"t": 1.0, "type": "cliff_drop", "db": -50.0, "delta_db": -30.0, "during_speech": True},
+            {"t": 1.5, "type": "cliff_rise", "db": -20.0, "delta_db": 30.0, "during_speech": False},
+        ]
         f = audio.loudness_facts(times, db, speech, events)
         self.assertEqual(f["min"], [1.0, -50.0])
         self.assertEqual(f["max"][1], -20.0)
@@ -90,15 +111,17 @@ class LoudnessFacts(unittest.TestCase):
 
 
 class UnderVoice(unittest.TestCase):
-    """pause_verdict on 20 ms levels: words at speech level, pauses at a chosen floor."""
+    """pause_verdict on 20 ms levels: words at speech level, quiet stretches at a chosen floor."""
 
     def levels(self, floor, pauses=4):
-        db, words, t = [], [], 0.0
-        for _ in range(pauses + 1):
+        db, words, spans, t = [], [], [], 0.0
+        for k in range(pauses + 1):
             words.append({"start": round(t, 2), "end": round(t + 0.5, 2)})
+            if k < pauses:
+                spans.append((round(t + 0.5, 2), round(t + 1.0, 2)))
             db += [-20.0] * 25 + [float(floor)] * 25
             t += 1.0
-        return db, words
+        return db, words, spans
 
     def test_verdicts(self):
         self.assertEqual(audio.pause_verdict(*self.levels(-70))["verdict"], "no_continuous_bed")
@@ -108,9 +131,103 @@ class UnderVoice(unittest.TestCase):
         self.assertEqual((r["verdict"], r["silent"], r["continues"]), ("unclear", 0, 0))
         self.assertEqual(r["speech_db"], -20.0)
 
+    def test_a_pause_is_measured_on_the_20_ms_blocks_wholly_inside_it(self):
+        db, words, _ = self.levels(-70)
+        # 0.49-1.01 s holds the blocks 0.5-1.0 whole: the voice's blocks on either side are left out
+        self.assertEqual(audio.pause_verdict(db, words, [(0.49, 1.01)])["pauses"], [[0.49, 1.01, -70.0, "silent"]])
+        # a stretch shorter than a whole block holds none: not measured
+        self.assertEqual(audio.pause_verdict(db, words, [(0.51, 0.53)])["pauses"], [])
+
     def test_no_words(self):
-        self.assertEqual(audio.under_voice(None, []), {"verdict": "no transcript", "pauses": []})
-        self.assertEqual(audio.pause_verdict([], [{"start": 0.0, "end": 0.5}])["verdict"], "no audio under the words")
+        self.assertEqual(audio.under_voice(None, [], []), {"verdict": "no transcript", "pauses": []})
+        r = audio.pause_verdict([], [{"start": 0.0, "end": 0.5}], [])
+        self.assertEqual(r["verdict"], "no audio under the words")
+
+
+def bands_of(levels):
+    """A Bands whose 10 ms blocks hold the given levels (dB per block, per band); bands not given are silent."""
+    n = max(len(v) for v in levels.values())
+    cum = {}
+    for b in audio.BANDS:
+        acc, out = 0.0, [0.0]
+        for k in range(n):
+            lv = levels.get(b, [])
+            p = audio.FULL_POWER * 10 ** (lv[k] / 10) if k < len(lv) and lv[k] > -120 else 0.0
+            for _ in range(10):
+                acc += p * audio.STEP
+                out.append(acc)
+        cum[b] = out
+    return audio.Bands(cum)
+
+
+class QuietStretches(unittest.TestCase):
+    """quiet_stretches on drawn 10 ms levels: where the voice pauses by the level, whatever the word times say."""
+
+    def track(self, floor=-60.0, voice=-20.0):
+        # 3 s: voice 0-1, a pause 1.0-1.3, voice 1.3-2.0, a dip of 50 ms (a closure) 1.6-1.65, voice to 2.5, quiet
+        lv = [voice] * 300
+        for k in range(100, 130):
+            lv[k] = floor
+        for k in range(160, 165):
+            lv[k] = floor
+        for k in range(250, 300):
+            lv[k] = floor
+        return bands_of({"full": lv, "mid": lv})
+
+    def test_found_by_the_level(self):
+        q = audio.quiet_stretches(self.track(), [{"start": 0.0, "end": 2.5, "word": "all"}])
+        self.assertEqual(q["floor_db"], -60.0)
+        self.assertEqual(q["speech_db"], -20.0)
+        self.assertEqual(q["threshold_db"], -40.0)
+        self.assertEqual([(x["from"], x["to"]) for x in q["stretches"]], [(1.0, 1.3), (2.5, 3.0)])
+        # the transcriber's one word spans the first: the stretch says it lies inside a word
+        self.assertEqual([x["in_word"] for x in q["stretches"]], ["all", None])
+        self.assertAlmostEqual(q["stretches"][0]["level_db"], -60.0, places=1)
+
+    def test_no_contrast_no_stretch(self):
+        q = audio.quiet_stretches(self.track(floor=-23.0), [])
+        self.assertEqual(q["stretches"], [])
+        self.assertIn("holds within 6 dB", q["why"])
+
+    def test_the_end_of_the_track(self):
+        bands = self.track()
+        q = audio.quiet_stretches(bands, [])
+        e = audio.ending(bands, q, [])
+        self.assertEqual((e["state"], e["from_s"], e["end_s"]), ("quiet", 2.5, 3.0))
+        loud = bands_of({"full": [-60.0] * 100 + [-20.0] * 30, "mid": [-60.0] * 100 + [-20.0] * 30})
+        e = audio.ending(loud, audio.quiet_stretches(loud, []), [])
+        self.assertEqual(e["state"], "sound")
+        self.assertAlmostEqual(e["last_20ms_db"], -20.0, places=1)
+        cut = bands_of({"full": [-20.0] * 100 + [-120.0] * 30, "mid": [-20.0] * 100 + [-120.0] * 30})
+        e = audio.ending(cut, audio.quiet_stretches(cut, []), [])
+        self.assertEqual((e["state"], e["from_s"]), ("digital_silence", 1.0))
+
+
+class Pulse(unittest.TestCase):
+    """pulse on drawn onsets: a hit every 0.45 s is found at its period above chance; hits at random times are not."""
+
+    def test_a_regular_hit(self):
+        lv = [-60.0] * 1000
+        for k in range(20, 1000, 45):
+            lv[k] = lv[k + 1] = -20.0
+        p = audio.pulse(bands_of({"sub": lv, "full": lv}))
+        self.assertEqual((p["band"] in ("sub", "full"), p["period_s"]), (True, 0.45))
+        self.assertGreater(p["score"], p["chance"])
+        self.assertGreater(p["score"], 0.5)
+
+    def test_hits_at_random_times(self):
+        import random
+
+        rng = random.Random(3)
+        lv = [-60.0] * 1000
+        for _ in range(22):
+            k = rng.randrange(0, 998)
+            lv[k] = lv[k + 1] = -20.0
+        p = audio.pulse(bands_of({"sub": lv, "full": lv}))
+        self.assertLessEqual(p["score"], p["chance"])
+
+    def test_too_short(self):
+        self.assertIn("shorter than", audio.pulse(bands_of({"full": [-20.0] * 100}))["why"])
 
 
 def ev(kind, onset, db=-10.0):
@@ -171,19 +288,31 @@ class SoundAtPicture(unittest.TestCase):
 
     def test_refined_onsets(self):
         # 16 kHz: silence, a tone from 1.234 s to 1.6 s; the 100 ms curve puts the peak at 1.25 (blocks
-        # 1.2-1.5 hold within 3 dB) and the rise at 1.3; both refine to the 10 ms block holding 1.234
+        # 1.2-1.5 hold within 3 dB); it refines to the 10 ms block holding 1.234
         s = [0] * 19744 + [8000 if (i // 8) % 2 else -8000 for i in range(25600 - 19744)] + [0] * 8000
-        events = [
-            {"t": 1.35, "type": "peak", "db": -12.0, "_win": (1.2, 1.6)},
-            {"t": 1.3, "type": "cliff_rise", "db": -12.0, "_win": (1.0, 1.4)},
-            {"t": 1.7, "type": "cliff_drop", "db": -120.0, "_win": (1.4, 1.8)},
-        ]
+        events = [{"t": 1.35, "type": "peak", "db": -12.0, "_win": (1.2, 1.6)}]
         audio.refine_onsets(events, s)
-        self.assertEqual([e["onset_t"] for e in events], [1.23, 1.23, 1.6])
+        self.assertEqual([e["onset_t"] for e in events], [1.23])
         self.assertNotIn("_win", events[0])
         none = [{"t": 1.0, "type": "peak", "db": -12.0, "_win": (0.9, 1.2)}]
         audio.refine_onsets(none, None)
         self.assertEqual(none[0]["onset_t"], None)
+
+    def test_a_cut_inside_a_swell(self):
+        """A rise whose climb is still going on at a cut is named with it (`inside`), not counted as on it: a cut 0.1 s
+        into a boom's swell; a cut after a drop has nothing inside; the chance figure counts onsets only."""
+        rise = ev("cliff_rise", 1.0) | {"until_t": 1.1}
+        drop = ev("cliff_drop", 2.0) | {"until_t": 2.1}
+        changes = [{"id": "E1", "kind": "cut", "span": [1.1, 1.1]}, {"id": "E2", "kind": "cut", "span": [2.1, 2.1]}]
+        r = audio.sound_at(changes, [rise, drop], 0.043)
+        self.assertEqual((r[0]["on"], [x["t"] for x in r[0]["inside"]]), ([], [1.0]))
+        self.assertEqual(r[0]["inside"][0]["until"], 1.1)
+        self.assertEqual((r[1]["on"], r[1]["inside"]), ([], []))
+        self.assertAlmostEqual(audio.chance_on([[0.0, 0.0]], [rise], 0.05, 10.0), 0.1 / 10.0)
+
+    def test_a_drop_and_a_rise_close_together_are_two_moments(self):
+        events = [ev("cliff_drop", 7.2), ev("cliff_rise", 7.23)]
+        self.assertEqual([e["type"] for e in audio.onsets(events)], ["cliff_drop", "cliff_rise"])
 
 
 if __name__ == "__main__":

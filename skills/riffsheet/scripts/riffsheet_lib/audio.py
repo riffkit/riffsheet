@@ -1,10 +1,16 @@
-"""Audio levels, silences, cliffs and peaks, and what lies under the voice."""
+"""Audio levels, silences, sound events on 10 ms levels in bands, quiet stretches, a pulse, how the track ends,
+and what lies under the voice."""
 
+import array
 import json
 import math
+import operator
+import random
 import re
 import statistics
 import struct
+import sys
+from itertools import accumulate
 
 from .media import run
 
@@ -14,8 +20,7 @@ SILENT_DB = -40  # below this a block is silence (speech and music sit well abov
 LOW_DB = -25  # up to this a block is low; also the floor a peak must rise from
 NORMAL_DB = -15  # up to this a block is normal speech or music level; above it, high
 SILENCE_MIN_S = 0.3  # a silence lasts at least this long (shorter dips are gaps between words)
-CLIFF_DB = 15  # a level change this large within 0.3 s is a cliff (a cut in the sound, a hit, a drop-out)
-CLIFF_WINDOW_S = 0.3  # ... measured over this window, and cliffs are at least this far apart
+CLIFF_DB = 15  # a level change this large (a 30-fold change of power) is a rise or drop: a sound starts or stops
 PEAK_HOLD_DB = 3  # a peak runs while the level stays within this of its top
 PEAK_MIN_S = 0.1  # ... for at least one more block
 PEAK_RISE_DB = 6  # ... and stands this far above the quieter of its two sides
@@ -23,10 +28,11 @@ PEAK_SIDE_S = 0.3  # the sides are this long either side of it
 MOMENTARY_OVER_DB = 3  # a momentary-loudness peak is this far above the clip's mean loudness
 MOMENTARY_GAP_S = 0.8  # ... and at least this far from the one before
 SPEECH_SLACK_S = 0.05  # a moment this close to a word counts as during speech
-# A sound event's time on the 100 ms curve is only good to a block or more (a peak's time is the middle
-# of its loud run), so each event's onset is refined on 10 ms levels of the decoded track (refine_onsets)
+# A peak's time on the 100 ms curve is only good to a block or more (its time is the middle of its loud run), so
+# its onset is refined on 10 ms levels of the decoded track (refine_onsets); rises and drops are found on 10 ms
+# levels in the first place (band_events)
 ONSET_BLOCK_S = 0.01
-ONSET_SAME_S = 0.03  # two refined onsets this close are one moment (a peak and the rise into it)
+ONSET_SAME_S = 0.03  # two onsets this close are one moment (a peak and the rise into it, or two bands rising)
 ONSET_FLOOR_DB = -60  # levels are floored here before steps are measured: a step out of digital silence
 # (-120) into the codec's faint smear before an attack (about -60) is not the attack
 NEAREST_S = 1.0  # a picture change with no sound event on it names the nearest one this close
@@ -109,31 +115,6 @@ def silences(times, db):
     return out
 
 
-def cliffs(times, db, speech):
-    """Level changes of 15 dB or more within 0.3 s, at least 0.3 s apart."""
-    events, last = [], -9
-    for i in range(len(db)):
-        j = i
-        while j > 0 and times[i] - times[j] < CLIFF_WINDOW_S:
-            j -= 1
-        if j == i or times[i] - last < CLIFF_WINDOW_S:
-            continue
-        delta = db[i] - db[j]
-        if abs(delta) >= CLIFF_DB:
-            events.append(
-                {
-                    "t": times[i],
-                    "type": "cliff_rise" if delta > 0 else "cliff_drop",
-                    "db": round(db[i], 1),
-                    "delta_db": round(delta, 1),
-                    "during_speech": speech(times[i]),
-                    "_win": (times[j], times[i] + 0.1),
-                }
-            )
-            last = times[i]
-    return events
-
-
 def peaks(times, db, speech):
     """Short loud stretches above -25 dB that stand 6 dB or more above both sides."""
     events = []
@@ -191,17 +172,20 @@ def energy_segments(times, db):
 
 def momentary_loudness(video, end):
     """EBU R128 momentary loudness of the first audio stream ended by `end` (track_end), reported every
-    100 ms: [(t, LUFS)]."""
+    100 ms: ([(t, LUFS)], the lines after it, its summary with the sample and true peaks)."""
     r = run(
         ["ffmpeg", "-nostdin", "-hide_banner", "-i", video, "-map", "0:a:0"]
-        + ["-af", (end + "," if end else "") + "ebur128", "-f", "null", "-"]
+        + ["-af", (end + "," if end else "") + "ebur128=peak=sample+true", "-f", "null", "-"]
     )
-    mom = []
+    mom, rest = [], []
     for line in r.stderr.decode("utf-8", "ignore").splitlines():
         m = re.search(r"t:\s*([0-9.]+)\s+.*M:\s*(-?[0-9.]+)", line)
         if m:
             mom.append((float(m.group(1)), float(m.group(2))))
-    return mom
+            rest = []
+        else:
+            rest.append(line)
+    return mom, rest
 
 
 def momentary_peaks(mom):
@@ -233,30 +217,31 @@ def half_second_levels(times, db):
     return [round(10 * math.log10(sum(a) / len(a))) if a and sum(a) > 0 else -120 for a in acc]
 
 
-def mono_16k(video, end):
-    """The first audio stream ended by `end` (track_end) as 16 kHz mono samples, or None when it does not
-    decode."""
+def channels(video):
+    """How many channels the first audio stream has (1 when ffprobe does not say)."""
     r = run(
-        [
-            "ffmpeg",
-            "-nostdin",
-            "-v",
-            "error",
-            "-i",
-            video,
-            "-map",
-            "0:a:0",
-        ]
-        + (["-af", end] if end else [])
-        + [
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-f",
-            "s16le",
-            "-",
-        ]
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels", "-of", "json", video]
+    )
+    try:
+        return max(1, int(json.loads(r.stdout)["streams"][0]["channels"]))
+    except (ValueError, LookupError, TypeError):
+        return 1
+
+
+def mono_mix(video):
+    """The filter that mixes the first audio stream's channels to one, each weighed alike (for two channels the
+    mix ffmpeg's `-ac 1` makes: a channel's level when both are the same)."""
+    n = channels(video)
+    return "anull" if n == 1 else "pan=mono|c0=" + "+".join(f"{1 / n:.6g}*c{k}" for k in range(n))
+
+
+def mono_16k(video, end):
+    """The first audio stream ended by `end` (track_end) as 16 kHz mono samples (mono_mix), or None when it does
+    not decode."""
+    r = run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-i", video, "-map", "0:a:0"]
+        + ["-af", (end + "," if end else "") + mono_mix(video) + ",aresample=16000"]
+        + ["-f", "s16le", "-"]
     )
     raw = r.stdout
     if r.returncode != 0 or len(raw) < 640:
@@ -274,11 +259,9 @@ def block_levels(s, W):
 
 
 def refine_onsets(events, samples):
-    """Each event's `onset_t`, on 10 ms levels: for a peak, the first 10 ms of the unbroken stretch that
-    stays within 6 dB of its loudest 10 ms (where it got loud), going back at most to the 100 ms block
-    before its run; for a rise or drop, the block inside its
-    0.3 s window (through the block after it) where the level steps up (down) the most from one block
-    to the next. None when the track does not decode, or the window holds no such step."""
+    """Each peak's `onset_t`, on 10 ms levels: the first 10 ms of the unbroken stretch that stays within 6 dB of its
+    loudest 10 ms (where it got loud), going back at most to the 100 ms block before its run. None when the track
+    does not decode."""
     lv = [max(ONSET_FLOOR_DB, x) for x in block_levels(samples, round(16000 * ONSET_BLOCK_S))] if samples else []
     for e in events:
         a, b = e.pop("_win")
@@ -287,59 +270,586 @@ def refine_onsets(events, samples):
         if kb <= ka:
             e["onset_t"] = None
             continue
-        if e["type"] == "peak":  # back from its loudest 10 ms while within 6 dB, at most to a block before the run
-            top = max(range(ka, kb), key=lambda k: lv[k])
-            k = top
-            while k > max(0, ka - 10) and lv[k - 1] >= lv[top] - PEAK_RISE_DB:
-                k -= 1
-        else:
-            sign = -1 if e["type"] == "cliff_drop" else 1
-            k = max(range(ka, kb), key=lambda k: sign * (lv[k] - lv[k - 1]))
-            if sign * (lv[k] - lv[k - 1]) <= 0:  # no step at all on the 10 ms levels: not refined
-                e["onset_t"] = None
-                continue
+        top = max(range(ka, kb), key=lambda k: lv[k])
+        k = top
+        while k > max(0, ka - 10) and lv[k - 1] >= lv[top] - PEAK_RISE_DB:
+            k -= 1
         e["onset_t"] = round(k * ONSET_BLOCK_S, 2)
+
+
+# ----------------------------------------------------------------------------- bands
+# The track in bands, so that a sound the whole track's level hides is found where its energy is: a low boom under
+# music, a tone over a voice. Each band is ffmpeg's two-pole filter applied twice (24 dB per octave).
+SR = 16000
+STEP = SR // 1000  # each channel's power is kept summed per 1 ms (16 samples): a level over any whole ms is exact
+FULL_POWER = 32768.0**2  # the power of a full-scale 16-bit sample
+BANDS = ("full", "side", "sub", "low", "mid", "high")  # the channels decoded, in this order
+BAND_FILTERS = {
+    "sub": "lowpass=f=60,lowpass=f=60",  # under any speaking voice's fundamental (85 Hz and up): rumble, hum,
+    # a kick's or a boom's body, a microphone's plosive pop
+    "low": "highpass=f=60,highpass=f=60,lowpass=f=250,lowpass=f=250",  # voices' fundamentals, bass notes, a boom
+    "mid": "highpass=f=250,highpass=f=250,lowpass=f=4000,lowpass=f=4000",  # the voice's formants, most notes
+    "high": "highpass=f=4000,highpass=f=4000",  # sibilants, breath, cymbals, clicks, hiss
+}
+BAND_RANGES = {"sub": "below 60 Hz", "low": "60-250 Hz", "mid": "250-4000 Hz", "high": "above 4000 Hz"}
+# a band's level at a 10 ms step is its power over the window that ends with that step (so a rise is timed at the
+# step it starts in); the window holds at least one period of the band's lowest frequency: 40 ms for the sub band
+# (about 25 Hz: a 10 ms block of it holds less than one cycle, and its level would swing with the wave's phase),
+# 20 ms for the low band (50 Hz), 10 ms for the rest. The side, (left - right) / 2, is what is not the same in both
+# channels: nothing for a voice mixed or recorded to the center, or a mono track
+BAND_WINDOW_MS = {"full": 10, "side": 10, "sub": 40, "low": 20, "mid": 10, "high": 10}
+EVENT_BANDS = ("full", "sub", "low", "mid", "high")
+ABOVE_SUB = ("low", "mid", "high")  # the track above 60 Hz: what a quiet stretch is measured on
+
+
+class Bands:
+    """The first audio stream in BANDS, each channel's power summed per 1 ms."""
+
+    def __init__(self, cum):
+        self.cum = cum  # band -> [0, power of ms 0, ... of ms 0 and 1, ...]
+        self.ms = min(len(c) for c in cum.values()) - 1
+
+    def power(self, names, a, b):
+        """The mean power per sample of these bands together over ms a..b (kept inside the track)."""
+        a, b = max(0, a), min(self.ms, b)
+        if b <= a:
+            return 0.0
+        return sum(self.cum[n][b] - self.cum[n][a] for n in names) / ((b - a) * STEP)
+
+    def level(self, name, a, b):
+        """A band's (or a tuple of bands') level in dBFS over ms a..b."""
+        return db_of(self.power((name,) if isinstance(name, str) else name, a, b))
+
+    def levels(self, name, window_ms=None):
+        """A band's level at each 10 ms step, over the window ending with the step (BAND_WINDOW_MS)."""
+        w = window_ms or BAND_WINDOW_MS.get(name, 10)
+        return [self.level(name, e - w, e) for e in range(10, self.ms + 1, 10)]
+
+    def has(self, name):
+        return self.cum[name][-1] > 0
+
+
+def db_of(power):
+    return 10 * math.log10(power / FULL_POWER) if power > 0 else -120.0
+
+
+def _ms_power(x):
+    """The running sum of a channel's power, per whole ms."""
+    n = len(x) // STEP * STEP
+
+    def one(i):
+        b = x[i : i + STEP]
+        return sum(map(operator.mul, b, b))
+
+    return list(accumulate((one(i) for i in range(0, n, STEP)), initial=0))
+
+
+def band_power(video, end):
+    """The first audio stream ended by `end` (track_end), at 16 kHz in BANDS (the mono mix as mono_16k decodes it,
+    the side of its first two channels, and the four bands of the mono mix), as Bands; None when it does not
+    decode."""
+    fc = (
+        # each branch converts on its own: a layout asked for after a split would be asked of the split's input,
+        # and the stereo branch would get the mono mix back
+        f"[0:a:0]{end + ',' if end else 'anull,'}asplit=2[m][st];"
+        f"[m]{mono_mix(video)},aresample={SR},aformat=channel_layouts=mono,asplit=5[full][b0][b1][b2][b3];"
+        f"[st]aresample={SR},aformat=channel_layouts=stereo,pan=mono|c0=0.5*c0-0.5*c1[side];"
+        + "".join(f"[b{k}]{BAND_FILTERS[n]}[{n}];" for k, n in enumerate(("sub", "low", "mid", "high")))
+        + "".join(f"[{n}]" for n in BANDS)
+        + f"amerge=inputs={len(BANDS)}[out]"
+    )
+    out = ["-map", "[out]", "-f", "s16le", "-"]
+    r = run(["ffmpeg", "-nostdin", "-v", "error", "-i", video, "-filter_complex", fc] + out)
+    C = len(BANDS)
+    raw = r.stdout
+    if r.returncode != 0 or len(raw) < 640 * C:
+        return None
+    a = array.array("h")
+    a.frombytes(raw[: len(raw) // (2 * C) * (2 * C)])
+    if sys.byteorder == "big":
+        a.byteswap()
+    return Bands({n: _ms_power(a[k::C]) for k, n in enumerate(BANDS)})
+
+
+# ----------------------------------------------------------------------------- rises and drops
+ATTACK_WITHIN = 3  # 10 ms steps: an attack climbs within 30 ms (a hit, a voice starting: 10-30 ms), even out of a
+# louder sound than the one before it (a pop over a word that has just begun) ...
+RISE_WITHIN = 10  # ... and a swell within 0.1 s (a boom swells so; a slower climb is a fade-in, which END and the
+# 0.5 s levels show): a climb (fall) is measured from that long before a step to that long from it
+END_DB = 1  # a climb ends at its first 10 ms within this of its top (a steady sound's 10 ms levels vary about so)
+SHARE_DB = 10  # a band's change counts when the band holds a tenth of the whole track's power at its loud end ...
+OVER_DB = 3  # ... and no more than all of it (to 3 dB): a band louder than the whole track holds what its filter rang
+# on with after the sound stopped (a low band rings on for a few ms when a sound stops at once), not a sound
+
+
+def band_changes(L, full):
+    """In one band's 10 ms levels L (floored at ONSET_FLOOR_DB), every climb of CLIFF_DB or more from the quietest
+    level of the 30 ms before a step to the loudest of the 30 ms from it (an attack), or of the 0.1 s before and from
+    it (a swell), and every such fall, the band at its
+    loud end within SHARE_DB under the whole track's level there and at most OVER_DB over it (`full`, read over the
+    band's window): (step, sign, change, the step its climb or fall ends at), at the step where it climbs (falls)
+    most; of two within 30 ms, the larger."""
+    n = len(L)
+    found = {}
+    for k, w in ((k, w) for k in range(1, n) for w in (ATTACK_WITHIN, RISE_WITHIN)):
+        d = L[k] - L[k - 1]
+        if d == 0:
+            continue
+        sign = 1 if d > 0 else -1
+        before, after = range(max(0, k - w), k), range(k, min(n, k + w))
+        pick = (min, max) if sign > 0 else (max, min)
+        f = pick[0](before, key=L.__getitem__)
+        t = pick[1](after, key=L.__getitem__)
+        change = sign * (L[t] - L[f])
+        loud = t if sign > 0 else f
+        if change < CLIFF_DB or not full[loud] - SHARE_DB <= L[loud] <= full[loud] + OVER_DB:
+            continue
+        j = max(range(f + 1, t + 1), key=lambda j: sign * (L[j] - L[j - 1]))
+        # where the climb (fall) ends: the first step within END_DB of its loudest (quietest) level
+        t = next(i for i in range(j, t + 1) if sign * (L[i] - L[t]) >= -END_DB)
+        if (j, sign) not in found or change > found[(j, sign)][0]:
+            found[(j, sign)] = (change, t)
+    out = []
+    for (j, sign), (change, t) in sorted(found.items()):
+        near = [o for o in out if o[1] == sign and j - o[0] <= round(ONSET_SAME_S / ONSET_BLOCK_S)]
+        if near and near[-1][2] >= change:
+            continue
+        if near:
+            out.remove(near[-1])
+        out.append((j, sign, change, t))
+    return out
+
+
+def band_events(bands, speech):
+    """Rises and drops on the bands' 10 ms levels (band_changes), each band on its own; bands that change the same way
+    within 30 ms of one another are one event, at the earliest. `bands` gives each band's change and its level at the
+    change's end (dB, unfloored); `db` is the whole track's loudest (for a drop: quietest) 10 ms in the 0.1 s from
+    the step."""
+    raw_full = bands.levels("full")
+    L = {b: [max(ONSET_FLOOR_DB, x) for x in bands.levels(b)] for b in EVENT_BANDS}
+    n = min(len(v) for v in L.values())
+    raw = {b: bands.levels(b)[:n] for b in EVENT_BANDS}
+    found = []
+    for b in EVENT_BANDS:
+        # the band's share is taken against the whole track over the band's own window: a band read over 40 ms holds
+        # what the last 10 ms of the whole track may not (the click as a tone stops)
+        full = [max(ONSET_FLOOR_DB, x) for x in bands.levels("full", BAND_WINDOW_MS[b])][:n]
+        for j, sign, change, t in band_changes(L[b][:n], full):
+            found.append((j, sign, b, round(sign * change, 1), round(raw[b][t], 1), t))
+    events = []
+    for sign, typ in ((1, "cliff_rise"), (-1, "cliff_drop")):
+        group = None
+        for j, _, b, change, lev, t in sorted(x for x in found if x[1] == sign):
+            if group and j - group[0] <= round(ONSET_SAME_S / ONSET_BLOCK_S):
+                if b not in group[1] or abs(change) > abs(group[1][b][0]):
+                    group[1][b] = [change, lev, t]
+                continue
+            group = (j, {b: [change, lev, t]})
+            events.append((typ, group))
+    out = []
+    for typ, (j, bs) in events:
+        # the step's time: the start of the 10 ms block it ends at (block j covers j*10..(j+1)*10 ms)
+        t = round(j * ONSET_BLOCK_S, 2)
+        after = raw_full[j : j + RISE_WITHIN] or [raw_full[-1]]
+        top = max(after) if typ == "cliff_rise" else min(after)
+        big = max(bs, key=lambda b: abs(bs[b][0]))
+        out.append(
+            {
+                "t": t,
+                "type": typ,
+                "db": round(top, 1),
+                "delta_db": bs[big][0],
+                "during_speech": speech(t),
+                "onset_t": t,
+                "until_t": round(bs[big][2] * ONSET_BLOCK_S, 2),
+                "bands": {b: bs[b][:2] for b in EVENT_BANDS if b in bs},
+            }
+        )
+    return out
+
+
+# ----------------------------------------------------------------------------- quiet stretches
+QUIET_MIN_S = 0.1  # a quiet stretch lasts this long or more (a gap between words; shorter dips are inside words)
+FLOOR_PCT = 10  # the track's floor: this percentile of its 10 ms levels above 60 Hz (digital silence left out)
+QUIET_CONTRAST_DB = 6  # floor and speech level this close (a quarter of the power) leave no stretch to call quiet:
+# a steady sound's 10 ms levels spread over a dB or two
+
+
+def percentile(xs, q):
+    """The q-th percentile of xs (nearest rank)."""
+    s = sorted(xs)
+    return s[min(len(s) - 1, max(0, math.ceil(q / 100 * len(s)) - 1))]
+
+
+def quiet_stretches(bands, words):
+    """Stretches of QUIET_MIN_S or more where the track's level above 60 Hz (10 ms steps; a rumble or hum below it
+    does not hide the voice's absence) stays nearer its floor than its speech level: below their midpoint. Floor: the
+    FLOOR_PCT percentile of the 10 ms levels, digital silence left out (a silent lead-in or tail does not pull it
+    down); speech level: the median inside the transcriber's words, or with no words the median of all. When the two
+    lie within QUIET_CONTRAST_DB, the voice's pauses do not show in the level: the stretches are then the gaps between
+    the transcriber's words (word_gaps; `by` is "words"), or with no words only digital silence (`why` says so).
+    {"floor_db", "speech_db",
+    "threshold_db", "stretches": [{"from", "to", "level_db" (the whole track's, over it), "in_word" (the transcriber's
+    word that spans its middle, or None)}]}."""
+    lv = bands.levels(ABOVE_SUB, 10)
+    alive = [x for x in lv if x > -120]
+    res = {}
+    thr = None
+    if not alive:
+        res["why"] = "the track holds digital silence only"
+    else:
+        floor = percentile(alive, FLOOR_PCT)
+        inw = [lv[k] for w in words for k in range(round(w["start"] * 100), min(len(lv), round(w["end"] * 100)))]
+        inw = [x for x in inw if x > -120]
+        sp = statistics.median(inw) if inw else statistics.median(alive)
+        res = {"floor_db": round(floor, 1), "speech_db": round(sp, 1), "speech_from": "words" if inw else "all"}
+        if sp - floor < QUIET_CONTRAST_DB:
+            res["why"] = (
+                f"the level above 60 Hz holds within {QUIET_CONTRAST_DB} dB: its floor ({floor:.0f} dB) and its "
+                f"{'speech level' if inw else 'median'} ({sp:.0f} dB)"
+                + ("" if words else "; only digital silence counts as quiet")
+            )
+        else:
+            thr = (floor + sp) / 2
+            res["threshold_db"] = round(thr, 1)
+    if thr is None and words and alive:
+        # the level holds: where the voice pauses does not show in it, and the transcriber's gaps are all there is
+        res["by"] = "words"
+        res["stretches"] = [
+            {
+                "from": round(a, 2),
+                "to": round(b, 2),
+                "level_db": round(bands.level("full", round(a * 1000), round(b * 1000)), 1),
+                "in_word": None,
+            }
+            for a, b in word_gaps(words, bands.ms / 1000)
+        ]
+        return res
+    out, k, n = [], 0, len(lv)
+
+    def quiet(x):
+        return x <= -120 if thr is None else x < thr
+
+    while k < n:
+        if not quiet(lv[k]):
+            k += 1
+            continue
+        j = k
+        while j < n and quiet(lv[j]):
+            j += 1
+        if (j - k) * ONSET_BLOCK_S >= QUIET_MIN_S - 1e-9:
+            a, b = round(k * ONSET_BLOCK_S, 2), round(j * ONSET_BLOCK_S, 2)
+            mid = (a + b) / 2
+            w = next((w for w in words if w["start"] <= mid <= w["end"]), None)
+            out.append(
+                {
+                    "from": a,
+                    "to": b,
+                    "level_db": round(bands.level("full", k * 10, j * 10), 1),
+                    "in_word": w.get("word", "").strip() if w else None,
+                }
+            )
+        k = j
+    res["stretches"] = out
+    return res
+
+
+WORD_EDGE_S = 0.03  # a gap between the transcriber's words is taken this far in from each word (a word's own tail
+# and onset run past the times it gives)
+WORD_GAP_MIN_S = 0.12  # ... and kept when this much remains
+
+
+def word_gaps(words, dur):
+    """The gaps between the transcriber's words (and before the first and after the last, in a track of `dur`
+    seconds), each WORD_EDGE_S in from the words on either side, kept when WORD_GAP_MIN_S or more remain."""
+    spans = [(-1.0, -WORD_EDGE_S)] + sorted((w["start"], w["end"]) for w in words) + [(dur + WORD_EDGE_S, dur + 1)]
+    out = []
+    end_so_far = -WORD_EDGE_S
+    for (_, a1), (b0, _) in zip(spans, spans[1:]):  # the track's edges are no word: a gap runs to them
+        end_so_far = max(end_so_far, a1)
+        g0, g1 = max(0.0, end_so_far + WORD_EDGE_S), min(dur, b0 - WORD_EDGE_S)
+        if g1 - g0 >= WORD_GAP_MIN_S:
+            out.append((g0, g1))
+    return out
+
+
+# ----------------------------------------------------------------------------- pulse
+PULSE_MIN_S, PULSE_MAX_S = 0.3, 1.5  # periods looked for: 40 to 200 a minute, the range of musical tempo (a
+# faster pulse repeats at twice its period too); a voice's syllables come 3 to 7 a second, faster than this
+PULSE_MULTIPLES = 3  # a period scores the least autocorrelation of its onsets at 1, 2 and 3 times it: a beat
+# repeats at its multiples, one lucky lag does not
+PULSE_SLACK = 0.05  # of a period and its half or third scoring this close, the shorter is the beat
+PULSE_SHUFFLE_BLOCK_S = 0.2  # the chance level: the same onsets cut into blocks this long (a syllable or a hit
+# stays whole) and shuffled, which leaves no repeat longer than a block
+PULSE_SHUFFLES = 20  # ... this many times (seed fixed): the real score beats chance when it beats all of them
+PULSE_LONGEST_S = 60  # measured over the first minute at most
+
+
+def _onset_strength(L):
+    """Each 10 ms step's rise of a band's floored levels, where it rises more than END_DB (a steady sound's own 10 ms
+    levels move about that much; a held tone's ripple is no onset)."""
+    return [b - a if b - a > END_DB else 0.0 for a, b in zip(L, L[1:])]
+
+
+def _comb(x, lo, hi):
+    """The best period from lo to hi steps: (its score, the period, the autocorrelation at its multiples), the
+    score being the least autocorrelation of x (its mean taken out) at the period's PULSE_MULTIPLES multiples."""
+    m = sum(x) / len(x)
+    y = [v - m for v in x]
+    n = len(y)
+    den = sum(map(operator.mul, y, y))
+    if den <= 0:
+        return None
+    r = {}
+
+    def ac(lag):
+        if lag not in r:
+            r[lag] = sum(map(operator.mul, y, y[lag:])) / den * n / (n - lag)
+        return r[lag]
+
+    best = None
+    # a period's score is at most its autocorrelation at itself: the periods are tried from the highest of those
+    # down, and the rest skipped once none can beat the best score found
+    for P in sorted(range(lo, hi + 1), key=lambda P: -ac(P)):
+        if best is not None and ac(P) <= best[0]:
+            break
+        at = [ac(k * P) for k in range(1, PULSE_MULTIPLES + 1)]
+        if best is None or min(at) > best[0] or (min(at) == best[0] and P < best[1]):
+            best = (min(at), P, at)
+    # a beat every P also repeats every 2P and 3P: of the best period and its half and third, the shortest that scores
+    # within PULSE_SLACK of the best is the beat (as a pitch's period is the shortest lag of those that fit)
+    if best:
+        for d in (3, 2):
+            for Q in {best[1] // d, -(-best[1] // d)}:
+                if Q >= lo:
+                    at = [ac(k * Q) for k in range(1, PULSE_MULTIPLES + 1)]
+                    if min(at) >= best[0] - PULSE_SLACK and Q < best[1]:
+                        best = (min(at), Q, at)
+    return best
+
+
+def pulse(bands):
+    """Whether the onsets repeat at one period, per band: the best period from PULSE_MIN_S to PULSE_MAX_S (at most a
+    sixth of the track, so its third multiple falls within half of it), with the chance level from shuffled copies."""
+    n = min(bands.ms // 10, round(PULSE_LONGEST_S * 100))
+    lo, hi = round(PULSE_MIN_S * 100), min(round(PULSE_MAX_S * 100), n // (2 * PULSE_MULTIPLES))
+    if hi < lo:
+        return {"why": f"the track is shorter than {2 * PULSE_MULTIPLES * PULSE_MIN_S:.1f} s"}
+    series = {}
+    for b in BANDS:
+        if bands.has(b):
+            x = _onset_strength([max(ONSET_FLOOR_DB, v) for v in bands.levels(b)[:n]])
+            if any(x):
+                series[b] = x
+    real = {b: c for b, c in ((b, _comb(x, lo, hi)) for b, x in series.items()) if c}
+    if not real:
+        return {"why": "no band of the track rises anywhere"}
+    band = max(real, key=lambda b: real[b][0])
+    score, P, at = real[band]
+    rng = random.Random(0)
+    blk = round(PULSE_SHUFFLE_BLOCK_S * 100)
+    chance = 0.0
+    for _ in range(PULSE_SHUFFLES):
+        top = -1.0
+        for x in series.values():
+            blocks = [x[i : i + blk] for i in range(0, len(x), blk)]
+            rng.shuffle(blocks)
+            c = _comb([v for bl in blocks for v in bl], lo, hi)
+            top = max(top, c[0] if c else -1.0)
+        chance = max(chance, top)
+    return {
+        "band": band,
+        "period_s": round(P * ONSET_BLOCK_S, 2),
+        "score": round(score, 2),
+        "autocorrelation": [round(v, 2) for v in at],
+        "chance": round(chance, 2),
+        "shuffles": PULSE_SHUFFLES,
+        "measured_s": round(n * ONSET_BLOCK_S, 2),
+        "periods_s": [lo * ONSET_BLOCK_S, round(hi * ONSET_BLOCK_S, 2)],
+    }
+
+
+# ----------------------------------------------------------------------------- how the track ends, its loudness
+END_LEVELS = 5  # the 100 ms levels over the track's last half second
+
+
+def ending(bands, quiet, events):
+    """How the track ends: in digital silence (from the last ms with sound), in the last quiet stretch, or with sound
+    (its last 20 ms above the quiet stretches' threshold, or no threshold to judge by); with its last 20 ms, the last
+    rise, and the 100 ms levels over its last half second."""
+    ms = bands.ms
+    c = bands.cum["full"]
+    last = ms
+    while last > 0 and c[last] == c[last - 1]:
+        last -= 1
+    out = {
+        "end_s": round(ms / 1000, 3),
+        "last_20ms_db": round(bands.level("full", ms - 20, ms), 1),
+        "last_100ms_db": [round(bands.level("full", ms - 100 * (k + 1), ms - 100 * k), 1) for k in range(END_LEVELS)][
+            ::-1
+        ],
+    }
+    rises = [e for e in events if e["type"] == "cliff_rise"]
+    if rises:
+        out["last_rise"] = {"t": rises[-1]["t"], "delta_db": rises[-1]["delta_db"], "db": rises[-1]["db"]}
+    st = [] if quiet.get("by") == "words" else quiet.get("stretches") or []  # gaps between words are not quiet
+    if last < ms - 10:
+        out["state"] = "digital_silence"
+        out["from_s"] = round(last / 1000, 3)
+    elif st and st[-1]["to"] * 1000 >= ms - 10:
+        out["state"] = "quiet"
+        out["from_s"] = st[-1]["from"]
+    elif "threshold_db" in quiet:
+        above = bands.level(ABOVE_SUB, ms - 20, ms)
+        out["state"] = "sound" if above >= quiet["threshold_db"] else "low"
+    else:
+        out["state"] = "sound"
+    return out
+
+
+def loudness_summary(lines):
+    """Integrated loudness, loudness range, sample and true peak from the end of ebur128's output, each None when it
+    does not print one."""
+    text = "\n".join(lines)
+    out = {}
+    for key, pat in (
+        ("integrated_lufs", r"I:\s+(-?[0-9.]+) LUFS"),
+        ("range_lu", r"LRA:\s+(-?[0-9.]+) LU\n"),
+        ("sample_peak_dbfs", r"Sample peak:\s*\n\s*Peak:\s+(-?[0-9.]+|-inf)"),
+        ("true_peak_dbtp", r"True peak:\s*\n\s*Peak:\s+(-?[0-9.]+|-inf)"),
+    ):
+        found = re.findall(pat, text)
+        out[key] = (None if found[-1] == "-inf" else float(found[-1])) if found else None
+    return out
+
+
+BAND_PEAKS = 3  # the summary names each band's loudest moments, this many
+BAND_PEAK_GAP_S = 0.5  # ... this far apart
+
+
+def band_peaks(bands, speech):
+    """Each band's BAND_PEAKS loudest 10 ms steps, BAND_PEAK_GAP_S apart: [t, dB, under a word]."""
+    out = {}
+    gap = round(BAND_PEAK_GAP_S * 100)
+    for b in ("sub", "low", "mid", "high", "side"):
+        if not bands.has(b):
+            continue
+        L = bands.levels(b)
+        picked = []
+        for k in sorted(range(len(L)), key=lambda k: -L[k]):
+            if all(abs(k - j) >= gap for j in picked):
+                picked.append(k)
+            if len(picked) == BAND_PEAKS:
+                break
+        out[b] = [
+            [round(k * ONSET_BLOCK_S, 2), round(L[k], 1), speech(k * ONSET_BLOCK_S)]
+            for k in sorted(picked)
+            if L[k] > -120
+        ]
+    return out
 
 
 def measure_audio(video, words):
     end = track_end(video)
     times, db = rms_series(video, end)
     speech = speech_test(words)
-    events = sorted(cliffs(times, db, speech) + peaks(times, db, speech), key=lambda e: e["t"])
     samples = mono_16k(video, end)
+    events = peaks(times, db, speech)
     refine_onsets(events, samples)
-    return {
+    bands = band_power(video, end)
+    if bands:
+        events += band_events(bands, speech)
+    events.sort(key=lambda e: e["t"])
+    mom, summary = momentary_loudness(video, end)
+    quiet = quiet_stretches(bands, words) if bands else {"why": "the track did not decode in bands", "stretches": []}
+    out = {
         "rms_100ms": {"t": times, "db": db},
         "silences": silences(times, db),
         "events": events,
         "energy_segments": energy_segments(times, db),
-        "loudness_peaks_momentary": momentary_peaks(momentary_loudness(video, end)),
+        "loudness_peaks_momentary": momentary_peaks(mom),
+        "loudness": loudness_summary(summary),
         "rms_db_per_0_5s": half_second_levels(times, db),
         "facts": loudness_facts(times, db, speech, events),
-        "under_voice": under_voice(samples, words),
+        "quiet": quiet,
+        "under_voice": under_voice(samples, words, quiet.get("stretches") or []),
     }
+    if bands:
+        full = bands.levels("full")
+        k = max(range(len(full)), key=full.__getitem__, default=None)
+        if k is not None:
+            out["loudness"]["loudest_10ms"] = [
+                round(k * ONSET_BLOCK_S, 2),
+                round(full[k], 1),
+                {b: round(bands.level(b, k * 10, k * 10 + 10), 1) for b in ("sub", "low", "mid", "high")},
+                loudest_period(samples, k * ONSET_BLOCK_S),
+            ]
+        out["bands_in_quiet"] = bands_over(bands, quiet.get("stretches") or [])
+        out["mono"] = not bands.has("side")
+        out["side_under_mix_db"] = (
+            None if out["mono"] else round(bands.level("full", 0, bands.ms) - bands.level("side", 0, bands.ms), 1)
+        )
+        out["band_peaks"] = band_peaks(bands, speech)
+        out["pulse"] = pulse(bands)
+        out["end"] = ending(bands, quiet, events)
+    return out
+
+
+LOUDEST_FRAMES = 3  # the loudest moment's period: the 40 ms pitch frames (every 20 ms) that overlap its 10 ms
+
+
+def loudest_period(samples, t):
+    """The period of the pitch frames (sound.pitch_frames: 40 ms, every 20 ms) that overlap the 10 ms from t, as
+    [Hz, normalized autocorrelation] of the frame that holds one most strongly, or None when none holds one."""
+    from .sound import Track, pitch_frames  # sound reads this module's measures; this is the one way back
+
+    if samples is None:
+        return None
+    a = max(0, round((t - 0.1) * SR) // 2 * 2)
+    seg = samples[a : a + round(0.24 * SR)]
+    best = None
+    for ft, hz, r in pitch_frames(Track(seg)):
+        start = a / SR + ft
+        if hz and start < t + ONSET_BLOCK_S and start + 0.04 > t and (best is None or r > best[1]):
+            best = [round(hz), round(r, 2)]
+    return best
+
+
+def bands_over(bands, spans):
+    """Each band's level over these stretches together (their power, averaged over their time), or None."""
+    if not spans:
+        return None
+    t = sum(round(s["to"] * 1000) - round(s["from"] * 1000) for s in spans)
+    out = {}
+    for b in ("full", "sub", "low", "mid", "high", "side"):
+        p = sum(
+            bands.power((b,), round(s["from"] * 1000), round(s["to"] * 1000))
+            * (round(s["to"] * 1000) - round(s["from"] * 1000))
+            for s in spans
+        )
+        out[b] = round(db_of(p / t), 1) if t else None
+    return out
 
 
 BED_SILENT_DB = 25  # a pause this far below the speech level (or below -55 dBFS) is near silence
 BED_UP_DB = 20  # a pause within this of the speech level (and above -50 dBFS) is a sound that continues
 BED_SILENT_FLOOR_DB = -55  # a pause floor this low is near silence whatever the speech level
 BED_UP_FLOOR_DB = -50  # a pause floor must be above this to count as a sound that continues
-PAUSE_EDGE_S = 0.03  # a pause is measured this far in from each word edge (a word's own tail and onset)
-PAUSE_MIN_S = 0.12  # pauses shorter than this (after the edges) are not measured
+BED_BLOCK_S = 0.02  # a pause's floor is its quietest 20 ms block
 
 
-def under_voice(samples, words):
-    """Is there continuous sound (music or ambience) under the voice? Measured in the pauses between
-    words: with nothing under the voice the level falls to near silence there; a bed keeps it up.
-    A music bed is usually mixed 10-20 dB under the voice; a clean recording's pauses fall 30 dB or
-    more. Per pause: the quietest 20 ms inside it (0.03 s in from each word edge), against the median
-    20 ms level inside words. The tool cannot tell music from room sound or ambience. `samples` is the
-    track as 16 kHz mono (mono_16k)."""
+def under_voice(samples, words, stretches):
+    """Is there continuous sound (music or ambience) under the voice? Measured in the quiet stretches
+    (quiet_stretches: where the level says the voice pauses, whatever the transcriber's word times say): with
+    nothing under the voice the level falls to near silence there; a bed keeps it up. A music bed is usually
+    mixed 10-20 dB under the voice; a clean recording's pauses fall 30 dB or more. Per pause: the quietest 20 ms
+    block wholly inside it, against the median 20 ms level inside words. The tool cannot tell music from room sound
+    or ambience. `samples` is the track as 16 kHz mono (mono_16k)."""
     if not words:
         return {"verdict": "no transcript", "pauses": []}
     if samples is None:
         return {"verdict": "no audio decoded", "pauses": []}
-    return pause_verdict(block_levels(samples, 320), words)
+    return pause_verdict(block_levels(samples, 320), words, [(st["from"], st["to"]) for st in stretches])
 
 
 def block_of(db, t, step=0.02):
@@ -347,24 +857,15 @@ def block_of(db, t, step=0.02):
     return max(0, min(len(db), int(round(t / step))))
 
 
+def blocks_inside(db, a, b, step=0.02):
+    """The levels of the blocks of `db` (blocks of `step` seconds) that lie wholly inside a..b."""
+    return db[max(0, math.ceil(a / step - 1e-9)) : max(0, min(len(db), math.floor(b / step + 1e-9)))]
+
+
 def speech_level(db, words):
     """The median 20 ms level inside the words (20 ms levels `db`), or None when no block lies inside one."""
     inw = [db[k] for w in words for k in range(block_of(db, w["start"]), block_of(db, w["end"]))]
     return statistics.median(inw) if inw else None
-
-
-def pause_spans(words, dur):
-    """The pauses between words (and before the first and after the last, in a track of `dur` seconds) that
-    are measured: each gap 0.03 s in from the word edges on either side, kept when 0.12 s or more remain."""
-    spans = [(-1.0, 0.0)] + sorted((w["start"], w["end"]) for w in words) + [(dur, dur + 1)]
-    out = []
-    end_so_far = 0.0
-    for (_, a1), (b0, _) in zip(spans, spans[1:]):
-        end_so_far = max(end_so_far, a1)
-        g0, g1 = end_so_far + PAUSE_EDGE_S, b0 - PAUSE_EDGE_S
-        if g1 - g0 >= PAUSE_MIN_S:
-            out.append((g0, g1))
-    return out
 
 
 def bed_kind(floor, sp):
@@ -377,15 +878,14 @@ def bed_kind(floor, sp):
     return "between"
 
 
-def pause_verdict(db, words):
+def pause_verdict(db, words, spans):
     """under_voice on 20 ms levels `db`: each pause's floor against the median level inside words."""
-    dur = len(db) * 0.02
     sp = speech_level(db, words)
     if sp is None:
         return {"verdict": "no audio under the words", "pauses": []}
     pauses = []
-    for g0, g1 in pause_spans(words, dur):
-        v = db[block_of(db, g0) : block_of(db, g1)]
+    for g0, g1 in spans:
+        v = blocks_inside(db, g0, g1)
         if v:
             fl = min(v)
             pauses.append([round(g0, 2), round(g1, 2), round(fl, 1), bed_kind(fl, sp)])
@@ -462,29 +962,56 @@ RISES = ("peak", "cliff_rise")
 
 
 def onsets(events):
-    """The events with a refined onset, one per moment: a peak and the rise into it (or two loud runs)
-    refine to onsets a block or so apart, and an onset within 30 ms of the one before is the same one."""
+    """The events with an onset, one per moment: a peak and the rise into it, or bands rising together, come a block
+    or so apart, and an onset within 30 ms of the one before, of the same way (a peak or a rise; a drop), is the
+    same one (its climb runs to the later end). A rise's `until_t` is where its climb ends (its loudest 10 ms)."""
     out = []
-    for e in sorted((e for e in events if e.get("onset_t") is not None), key=lambda e: e["onset_t"]):
-        if not out or e["onset_t"] - out[-1]["onset_t"] > ONSET_SAME_S + 1e-9:
-            out.append(e)
-    return out
+    for way in (RISES, ("cliff_drop",)):
+        last = None
+        for e in sorted((e for e in events if e.get("onset_t") is not None and e["type"] in way), key=onset_key):
+            if last is not None and e["onset_t"] - last["onset_t"] <= ONSET_SAME_S + 1e-9:
+                if e.get("until_t"):
+                    last["until_t"] = max(until(last), e["until_t"])
+                continue
+            last = dict(e)
+            out.append(last)
+    return sorted(out, key=onset_key)
+
+
+def onset_key(e):
+    return e["onset_t"]
+
+
+def until(e):
+    """Where a rise's climb ends (its `until_t`), or the event's onset when it has none."""
+    return max(e["onset_t"], e.get("until_t") or e["onset_t"])
 
 
 def sound_at(changes, events, tol):
-    """For each picture change ({"id", "kind", "span": [first, last]}): the sound events whose onset
-    falls within `tol` of its span (`on`), and when none does, the nearest one within NEAREST_S.
-    dt = onset minus the change's first frame. Measured times only: it does not say what the sound is."""
+    """For each picture change ({"id", "kind", "span": [first, last]}): the sound events whose onset falls within
+    `tol` of its span (`on`); the rises that start before it and are still climbing within `tol` of it (`inside`: a
+    cut in the middle of a swell); and when nothing is on it, the nearest event within NEAREST_S. dt = onset minus
+    the change's first frame. Measured times only: it does not say what the sound is."""
     ons = onsets(events)
     out = []
     for c in changes:
         a, b = c["span"]
         gap = [max(a - e["onset_t"], 0.0, e["onset_t"] - b) for e in ons]
-        recs = [{"type": e["type"], "t": e["onset_t"], "dt": round(e["onset_t"] - a, 2), "db": e["db"]} for e in ons]
+        recs = [
+            {"type": e["type"], "t": e["onset_t"], "dt": round(e["onset_t"] - a, 2), "db": e["db"]}
+            | ({"until": until(e)} if e["type"] == "cliff_rise" and until(e) > e["onset_t"] else {})
+            | ({"bands": e["bands"]} if e.get("bands") else {})
+            for e in ons
+        ]
         on = [r for r, g in zip(recs, gap) if g <= tol + 1e-9]
+        inside = [
+            r
+            for r, g, e in zip(recs, gap, ons)
+            if g > tol + 1e-9 and e["type"] == "cliff_rise" and e["onset_t"] < a and until(e) >= a - tol - 1e-9
+        ]
         near = min(range(len(ons)), key=lambda k: gap[k], default=None)
         nearest = recs[near] if not on and near is not None and gap[near] <= NEAREST_S else None
-        out.append({**c, "on": on, "nearest": nearest})
+        out.append({**c, "on": on, "inside": inside, "nearest": nearest})
     return out
 
 
