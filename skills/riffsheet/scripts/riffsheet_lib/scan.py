@@ -20,7 +20,7 @@ from .audio import (
 )
 from .camera import HOLD_S, MOVE_MIN, SHAKE, TURN, camera_words, measure_camera
 from .capabilities import STAGE_RECORDS, stage_lines, stages_of, untested_lines
-from .constants import LONG_VIDEO_S, REGION_SETTLE_MIN, STEP_X
+from .constants import LONG_VIDEO_S, REGION_SETTLE_MIN, STEP_X, STILL_LOCKED
 from .coverage import scan_items
 from .elements import element_candidates, element_line, element_record, find_panes
 from .framing import LINE_MARGIN, LINE_MIN, PLACE_ROWS, framing_words
@@ -167,11 +167,10 @@ def flash_words(e, box):
 def jump_words(e):
     """How a jump cut inside one framing is described in the summary."""
     b = ",".join(f"{x:.2f}" for x in e["box"])
-    alone = "; " + one_frame_words(e) if e.get("one_frame") else ""
+    alone = "; " + one_frame_words(e) + ";" if e.get("one_frame") else ","
     return (
-        f"jump cut (only box {b} changed, {e['changed_fraction']:.2f} of the frame{alone}; the rest of the picture "
-        f"{e['rest_still']:.2f} still; its colors {e['jump_cut']['same_colors']:.2f} alike: the same scene rearranged, "
-        f"check on events.jpg)"
+        f"jump cut (only box {b} changed, {e['changed_fraction']:.2f} of the frame{alone} its colors "
+        f"{e['jump_cut']['same_colors']:.2f} alike: the same scene rearranged, check on events.jpg)"
     )
 
 
@@ -182,7 +181,7 @@ def one_frame_words(e):
     x = f"at least {of['x']:g}x its change" if of["x"] is not None else "with no change"
     return (
         f"in that frame alone {of['share']:.2f} of the frame (box {b}), {x} into each of the {STEP_SIDE} frames before "
-        f"and after it"
+        f"and after it; the rest of the picture {e['rest_still']:.2f} still"
     )
 
 
@@ -579,10 +578,12 @@ def summary_text(ix, out):
         "mix of the two; or at a jump cut: in one frame a tenth of the picture or more changes while the rest "
         "holds, and its colors stay alike. A flash or dip after which the same framing comes back starts none: it "
         "is listed with the changes below). Found where the whole picture's change spikes in one frame [spike], by "
-        "scene detection [scdet], or where a region changes in that frame alone [step]: at least half of its cells "
-        f"change {STEP_X:g}x as much as into each of the {STEP_SIDE} frames before and after (two, so a frame shown "
-        "twice does not make motion look like a jump), and the region, a tenth of the frame or more, is a "
-        "whole-picture change or a jump cut. A gradual change named a cut happens at the frame inside it whose "
+        "scene detection [scdet], or where a region changes in that frame alone [step]: at least half of the cells "
+        f"that change in that frame change {STEP_X:g}x as much as into each of the {STEP_SIDE} frames before and after "
+        "(two, so a frame shown "
+        f"twice does not make motion look like a jump), the region is a local change of a tenth of the frame or more "
+        f"and the rest of the picture holds ({STILL_LOCKED:.2f} of it or more pixel-still, as a locked camera reads), "
+        "then tested as a jump cut. A gradual change named a cut happens at the frame inside it whose "
         f"whole-picture change is {STEP_X:g}x the largest into the {STEP_SIDE} frames before and after it, the switch "
         "(a cut hidden in a whip pan's blur); with none, or more than one, no switch frame is measured. "
         "still = share of the picture whose pixels hold through the shot, and "
@@ -644,8 +645,6 @@ def summary_text(ix, out):
                     else gradual_words(e)
                 )
                 how = f"  in by {came} [{'+'.join(e['found_by'])}]"
-                if e.get("one_frame") and not e.get("jump_cut"):
-                    how += "; " + one_frame_words(e) + " (measured)"
                 for r in e.get("flat_frames", []):
                     how += "; " + flat_line(r) + " (measured)"
                 for r in e.get("between", []):
@@ -662,6 +661,12 @@ def summary_text(ix, out):
                     )
                 if e.get("framing"):
                     how += "; " + framing_line(e["framing"])
+                    unswitched = e["onset"] == "gradual" and "switch" in e and not e["switch"]
+                    if unswitched and e["framing"].get("same_framing"):
+                        how += (
+                            "; no frame switches and the framing after is the same: a fast push, pull or pan reads "
+                            "so too, check on `frames` whether it is a cut"
+                        )
         inner = ""
         if sh["inner_events"]:
             inner = "  inner: " + ", ".join(
@@ -695,6 +700,8 @@ def summary_text(ix, out):
         if e["kind"] in FLASHES:
             bs, what = flash_words(e, bs)
         flag = "  POSSIBLE JUMP CUT, check on jumps.jpg" if e.get("possible_jump_cut") else ""
+        if e.get("one_frame"):
+            flag += f"  [step] {one_frame_words(e)}"
         L.append(f"  {e['id']} {fmt_t(e['t'])} s {e['kind']:<5} {bs}  ({what}){flag}")
         L += [f"      {between_line(r)} (measured)" for r in e.get("between", [])]
     if any(e.get("possible_jump_cut") for e in other):

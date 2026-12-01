@@ -1165,7 +1165,10 @@ class CutsFoundWhereTheyHappen(unittest.TestCase):
     shot is found by the region that changes in that frame alone, while a hand moves fast and a toy steps at half the
     frame rate (the whole picture's change does not stand out then: ee61bc7 found none of the three); a cut hidden
     inside a whip pan's blur is placed at the frame where the picture switches; a hand, a toy stepping at half the
-    frame rate, a slow push and a drawn figure that jumps over a picture shaking in the hand are not cuts."""
+    frame rate, a slow push and a step inside a whip pan's blur are not cuts. The region finds only jump cuts inside
+    one framing: a dimmed screen lit up in one frame as a sheet slides away, and a caption block that changes in one
+    frame over a picture shaking in the hand, are no cut; a jump cut in a shot held in the hand is found by the whole
+    picture's spike, as before."""
 
     @classmethod
     def setUpClass(cls):
@@ -1223,18 +1226,68 @@ class CutsFoundWhereTheyHappen(unittest.TestCase):
             "-map", "[v]", "-frames:v", "120", "-c:v", "libx264", "-crf", "18", cls.toy,
         )  # fmt: skip
         # 3 s of a soft texture shaking as a camera held in the hand does (up to 9 px a frame), with the drawn person
-        # laid over it, still, jumping at frame 30 (+12,+6 px) and frame 60 (-14,-4 px)
-        cls.shaky = os.path.join(work, "figure over a shaking picture.mp4")
+        # laid over it; at frame 30 (+12,+6 px) and frame 60 (-14,-4 px) the person jumps and the picture behind with
+        # it (+20,-12 px, then -36,+18 px): two jump cuts in a shot held in the hand
+        cls.shaky = os.path.join(work, "jump cuts held in the hand.mp4")
         tex = "life=s=500x800:r=30:ratio=0.3:life_color=#C8CCD0:death_color=#A8ACB4:mold=0:seed=4,gblur=sigma=4"
         ff(
             "-f", "lavfi", "-i", held(tex, 90),
             "-f", "lavfi", "-i", f"color=c=0x00FF00:s=260x380:r={FPS}:d=3,{boxes(PERSON + ARMS_DOWN)},"
             "colorkey=0x00FF00:0.05:0",
             "-filter_complex",
-            f"[0:v]crop={W}:{H}:'60+5*sin(n*1.7)+4*sin(n*2.9)':'60+5*sin(n*1.3)+4*sin(n*3.1)'[b];"
+            f"[0:v]crop={W}:{H}:'60+5*sin(n*1.7)+4*sin(n*2.9)+if(gte(n,30),20,0)+if(gte(n,60),-36,0)':"
+            "'60+5*sin(n*1.3)+4*sin(n*3.1)+if(gte(n,30),-12,0)+if(gte(n,60),18,0)'[b];"
             "[b][1:v]overlay=x='50+if(gte(t,0.99),12,0)+if(gte(t,1.99),-14,0)':"
             "y='150+if(gte(t,0.99),6,0)+if(gte(t,1.99),-4,0)',format=yuv420p[v]",
             "-map", "[v]", "-frames:v", "90", "-c:v", "libx264", "-crf", "18", cls.shaky,
+        )  # fmt: skip
+        # 3 s of a sharp texture shaking the same way, under a caption block of five white lines (a word or two each)
+        # that changes to five others at frame 45 (1.500 s)
+        cls.caption = os.path.join(work, "caption block over a shaking picture.mp4")
+        font = riffsheet_lib.sheets.font_path()
+        fo = f"fontfile={riffsheet_lib.media.fq(font)}:" if font else ""
+        cap = ",".join(
+            f"drawtext={fo}text={w}:fontsize=40:fontcolor=white:borderw=3:bordercolor=black:x=(w-tw)/2:"
+            f"y={170 + 50 * k}:enable='{when}'"
+            for words, when in ((("SO", "WAIT FOR", "IT", "RIGHT", "HERE"), "lt(n,45)"),
+                                (("THEN", "SHE", "TURNED", "AND", "LEFT US"), "gte(n,45)"))
+            for k, w in enumerate(words)
+        )  # fmt: skip
+        sharp = "life=s=500x800:r=30:ratio=0.3:life_color=#D8DCE0:death_color=#404850:mold=0:seed=4,gblur=sigma=1.5"
+        ff(
+            "-f", "lavfi", "-i", held(sharp, 90),
+            "-filter_complex",
+            f"[0:v]crop={W}:{H}:'60+5*sin(n*1.7)+4*sin(n*2.9)':'60+5*sin(n*1.3)+4*sin(n*3.1)',{cap},format=yuv420p[v]",
+            "-map", "[v]", "-frames:v", "90", "-c:v", "libx264", "-crf", "18", cls.caption,
+        )  # fmt: skip
+        # 4 s of a screen recording: a list under a 55% black scrim with a bottom sheet over it (320 px); at frame 45
+        # (1.500 s) the scrim goes in one frame and the sheet slides down out of the picture, 80 px a frame
+        ui = boxes([(0, 0, W, 50, "0x1A3020"), (20, 70, 200, 24, "0xE0E0E0"), (20, 110, 320, 30, "0x305040"),
+                    (20, 160, 150, 16, "0x40C080"), (200, 160, 140, 16, "0x40C080")]
+                   + [(20, 200 + 36 * k, 320 - 40 * (k % 3), 18, "0x8AA090") for k in range(10)])  # fmt: skip
+        sheet = boxes([(0, 0, W, 300, "0x202224"), (20, 20, 200, 20, "0xF0F0F0"), (20, 260, 320, 30, "0x30C0A0")]
+                      + [(20, 60 + 40 * k, 320, 24, "0x404448") for k in range(5)])  # fmt: skip
+        cls.dismiss = os.path.join(work, "sheet dismissed.mp4")
+        ff(
+            "-f", "lavfi", "-i", f"color=c=0x0E1A12:s={W}x{H}:r={FPS}:d=4,{ui}",
+            "-f", "lavfi", "-i", f"color=c=0x202224:s={W}x320:r={FPS}:d=4,{sheet}",
+            "-filter_complex",
+            f"[0:v]drawbox=x=0:y=0:w={W}:h={H}:color=black@0.55:t=fill:enable='lt(n,45)'[a];"
+            f"[a][1:v]overlay=x=0:y='if(lt(n,45),{H - 320},{H - 320}+80*(n-44))',format=yuv420p[v]",
+            "-map", "[v]", "-frames:v", "120", "-c:v", "libx264", "-crf", "18", cls.dismiss,
+        )  # fmt: skip
+        # the whip pan of above at 60 frames a second: the room panned faster and faster from frame 68, a hard switch
+        # at frame 80 (1.333 s) to the hall
+        cls.whip60 = os.path.join(work, "whip pan at 60.mp4")
+        ff(
+            "-f", "lavfi", "-i", held(f"color=c=0xA8AC98:s=1300x{H}:r=60:d=4,{room}", 240).replace(f"/{FPS}/", "/60/"),
+            "-f", "lavfi", "-i", held(f"color=c=0x8890A0:s=1300x{H}:r=60:d=4,{hall}", 240).replace(f"/{FPS}/", "/60/"),
+            "-filter_complex",
+            f"[0:v]crop={W}:{H}:'if(lt(n,68),0,4*(n-68)*(n-68))':0,trim=end_frame=80,tmix=frames=3,"
+            "setpts=PTS-STARTPTS[a];"
+            f"[1:v]crop={W}:{H}:'if(lt(n,12),800-4*(12-n)*(12-n),800)':0,trim=end_frame=103,tmix=frames=3,"
+            "trim=start_frame=3,setpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=1:a=0,format=yuv420p[v]",
+            "-map", "[v]", "-c:v", "libx264", "-crf", "18", cls.whip60,
         )  # fmt: skip
         # 3 s of a still test pattern pushed in slowly (the zoom grows 0.004 a frame)
         cls.push = os.path.join(work, "slow push.mp4")
@@ -1311,6 +1364,11 @@ class CutsFoundWhereTheyHappen(unittest.TestCase):
         summary = read(os.path.join(d, "summary.txt"))
         a, b = e["span"]
         self.assertIn(f"in by cut at 1.333 s #40 inside a gradual change {a:.3f}–{b:.3f} s", summary)
+        # its ledger item names the switch; its time stays the change's, which a segment boundary at either end meets
+        with open(os.path.join(d, "ledger.json"), encoding="utf-8") as f:
+            (item,) = [it for it in json.load(f) if it["id"] == "cut:1"]
+        self.assertEqual(item["time"], [a, b])
+        self.assertIn("cut into S2 at 1.333 s #40, inside a gradual change", item["summary"])
         # the change's own frames before the switch are measured by neither shot's camera
         spans, _ = riffsheet_lib.camera.shot_spans(ix["events"], ix["shots"])
         self.assertEqual(spans, [(0, s - 1), (t + 1, ix["shots"][1]["frames"][1])])
@@ -1320,12 +1378,68 @@ class CutsFoundWhereTheyHappen(unittest.TestCase):
         toy = index(self.scan_of(self.toy))
         self.assertEqual([e for e in toy["events"] if e["kind"] == "cut"], [])
         self.assertEqual(len(toy["shots"]), 1)
-        # a figure laid over a picture shaking in the hand jumps in one frame alone, but the framing does not hold: it
-        # is no jump cut inside one framing, whatever its colors
-        shaky = index(self.scan_of(self.shaky))
-        self.assertEqual([e for e in shaky["events"] if e["kind"] == "cut"], [])
+        # inside the whip pan's blur at 60 frames a second a part of the picture steps in one frame where an edge
+        # crosses it, but most of what changes in that frame is the pan: no step counts, and the switch is the one cut
+        whip = index(self.scan_of(self.whip60))
+        self.assertEqual([(e["frame"], e["kind"]) for e in whip["events"]], [(80, "cut")])
+        self.assertEqual(self.steps(self.whip60), [])
+        self.assertTrue(all(68 <= f < 80 for f, _ in self.steps(self.whip60, STEP_MOST=0.1)))
+        self.assertNotEqual(self.steps(self.whip60, STEP_MOST=0.1), [])
+
+    def test_jump_cuts_held_in_the_hand_are_found_as_before(self):
+        """The rest of the picture holding is the region finder's own rule: in a shot held in the hand the whole
+        picture's spike finds the two jump cuts, as at ee61bc7, and the region finder adds nothing there."""
+        ix = index(self.scan_of(self.shaky))
+        cuts = [(e["frame"], e["found_by"], "rest_still" in e) for e in ix["events"] if e.get("jump_cut")]
+        self.assertEqual(cuts, [(30, ["spike"], False), (60, ["spike"], False)])
+        self.assertEqual([sh["start"] for sh in ix["shots"]], [0.0, 1.0, 2.0])
         self.assertEqual(self.steps(self.shaky), [])
         self.assertEqual(self.steps(self.shaky, STILL_LOCKED=0.0), [(30, "local"), (60, "local")])
+
+    def test_a_caption_block_over_a_shaking_picture_is_no_cut(self):
+        """The caption block changes in one frame alone, all of it, as a person who jumps does, and its colors stay
+        alike; only the rest of the picture, which does not hold, keeps it from being taken for a jump cut."""
+        ix = index(self.scan_of(self.caption))
+        self.assertEqual([e for e in ix["events"] if e["kind"] == "cut"], [])
+        self.assertEqual(len(ix["shots"]), 1)
+        self.assertEqual(self.steps(self.caption), [])
+        info = riffsheet_lib.media.probe(self.caption)
+        M = riffsheet_lib.picture.measure_picture(self.caption, info, os.path.join(clips.WORK, "grid caption"))
+        base = riffsheet_lib.picture.Baseline(M["pts"], M["grid"], M["cols"] * M["rows"])
+        with mock.patch.object(riffsheet_lib.picture, "STILL_LOCKED", 0.0):
+            (e,) = riffsheet_lib.picture.step_events(M, info, base, set())
+        self.assertEqual((e["frame"], e["kind"]), (45, "local"))
+        self.assertLess(e["rest_still"], riffsheet_lib.constants.STILL_LOCKED)
+        riffsheet_lib.picture.jump_cuts(self.caption, info, [e], os.path.join(clips.WORK, "grid caption"))
+        self.assertEqual(e["kind"], "cut")  # its colors alone would make it one
+
+    def test_a_screen_lit_up_as_a_sheet_slides_away_is_no_cut(self):
+        """In the frame the scrim goes, most of the picture changes in that frame alone while the sheet starts to slide
+        away; the region finder reads only a local change, a jump cut's, and leaves a change of most of the picture to
+        the whole picture's finders, which find nothing here (as at ee61bc7)."""
+        self.assertEqual(index(self.scan_of(self.dismiss))["events"], [])
+        info = riffsheet_lib.media.probe(self.dismiss)
+        M = riffsheet_lib.picture.measure_picture(self.dismiss, info, os.path.join(clips.WORK, "grid dismiss"))
+        n = M["cols"] * M["rows"]
+        base = riffsheet_lib.picture.Baseline(M["pts"], M["grid"], n)
+        _, cells, region = riffsheet_lib.picture.step_region(M, base, 45)
+        kind, frac, _ = riffsheet_lib.picture.classify(
+            [k in region for k in range(n)], M["cols"], M["rows"], info["width"], info["height"]
+        )
+        self.assertEqual(kind, "cut")
+        self.assertGreaterEqual(len(cells & region), riffsheet_lib.picture.STEP_MOST * len(region))
+        self.assertEqual(self.steps(self.dismiss), [])
+        self.assertEqual(self.steps(self.dismiss, STILL_LOCKED=0.0), [])
+
+    def test_one_size_test_for_both_finders(self):
+        """A jump cut's candidate is a local change in one frame of a tenth of the frame or more, as its share is
+        written (jump_sized): the spike rule's and the region's alike."""
+        ev = {"kind": "local", "onset": "abrupt", "box": [0.2, 0.2, 0.6, 0.6], "changed_fraction": round(25 / 252, 2)}
+        self.assertTrue(riffsheet_lib.picture.jump_sized(ev))
+        for k, v in (("changed_fraction", 0.09), ("kind", "band"), ("onset", "gradual"), ("box", None)):
+            self.assertFalse(riffsheet_lib.picture.jump_sized({**ev, k: v}), k)
+        with mock.patch.object(riffsheet_lib.picture, "jump_sized", lambda ev: False):
+            self.assertEqual(self.steps(self.talk), [])
 
 
 class ColorAndFrames(unittest.TestCase):

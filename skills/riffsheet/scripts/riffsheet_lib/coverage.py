@@ -69,6 +69,8 @@ def scan_items(ix):
             sh = shot_at.get(e.get("frame"))
             into = f" into {sh['id']}" if sh else ""
             summary = ("jump cut" if e.get("jump_cut") else kind) + into
+            if e.get("switch"):  # picture.switch_frame: the frame inside the gradual change where the picture switches
+                summary += f" at {e['switch']['t']:.3f} s #{e['switch']['frame']}, inside a gradual change"
             if e.get("framing"):
                 summary += ", " + framing_words(e["framing"])
         values = framing_values(e.get("framing")) if kind not in FLASHES else None
