@@ -1682,6 +1682,23 @@ class Layers(unittest.TestCase):
         self.assertLess(ip["rows"], riffsheet_lib.framing.LINE_MIN, ch)
         self.assertIn("another picture", out)
 
+    def test_one_rule_for_the_same_framing_at_its_own_size(self):
+        # a person-sized box over the middle of C6 and C7, two other pictures under the same caption lines and mark: the
+        # whole picture's fit lands at its own size in place, on the drawn layers left in, and the parts in place decide
+        # (29ea55f to 1a80c97 read `same framing, same size` from the fit alone, no block named). They line up in enough
+        # rows of what is left, a known limit: the words name every band, each on a caption line or the mark, which is
+        # what tells the agent the reading is the drawn layers' (leave them out too)
+        r = cs("camera", self.d, "--from", "7.0", "--to", "8.0", "--leave-out", "0.1,0.2,0.9,0.8", "--name", "person")
+        ok(self, r)
+        with open(os.path.join(self.d, "look", "person.json"), encoding="utf-8") as f:
+            (ch,) = json.load(f)["changes"]
+        ip = ch["framing"].get("in_place")
+        self.assertIsNotNone(ip, ch)
+        self.assertIn(riffsheet_lib.framing.in_place_words(ip), ch["words"])
+        for b in ip["bands"]:
+            on = any(b[1] < (y + 60) / H + 0.01 and b[3] > y / H - 0.01 for y in LINES) or b[3] > MARK[1] / H
+            self.assertTrue(on, (b, ip["bands"]))
+
     @classmethod
     def band_run(cls):
         if "bands" not in FOLLOWUPS:
