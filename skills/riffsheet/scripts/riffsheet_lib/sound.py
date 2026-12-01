@@ -572,7 +572,9 @@ def quiet_lines(au, heard):
         f"{FLOOR_PCT}th percentile of its 10 ms levels without digital silence, than its "
         + ("speech level, the median inside the transcriber's words" if q.get("speech_from") == "words" else "median")
         + "; edges to 10 ms; level = the whole track's power over each; (in a word) = a transcriber's word spans it; "
-        "SOUND WINDOWS measures each as a `pause`, or `quiet` with no words)"
+        f"(no word) = a gap between the transcriber's words, {WORD_EDGE_S:g} s in from each and {WORD_GAP_MIN_S:g} s "
+        "or more, that holds no quiet stretch but whose 10 ms level falls under the threshold in it; SOUND WINDOWS "
+        "measures each as a `pause`, or `quiet` with no words)"
     )
     if "threshold_db" in q:
         L = [head + f": floor {q['floor_db']:.0f} dB, speech {q['speech_db']:.0f} dB, below {q['threshold_db']:.0f} dB"]
@@ -593,6 +595,7 @@ def quiet_lines(au, heard):
         + ", ".join(
             f"{x['from']:.2f}–{x['to']:.2f} s {x['level_db']:.0f} dB"
             + (" (in a word)" if heard and x["in_word"] else "")
+            + (" (no word)" if x.get("by") == "words" and "threshold_db" in q else "")
             for x in st
         )
     )

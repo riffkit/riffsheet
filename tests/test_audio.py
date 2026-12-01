@@ -184,6 +184,29 @@ class QuietStretches(unittest.TestCase):
         self.assertEqual([x["in_word"] for x in q["stretches"]], ["all", None])
         self.assertAlmostEqual(q["stretches"][0]["level_db"], -60.0, places=1)
 
+    def test_a_gap_between_words_with_a_breath_in_it(self):
+        """A gap between the transcriber's words whose level dips under the threshold but not for 0.1 s at once (a
+        breath fills most of it) is a pause by the words; a gap the level never dips in is not (words the recognizer
+        missed)."""
+
+        def track(dip):
+            lv = [-60.0] * 50 + [-20.0] * 250  # 0.5 s at the floor, then the voice
+            for k in range(100, 150):
+                lv[k] = -30.0  # a breath, above the threshold (-40 dB, midway between floor and voice) ...
+            if dip:
+                lv[100:106] = [-60.0] * 6  # ... after 60 ms at the floor
+            lv[250:260] = [-60.0] * 10  # a quiet stretch of 0.1 s
+            return bands_of({"full": lv, "mid": lv})
+
+        words = [{"start": 0.5, "end": 0.97, "word": "a"}, {"start": 1.53, "end": 2.47, "word": "b"}]
+        words += [{"start": 2.63, "end": 3.0, "word": "c"}]
+        q = audio.quiet_stretches(track(True), words)
+        self.assertEqual(q["threshold_db"], -40.0)
+        got = [(x["from"], x["to"], x.get("by")) for x in q["stretches"]]
+        self.assertEqual(got, [(0.0, 0.5, None), (1.0, 1.5, "words"), (2.5, 2.6, None)])
+        got = [(x["from"], x["to"]) for x in audio.quiet_stretches(track(False), words)["stretches"]]
+        self.assertEqual(got, [(0.0, 0.5), (2.5, 2.6)])
+
     def test_no_contrast_no_stretch(self):
         q = audio.quiet_stretches(self.track(floor=-23.0), [])
         self.assertEqual(q["stretches"], [])

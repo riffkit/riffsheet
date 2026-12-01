@@ -488,6 +488,9 @@ def quiet_stretches(bands, words):
     down); speech level: the median inside the transcriber's words, or with no words the median of all. When the two
     lie within QUIET_CONTRAST_DB, the voice's pauses do not show in the level: the stretches are then the gaps between
     the transcriber's words (word_gaps; `by` is "words"), or with no words only digital silence (`why` says so).
+    Otherwise a gap between the transcriber's words that holds no quiet stretch but whose 10 ms level falls under the
+    threshold in it is one too (its `by` is "words"): no word is found there and the voice stops, though not for
+    0.1 s at once (a breath).
     {"floor_db", "speech_db",
     "threshold_db", "stretches": [{"from", "to", "level_db" (the whole track's, over it), "in_word" (the transcriber's
     word that spans its middle, or None)}]}."""
@@ -550,7 +553,16 @@ def quiet_stretches(bands, words):
                 }
             )
         k = j
-    res["stretches"] = out
+    # a gap between the transcriber's words that holds no quiet stretch but whose level falls under the threshold in
+    # it: the recognizer finds no word there and the voice stops, though the level does not stay down for 0.1 s (a
+    # breath in the pause): that is a pause too. A gap the level never falls in may hold words the recognizer missed
+    for a, b in word_gaps(words, bands.ms / 1000) if thr is not None else ():
+        dips = lv[math.ceil(a * 100 - 1e-9) : math.floor(b * 100 + 1e-9)]
+        if dips and min(dips) < thr and not any(x["from"] < b and x["to"] > a for x in out):
+            ka, kb = round(a * 1000), round(b * 1000)
+            out.append({"from": round(a, 2), "to": round(b, 2), "level_db": round(bands.level("full", ka, kb), 1)})
+            out[-1].update(in_word=None, by="words")
+    res["stretches"] = sorted(out, key=lambda x: x["from"])
     return res
 
 
