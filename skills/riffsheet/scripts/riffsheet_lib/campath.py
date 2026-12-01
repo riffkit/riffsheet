@@ -11,7 +11,7 @@ import math
 from .camfit import block_sims, center
 
 CHANNELS = ("x", "y", "z")  # the frame's content across (a share of the width) and down (of the height), its size
-POINT_ITERS = 200  # a zoom's point is found to a millionth of the frame (point()) in at most this many rounds
+POINT_ITERS = 200  # a median of fixed points (median()) is found to a millionth of the frame in at most these rounds
 SMOOTH_S = 0.25  # the path is smoothed over this long to find where it turns back and to tell shake from moves
 EDGE = 0.5  # a change of the scale's log by z moves the frame's edges by z / 2 of the frame: the size's step is
 # weighed against the place's by it where the two are taken together
@@ -85,16 +85,14 @@ def steps(path, aspect):
     return out
 
 
-def point(st, aspect, least, scale):
-    """The point a zoom grows about: the median, in the plane, of its steps' own fixed points (where each step's scale
-    and turn leave the content still, -t / (a - 1); Weiszfeld's iteration), each weighed by how much the step changes
-    the scale (|ln |a||): where the zoom grows from, which a turn says nothing about (a step that only turns weighs
-    nothing, and a fit's turn is often not on the frames), while a turn about the zoom's own point keeps it. Said only
-    where the zoom's own scale (`scale`, its change over the zoom) tells it from the frame's center, moving the content
-    there at least `least` (along an axis, a share of the frame) apart from the center's ((scale - 1) times how far it
-    lies from the center), and inside the frame, where content can hold still while the picture grows (a pan made
-    during a zoom is not told apart from a point far away); else None: the zoom is measured at the center, as a turn
-    with no zoom is. In units of the frame's height from its center, as steps() gives them."""
+def median(st):
+    """Where most of a zoom's steps hold the content still: the median, in the plane, of the steps' own fixed points
+    (where each step's scale and turn leave the content still, -t / (a - 1); Weiszfeld's iteration), each weighed by
+    how much the step changes the scale (|ln |a||): a step that only turns weighs nothing (a fit's turn is often not
+    on the frames), while a turn about the zoom's own point keeps it. It holds against up to half of the weight, so it
+    finds the steps a pan goes on in; one step's own point is as uncertain as the fit over a few thousandths of scale,
+    so the point is then taken over stretches (still()). None when no step changes the scale. In units of the frame's
+    height from its center, as steps() gives them."""
     f = [(-t / (a - 1), abs(math.log(abs(a)))) for a, t in st if abs(a) != 1]
     W = sum(w for _, w in f)
     if W <= 0:
@@ -109,10 +107,24 @@ def point(st, aspect, least, scale):
         c, before = num / den, c
         if abs(c - before) < 1e-6:
             break
-    d = (scale - 1) * c
-    if abs(d.real) / aspect < least and abs(d.imag) < least:
-        return None
-    return c if abs(c.real) <= aspect / 2 and abs(c.imag) <= 0.5 else None
+    return c
+
+
+def still(st, ms, least):
+    """Where the content holds still over the stretches of consecutive steps `ms` (path indices into st), each taken end
+    to end (the content at a point that holds over every step holds over the stretch, whose fixed point is as certain as
+    its whole change of scale): their fixed points averaged, each weighed by its change of the scale's log squared. A
+    stretch counts where it holds `least` steps or more (a shorter one is not told from its shake) and its change of
+    scale moves the content more than its turn (else its fixed point is where it turns about). None when none counts."""
+    num, den, A, T, n0 = 0j, 0.0, 1, 0, 0
+    for n, m in enumerate(ms):
+        A, T = st[m][0] * A, st[m][0] * T + st[m][1]
+        if n + 1 == len(ms) or ms[n + 1] != m + 1:  # the stretch ends
+            w = math.log(abs(A)) ** 2
+            if n + 1 - n0 >= least and w > cmath.phase(A) ** 2:
+                num, den = num + w * -T / (A - 1), den + w
+            A, T, n0 = 1, 0, n + 1
+    return num / den if den > 0 else None
 
 
 def moved(st, i, j, c):
@@ -179,29 +191,25 @@ def picture_checks(F, a, path, known, aspect, dt, mask=None):
     is later. Each cell of frame k (cell_points) with detail and no part left out is compared, at the first frame
     the path has moved that cell itself SEPARATE_PX (a cell near the point the path turns or grows about moves less
     than the corners), or else at the frame the path moves it farthest up to CELL_WITHIN_S after k (and at least to
-    j), with that frame where it was
-    (here) and where the path moved it (there): it holds still when it matches as well as CELL_MATCH here and
-    CELL_BETTER better than there, moves with the fit the other way round, and does neither when it matches as well
-    as CELL_MATCH in neither place. Returns (k, j, cells with detail, held, with the fit, neither) per check, path
-    indices and sets of cells."""
+    j), with that frame where it was (here) and where the path moved it (there): it holds still when it matches as well
+    as CELL_MATCH here and CELL_BETTER better than there, moves with the fit the other way round, and does neither when
+    it matches as well as CELL_MATCH in neither place. Returns (k, j, cells with detail, held, with the fit, neither)
+    per check, path indices and sets of cells."""
     W0, H0 = F.msizes[0]
     anchor = center(F.msizes[0])
     still = (1.0, 0.0) + anchor
     every = max(1, int(round(CHECK_EVERY_S / dt)))
     within = int(round(CELL_WITHIN_S / dt))
     half = CELL_PX / 2 - 0.5
+
+    def apart(k, m):  # the path moves the frame's corners SEPARATE_PX pixels from frame k to frame m
+        return _reach(relative(path[k], path[m], aspect), aspect) * H0 >= SEPARATE_PX
+
     out = []
     for r0, r1 in runs_of(known):
         k = r0
         while k < r1:
-            j = next(
-                (
-                    m
-                    for m in range(k + 1, r1 + 1)
-                    if _reach(relative(path[k], path[m], aspect), aspect) * H0 >= SEPARATE_PX
-                ),
-                None,
-            )
+            j = next((m for m in range(k + 1, r1 + 1) if apart(k, m)), None)
             if j is None:
                 break
             img_k = F.motion[0][a + k]

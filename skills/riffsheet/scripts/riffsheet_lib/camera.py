@@ -37,14 +37,15 @@ from .campath import (
     SMOOTH_S,
     channels,
     compose,
+    median,
     moved,
     picture,
     picture_checks,
     picture_values,
     picture_words,
-    point,
     runs_of,
     steps,
+    still,
 )
 from .camshake import shake_of
 from .framing import _or, framing, shift_values, zoom_values
@@ -330,50 +331,57 @@ def place(path, st, known, zooms, points, k, hold, aspect, runs=None):
     return ch, out
 
 
+def mostly(v, i, j, o0, o1):
+    """Whether the piece of the values v from i to j makes more than half of its change from o0 to o1."""
+    lo, hi = max(i, o0), min(j, o1)
+    return hi > lo and 2 * abs(v[hi] - v[lo]) > abs(v[j] - v[i])
+
+
 def measure(path, known, dt, aspect):
     """What the path's moves are measured on: the size channel cut into zoom pieces (one_way()), each with the point it
-    grows about (campath.point(): the median of its steps' fixed points), and the place channels and their pieces at
-    those points (place()). A pan during part of a zoom gives the steps it covers fixed points of their own, and the
-    median breaks down at half the zoom's weight: where the zoom read at the median holds two pieces or more of one axis
-    (pans the other way around a pan taken into the point), or leaves MOVE_MIN or more of its own steps outside its
-    pieces, the medians of its steps' groups are tried (the steps inside each piece over it, and those in none), each
-    said only as campath.point() says it, and one is taken when the zoom read at it holds one piece at most of each axis
-    and its stretch of measured steps leaves less outside its pieces, or as much in fewer pieces. Returns (channels,
-    place pieces, zoom pieces as (first, last) path indices, their points)."""
+    grows about, and the place channels and their pieces at those points (place()). A zoom grows about the point its
+    own steps hold still, those no pan goes on in: a place piece that makes more than half of its change while the zoom
+    goes on (mostly(), as moves() joins pieces). The pans are found where the median of the zoom's steps' fixed points
+    (campath.median()) says the content holds, the zoom read there wherever it lies; where that reading holds two pans
+    or more of one axis, the median broke down (a pan's steps outweighed the zoom's own, which drift before and after
+    it), and of those pieces' own stretches (campath.still()) the one whose reading holds fewer pans of one axis is the
+    zoom's. With a pan, the zoom's own stretches (its measured steps outside its pans and half a smoothing window from
+    them, where the cutting does not tell) give the point (campath.still()); else the median does. The point is
+    said only where the zoom's own scale tells it from the frame's center (the content there moves at least MOVE_MIN
+    apart from the center's: the scale less 1 times how far it lies from the center) and it lies in the frame (a pan
+    made during a zoom is not told apart from a point far away); else the zoom is measured at the center, as a turn
+    with no zoom is. Returns (channels, place pieces, zoom pieces as (first, last) path indices, their points)."""
     k = max(3, int(round(SMOOTH_S / dt)) | 1)
     hold = max(1, int(round(HOLD_S / dt)))
     z = [math.log(p[0]) for p in path]
     st = steps(path, aspect)
     runs = runs_of(known)
     zooms = [(r0 + i, r0 + j) for r0, r1 in runs for i, j in one_way(z[r0 : r1 + 1], k, hold)]
+    own = {q: [m for m in range(*q) if known[m] == "step"] for q in zooms}
+    at = {q: median([st[m] for m in own[q]]) for q in zooms}
 
-    def at(q, keep=None):  # the point of the zoom q's measured steps (those in `keep`)
-        sub = [st[m] for m in range(*q) if known[m] == "step" and (keep is None or m in keep)]
-        return point(sub, aspect, MOVE_MIN, math.exp(z[q[1]] - z[q[0]]))
-
-    def read(q, c):  # the zoom q read at the point c: (what its stretch leaves outside the pieces, the pieces), what
-        # the zoom's own steps leave outside them, and whether the pieces hold one at most of each axis over the zoom
+    def pans(q, c):  # the place pieces of the zoom q's stretch of measured steps, read with q at c, that go on during q
         run = next(r for r in runs if r[0] <= q[0] < r[1])
-        ch, pcs = place(path, st, known, zooms, {**points, q: c}, k, hold, aspect, [run])
-        left = [outside(ch, known, pcs, span) for span in (run, q)]
-        left = [sum(o[n] for n in "xy" if o[n] >= MOVE_MIN) for o in left]
-        over = [p for p in pcs if p[2] > q[0] and p[1] < q[1]]
-        return (left[0], len(pcs)), left[1], len({p[0] for p in over}) == len(over), over
+        ch, pcs = place(path, st, known, zooms, {**at, q: c}, k, hold, aspect, [run])
+        return [p for p in pcs if mostly(ch[p[0]], p[1], p[2], *q)]
 
-    points = {q: at(q) for q in zooms}
+    def most(pcs):  # pans of one axis, at most
+        return max(sum(p[0] == c for p in pcs) for c in "xy") if pcs else 0
+
     for q in zooms:
-        best, own, one, over = read(q, points[q])
-        if one and not own:  # one piece at most of each axis over the zoom, and nothing left: the median holds
-            continue
-        tried = [points[q]]
-        for g in over + [None]:  # each piece's steps, then those of none
-            c = at(q, range(g[1], g[2]) if g else {m for m in range(*q) if not any(p[1] <= m < p[2] for p in over)})
-            if c not in tried:
-                tried.append(c)
-                got, _, one, _ = read(q, c)
-                if one and got < best:
-                    best, points[q] = got, c
-    return place(path, st, known, zooms, points, k, hold, aspect) + (zooms, points)
+        over = pans(q, at[q])
+        for c in [still(st, [m for m in own[q] if p[1] <= m < p[2]], k) for p in over] if most(over) > 1 else []:
+            if c is not None and most(pans(q, c)) < most(over):
+                at[q], over = c, pans(q, c)
+        if over:
+            h = k // 2
+            c = still(st, [m for m in own[q] if not any(p[1] - h <= m < p[2] + h for p in over)], k)
+            at[q] = at[q] if c is None else c
+    for q, c in at.items():
+        d = (math.exp(z[q[1]] - z[q[0]]) - 1) * (c or 0j)
+        told = abs(d.real) / aspect >= MOVE_MIN or abs(d.imag) >= MOVE_MIN
+        at[q] = c if told and abs(c.real) <= aspect / 2 and abs(c.imag) <= 0.5 else None
+    return place(path, st, known, zooms, at, k, hold, aspect) + (zooms, at)
 
 
 def moves(path, known, pts, a, dt, aspect, measured=None):
@@ -383,19 +391,10 @@ def moves(path, known, pts, a, dt, aspect, measured=None):
     with a size piece is a zoom (its scale, and `about` with `toward` when it has a point), with the shift of the place
     pieces joined to it along their axes ("x", "y" or "xy"); one without is a place move. No move is left out. Each
     move: kind, axes, from and to (its pieces' first start and last end), scale, shift, about and toward, `times` (each
-    piece's own, by channel), `at`, its first and last path index, and `pieces` (each piece's path indices, by
-    channel)."""
+    piece's own, by channel), and `at`, its first and last path index."""
     chans, pcs, zooms, points = measured or measure(path, known, dt, aspect)
     found = [("z", i, j) for i, j in zooms] + [p[:3] for p in pcs]  # (channel, first, last path index)
     amount = {p[:3]: p[3] for p in pcs}
-
-    def made(c, i, j, o0, o1):  # how much the piece (c, i, j) changes from o0 to o1
-        v = chans[c]
-        lo, hi = max(i, o0), min(j, o1)
-        return v[hi] - v[lo] if hi > lo else 0.0
-
-    def most(c, i, j, o0, o1):  # the piece makes more than half of its change from o0 to o1
-        return 2 * abs(made(c, i, j, o0, o1)) > abs(made(c, i, j, i, j))
 
     group = list(range(len(found)))
     has = [{f[0]} for f in found]  # the channels each group holds
@@ -409,7 +408,8 @@ def moves(path, known, pts, a, dt, aspect, measured=None):
         for j, (d, b0, b1) in enumerate(found[:i]):
             o0, o1 = max(a0, b0), min(a1, b1)
             ti, tj = top(i), top(j)
-            if ti != tj and not has[ti] & has[tj] and o1 > o0 and most(c, a0, a1, o0, o1) and most(d, b0, b1, o0, o1):
+            both = mostly(chans[c], a0, a1, o0, o1) and mostly(chans[d], b0, b1, o0, o1)
+            if ti != tj and not has[ti] & has[tj] and both:
                 group[ti] = tj
                 has[tj] |= has[ti]
     joined = {}
@@ -430,23 +430,22 @@ def moves(path, known, pts, a, dt, aspect, measured=None):
             mv["toward"] = True
         mv["times"] = {c: [round(pts[a + by[c][0]], 3), round(pts[a + by[c][1]], 3)] for c in "zxy" if c in by}
         mv["at"] = [m0, m1]
-        mv["pieces"] = by
         if any(known[x] != "step" for x in range(m0, m1)):
             mv["partly_across"] = True
         out.append(mv)
     return sorted(out, key=lambda mv: (mv["from"], mv["kind"], mv.get("axes", "")))
 
 
-def outside(ch, known, pieces, span=None):
-    """How far the path goes outside its pieces on each channel (channels()): the measured steps (of the path indices
-    `span`, by default all) that no piece of that channel ((channel, first, last path index, ...)) covers, added up in
-    order, and the range they span; the place as a share of the frame, the size as the scale's log. A change no move
-    accounts for (one the cutting does not find, or the stretches between moves) shows here. {x, y, size}."""
+def outside(ch, known, pieces):
+    """How far the path goes outside its pieces on each channel (channels()): the measured steps that no piece of that
+    channel ((channel, first, last path index, ...)) covers, added up in order, and the range they span; the place as a
+    share of the frame, the size as the scale's log. A change no move accounts for (one the cutting does not find, or
+    the stretches between moves) shows here. {x, y, size}."""
     out = {}
     for c, name in zip(CHANNELS, ("x", "y", "size")):
         cov = {m for p in pieces if p[0] == c for m in range(p[1], p[2])}
         acc = lo = hi = 0.0
-        for i in range(*(span or (0, len(known)))):
+        for i in range(len(known)):
             if known[i] and i not in cov:
                 acc += ch[c][i + 1] - ch[c][i]
                 lo, hi = min(lo, acc), max(hi, acc)
@@ -482,7 +481,6 @@ def shot_camera(rows, a, b, pts, info, F, mask=None):
     W0, H0 = F.msizes[0]
     checks = picture_checks(F, a, path, known, aspect, dt, mask)
     for x in [rec] + rec["moves"]:
-        x.pop("pieces", None)
         m0, m1 = x.pop("at", (0, len(path) - 1))
         x["picture"] = picture(checks, m0, m1, W0, H0)
         if x["picture"] is None:

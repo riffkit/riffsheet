@@ -136,9 +136,8 @@ def shot_frames(cam, ts, cap):
 
 def cut_marks(rec):
     """Where the sheet marks a shot change's evidence on the frame before and on the frame after: each block in
-    place on both, where the words show them (framing.in_place_shown()); for the same framing by a fit, the 25
-    points of the tighter frame (or of the frame before, at the same size) and where the fit places them in the
-    other."""
+    place on both, where the words show them (framing.in_place_shown()); for a crop, the 25 points of the tighter
+    frame and where the fit places them in the other."""
     grid = [(x, y) for y in MARKS for x in MARKS]
     ip = in_place_shown(rec)
     if ip:  # a mark on each block in place
@@ -149,7 +148,7 @@ def cut_marks(rec):
     inside = [[round(x0 + x * (x1 - x0), 4), round(y0 + y * (y1 - y0), 4)] for x, y in grid]
     if rec["change"] == "pushed in":  # the frame after is the box of the frame before
         return inside, grid
-    return grid, inside  # pulled out, or the same size: the frame before's picture lies in the box of the frame after
+    return grid, inside  # pulled out: the frame before's picture lies in the box of the frame after
 
 
 def cmd_camera(a):
@@ -326,6 +325,6 @@ def print_camera(rec, n, imgs, d):
         f"the sheet, each shot's frames have the boxes left out shaded and a mark where the path places each of 25 "
         f"points of the shot's first frame: the marks should stay on the same things in the background on every "
         f"frame of the shot; at a shot change that lines anything up, a mark on each block in place, or, for the "
-        f"same framing by a fit, the 25 points of one frame and where they lie in the other:"
+        f"same framing pushed in or pulled out, the 25 points of the tighter frame and where they lie in the other:"
     )
     report_images(imgs, d, [f"{{words|seen:{view_name(im['path'])}}}" for im in imgs])
