@@ -82,11 +82,13 @@ class Source(unittest.TestCase):
     def test_validator_catches_problems(self):
         good = {"format_version": riffsheet_lib.FORMAT_VERSION}
         errs = riffsheet_lib.schema.validate(good, riffsheet_lib.schema.ANALYSIS_SCHEMA)
-        self.assertTrue(any("missing prose" in e for e in errs))
+        self.assertTrue(any("missing account" in e for e in errs))
         self.assertTrue(riffsheet_lib.schema.validate({"format_version": 99}, riffsheet_lib.schema.ANALYSIS_SCHEMA))
         self.assertEqual(riffsheet_lib.schema.validate(True, {"type": "integer"}), ["$: expected integer, found bool"])
 
     def test_examples_fit_the_schema(self):
+        """An example of the current format fits the schema; one made by an earlier release keeps its own, older
+        format, and its README says which release made it."""
         examples = os.path.join(ROOT, "examples")
         found = []
         for name in sorted(os.listdir(examples)):
@@ -94,8 +96,12 @@ class Source(unittest.TestCase):
             if os.path.exists(p):
                 with open(p, encoding="utf-8") as f:
                     doc = json.load(f)
-                self.assertEqual(riffsheet_lib.schema.validate(doc, riffsheet_lib.schema.ANALYSIS_SCHEMA), [], p)
-                self.assertEqual(doc["format_version"], riffsheet_lib.FORMAT_VERSION, p)
+                if doc["format_version"] == riffsheet_lib.FORMAT_VERSION:
+                    self.assertEqual(riffsheet_lib.schema.validate(doc, riffsheet_lib.schema.ANALYSIS_SCHEMA), [], p)
+                else:
+                    self.assertLess(doc["format_version"], riffsheet_lib.FORMAT_VERSION, p)
+                    head = read(os.path.join(examples, name, "README.md")).split("\n\n")[1]
+                    self.assertIn(f"`format_version` {doc['format_version']}", head, name)
                 found.append(name)
         self.assertTrue(found, "no example riffsheet.json")
 

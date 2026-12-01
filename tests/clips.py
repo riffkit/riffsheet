@@ -34,7 +34,6 @@ sys.path.insert(0, os.path.join(SKILL, "scripts"))
 import riffsheet_lib  # noqa: E402  (the package under test, for its constants and the schema checker)
 import riffsheet_lib.build  # noqa: E402
 import riffsheet_lib.constants  # noqa: E402
-import riffsheet_lib.details  # noqa: E402
 import riffsheet_lib.media  # noqa: E402
 import riffsheet_lib.report  # noqa: E402
 import riffsheet_lib.schema  # noqa: E402
@@ -111,7 +110,7 @@ def scan(name, *extra):
 
 
 def main_key():
-    """The main clip's scan with its transcript, the one the tests of a judgment build on, as SCANS keeps it."""
+    """The main clip's scan with its transcript, the one the tests of a build use, as SCANS keeps it."""
     return ("main", "--transcript", CLIPS["main_transcript"])
 
 
@@ -727,77 +726,62 @@ def setUpModule():
     atexit.register(shutil.rmtree, os.path.dirname(WORK), True)
 
 
-def other_states(hello, world):
-    """Skip entries for the states of the main clip's `cap` region that show no caption (the picture behind its
-    box), so a judgment accounts for every ledger item: read from the main scan, when it has been made."""
-    d = SCANS.get(main_key())
-    p = os.path.join(d, "look", "cap.json") if d else None
-    if not p or not os.path.exists(p):
-        return []
-    with open(p, encoding="utf-8") as f:
-        states = json.load(f)["states"]
-    why = "the picture behind the caption's box, no caption"
-    return [
-        {"id": f"state:cap:{st['id']}", "why": why}
-        for st in states
-        if st["id"] not in (hello, world) and not st.get("empty")
-    ]
+ACCOUNT = """## What happens
+
+Three pictures in turn: bars, then cells under a caption while a voice speaks, then a red block.
+
+## Shots
+
+{{shots}}
+
+## Spoken lines
+
+{{lines}}
+
+## On-screen text
+
+{{captions}}
+
+## Graphics
+
+{{graphics}}
+
+## Sound
+
+{{sound}}
+
+A steady drawn tone under the voice, inferred from the numbers.
+"""
 
 
-def sound_windows():
-    """A skip entry for the main clip's sound windows (`sound:N`, one per pause and stretch of words), so a judgment
-    accounts for every ledger item: read from the main scan, when it has been made."""
-    d = SCANS.get(main_key())
-    p = os.path.join(d, "sound.json") if d else None
-    if not p or not os.path.exists(p):
-        return []
-    with open(p, encoding="utf-8") as f:
-        n = len(json.load(f))
-    return [{"id": f"sound:1-{n}", "why": "a drawn test tone under the voice: nothing in it for the account"}]
-
-
-CAMERA_SKIP = {"id": "camera:S1-99", "why": "drawn test pictures: the camera of each shot is not the point here"}
-
-
-def judgment(detail, hello, world):
-    """A small judgment for the main clip. `detail` is the second segment's text; `hello` and `world`
-    are the ids of the caption states that show those words."""
-    formula = {k: "x" for k in riffsheet_lib.constants.FORMULA_KEYS}
+def readings(hello, world):
+    """Small readings for the main clip: its one line, its caption read by the states that show HELLO and WORLD
+    (`hello` and `world`: their ids), and its red block on the `red` element."""
     return {
-        "skip": other_states(hello, world) + sound_windows() + [CAMERA_SKIP],
         "video_format": "single_shot",
         "language": "en",
-        "lines": [{"words": "0-1", "mode": "voiceover", "speaker": "narrator"}],
+        "lines": [{"words": "0-1", "mode": "voiceover", "speaker": "a narrator"}],
         "captions": [
-            {
-                "id": "caption_vs1",
-                "region": "cap",
-                "read": [[hello, "HELLO"], [world, "WORLD"]],
-                "semantic": "the spoken words",
-                "voice_anchor": "vs1",
-            }
+            {"id": "caption_vs1", "region": "cap", "read": [[hello, "HELLO"], [world, "WORLD"]], "voice_anchor": "vs1"}
         ],
-        "graphics": [{"id": "red_box", "region": "red", "semantic": "a marker", "description": "a red block"}],
-        "segments": [
-            {"to": "S2", "text": "A test pattern plays; a hard cut at 00:02.0."},
-            {"to": "S3", "text": detail + " The voice says hello world [voice:vs1]; a hard cut at 00:04.0."},
-            {"to": "end", "text": "Cells swarm while a red block shows."},
-        ],
-        "slots": [{"to": "end", "formula": formula}],
-        "report": {"what_happens": "Three pictures in turn.", "why_it_holds": "It changes.", "swappable": []},
+        "graphics": [{"id": "red_box", "what": "a red block", "region": "red", "description": "a flat red block"}],
     }
 
 
-def build_judgment(d, ids, name, detail="Bars stand still.", edit=None):
-    """Write judgment(detail) for the main clip (edited by `edit`), build it, return (result, out folder)."""
-    j = judgment(detail, *ids)
+def build_readings(d, ids, name, edit=None, account=ACCOUNT):
+    """Write readings(*ids) for the main clip (edited by `edit`) and the account, build them, return (result, out
+    folder)."""
+    R = readings(*ids)
     if edit:
-        edit(j)
+        edit(R)
     p = os.path.join(WORK, name + ".json")
     with open(p, "w", encoding="utf-8") as f:
-        json.dump(j, f)
+        json.dump(R, f)
+    a = os.path.join(WORK, name + ".md")
+    with open(a, "w", encoding="utf-8") as f:
+        f.write(account)
     out = os.path.join(WORK, "build " + name)
-    return cs("build", d, "--judgment", p, "--out", out), out
+    return cs("build", d, "--readings", p, "--account", a, "--out", out), out
 
 
 def caption_ids(d):
@@ -825,5 +809,5 @@ class MainClipCase(unittest.TestCase):
                 raise RuntimeError(r.stderr)
         cls.ids = caption_ids(cls.d)
 
-    def build(self, name, detail="Bars stand still.", edit=None):
-        return build_judgment(self.d, self.ids, name, detail, edit)
+    def build(self, name, edit=None, account=ACCOUNT):
+        return build_readings(self.d, self.ids, name, edit, account)

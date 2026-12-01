@@ -14,8 +14,8 @@ the scan's wall-clock time (index.json "scan_seconds") and the memory addresses 
 The clips are drawn into WORK once and reused.
 
 A folder of real runs holds one folder per run, each with in/video.mp4, the transcript the scan used,
-J.json (the judgment) and scan/index.json, whose followups are replayed in order. The real videos are
-read where they are and never added to the repository.
+R.json (the readings), A.md (the account) and scan/index.json, whose followups are replayed in order. The real
+videos are read where they are and never added to the repository.
 """
 
 import argparse
@@ -106,25 +106,29 @@ def drawn(run, out, clips):
     run("build", d)
     ids = states_by_on(d, "cap")
     hello, world = ids[2.3], ids[3.0]
-    jd = os.path.join(out, "judgments")
+    jd = os.path.join(out, "readings")
     os.makedirs(jd, exist_ok=True)
-    for name, detail in (
-        ("refused", "Bars stand on a table."),
-        ("passing", "Bars stand on a {table|shot_02}."),
-        ("zoomed", "Bars stand on a {table|zoom_3.00_10-20-60-70}."),
-        ("moving", "Bars stand on a {table|shot_02} and {slide|moves}."),
-        ("plain", "Bars stand still under soft window light; the caption sits on the bars."),
-    ):
-        j = write_json(os.path.join(jd, name + ".json"), t.judgment(detail, hello, world))
-        run("build", d, "--judgment", j, "--out", os.path.join(out, "build " + name))
-    j = t.judgment("Bars stand on a {table|shot_02}.", hello, world)
-    j["graphics"][0]["description"] = 7
-    run("build", d, "--judgment", write_json(os.path.join(jd, "bad.json"), j), "--out", os.path.join(out, "build bad"))
+    account = os.path.join(jd, "account.md")
+    with open(account, "w", encoding="utf-8") as f:
+        f.write(t.ACCOUNT)
+    R = t.readings(hello, world)
+    run("build", d, "--readings", write_json(os.path.join(jd, "plain.json"), R), "--account", account, "--out",
+        os.path.join(out, "build plain"))  # fmt: skip
+    R["captions"][0]["read"] = [[2.3, 3.0, "HELLO"], [3.1, 3.7, "WORLD"]]
+    R["graphics"][0]["time"] = [4.5, 6.0]
+    run("build", d, "--readings", write_json(os.path.join(jd, "read.json"), R), "--account", account, "--out",
+        os.path.join(out, "build read"))  # fmt: skip
+    R["captions"][0]["cue_max_words"] = "three"
+    run("build", d, "--readings", write_json(os.path.join(jd, "bad.json"), R), "--out", os.path.join(out, "build bad"))
+    R = t.readings(hello, world)
+    R["graphics"][0]["region"] = "nothing_here"
+    run("build", d, "--readings", write_json(os.path.join(jd, "broken.json"), R), "--out",
+        os.path.join(out, "build broken"))  # fmt: skip
     # failures: one line on stderr each
     run("text", d, "--box", "0.5,0.5,0.4,0.4")
     run("zoom", d)
     run("mouth", d, "--from", "1", "--to", "2")
-    run("build", d, "--judgment", os.path.join(jd, "missing.json"))
+    run("build", d, "--readings", os.path.join(jd, "missing.json"))
     run("scan", clips["text"], "--out", os.path.join(out, "scan text"))
     run("scan", clips["image"], "--out", os.path.join(out, "scan image"))
     run("scan", clips["audio_only"], "--out", os.path.join(out, "scan audio"))
@@ -136,19 +140,13 @@ def drawn(run, out, clips):
     run("frames", d, "--from", "2.4", "--to", "3.1")
     with open(os.path.join(d, "look", "cap.json"), encoding="utf-8") as f:
         last = json.load(f)["states"][-1]["id"]
-    formula = {k: "x" for k in t.riffsheet_lib.constants.FORMULA_KEYS}
     j = {
         "video_format": "single_shot",
         "language": "en",
-        "lines": [{"words": "0-3", "mode": "voiceover", "speaker": "narrator"}],
-        "captions": [{"id": "hook", "region": "cap", "read": [["T1-" + last, "gone soon"]], "semantic": "a hook line"}],
-        "segments": [
-            {"to": "end", "text": "Cells swarm, then bars, then a test pattern; the voice says a line [voice:vs1]."}
-        ],
-        "slots": [{"to": "end", "formula": formula}],
-        "report": {"what_happens": "x", "why_it_holds": "x", "swappable": []},
+        "lines": [{"words": "0-3", "mode": "voiceover", "speaker": "a narrator"}],
+        "captions": [{"id": "hook", "region": "cap", "read": [["T1-" + last, "gone soon"]]}],
     }
-    run("build", d, "--judgment", write_json(os.path.join(jd, "fx.json"), j), "--out", os.path.join(out, "build fx"))
+    run("build", d, "--readings", write_json(os.path.join(jd, "fx.json"), j), "--out", os.path.join(out, "build fx"))
     run("build", d)
     # split: a still pane over a moving one
     d = os.path.join(out, "scan split")
@@ -172,7 +170,7 @@ def drawn(run, out, clips):
 
 
 def replay(run, out, real):
-    """Each real run: scan, the recorded followups in order, the sheet, the build with its judgment."""
+    """Each real run: scan, the recorded followups in order, the sheet, the build with its readings and account."""
     for name in sorted(os.listdir(real)):
         src = os.path.join(real, name)
         ix_path = os.path.join(src, "scan", "index.json")
@@ -243,7 +241,8 @@ def replay(run, out, real):
                     args += ["--ref", fu["ref"]]
                 run(*args)
         run("build", d)
-        run("build", d, "--judgment", os.path.join(src, "J.json"), "--out", os.path.join(out, "real " + name + " out"))
+        run("build", d, "--readings", os.path.join(src, "R.json"), "--account", os.path.join(src, "A.md"), "--out",
+            os.path.join(out, "real " + name + " out"))  # fmt: skip
 
 
 def digest(path):

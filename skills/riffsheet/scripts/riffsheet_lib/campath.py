@@ -334,13 +334,3 @@ def picture_words(pic):
         f"{label} {pic[n]:.2f}{box[n]}"
         for label, n in (("held", "held"), ("with the fit", "with"), ("neither", "neither"))
     )
-
-
-def picture_values(pic):
-    """The picture's shares and the boxes of their largest parts, as the words print them."""
-    out = []
-    for label, name in (("held", "held"), ("with the fit", "with"), ("neither", "neither")):
-        out.append(("share", label, pic[name]))
-        for corner, v in zip(("x0", "y0", "x1", "y1"), pic["box"][name] or ()):
-            out.append(("share", f"{label} box {corner}", v))
-    return out

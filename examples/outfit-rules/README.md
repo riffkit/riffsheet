@@ -1,6 +1,6 @@
 # Example: outfit rules (8 seconds, Spanish, spoken to camera)
 
-A video of ours: a young woman faces the camera in a sunny white room and, in four quick shots, one outfit per shot, says in Spanish which combinations of fitted and loose pieces work, with each rule written as a caption. Watch it at https://riffkit.ai/showcase/riff-3-v2.mp4 (not included here).
+A video of ours: a young woman faces the camera in a sunny white room and, in four quick shots, one outfit per shot, says in Spanish which combinations of fitted and loose pieces work, with each rule written as a caption. Watch it at https://riffkit.ai/showcase/riff-3-v2.mp4 (not included here). It was made, and last rebuilt, with riffsheet 0.3.2 and earlier releases: its `judgment.json` and its `riffsheet.json` (`format_version` 2) are in the form of those releases, not in the account and readings of 0.4.
 
 ## How this result was made
 

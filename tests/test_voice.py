@@ -172,10 +172,6 @@ class DrawnSpeech(unittest.TestCase):
             self.assertAlmostEqual(got[0], want[0], delta=TOL)
             self.assertAlmostEqual(got[1], want[1], delta=TOL)
         self.assertEqual(lines[1]["rec"], [1.4, 2.06])
-        with open(os.path.join(SCANNED["speech"], "ledger.json"), encoding="utf-8") as f:
-            items = {it["id"]: it for it in json.load(f)}
-        self.assertAlmostEqual(items["line:L1"]["time"][0], 1.8, delta=TOL)
-        self.assertAlmostEqual(items["line:L1"]["time"][1], 2.3, delta=TOL)
 
     def test_the_pauses_set_against_the_words_are_the_measured_ones(self):
         # UNDER THE VOICE measures the quiet stretches while the voice speaks: they lie at the measured edges (the

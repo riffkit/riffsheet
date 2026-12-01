@@ -4,9 +4,7 @@ import os
 import shutil
 import statistics
 
-from . import ledger
 from .constants import EXACT_T, STILL_LOCKED, STILL_MOVING
-from .coverage import element_item
 from .layers import state_samples
 from .media import _bbox, _grow, _open, decode_gray_all, decode_rgb, run
 from .picture import FLASHES, components
@@ -900,10 +898,6 @@ def cmd_element(a):
     write_json(os.path.join(d, "look", name + ".json"), rec, indent=1, ensure_ascii=False)
     record_followup(d, {"cmd": "element", "json": f"look/{name}.json", "box": box, "frames": [i]})
     print(element_line(m, name))
-    item = element_item(name, m)  # run again under the same name, it replaces what it added
-    ledger.put(d, [item] if item else [], ids=[f"graphic:{name}"])
-    if item:
-        print(f"  ledger: {item['id']} added; a graphic on region {name} accounts for it")
     if "on" in m and m.get("box"):
         print(
             f'  saved as look/{name}.json: give a graphic "region": "{name}" and `build` takes its box and '
@@ -912,13 +906,12 @@ def cmd_element(a):
     elif "on" in m:
         print(
             f'  saved as look/{name}.json with its times only: give the graphic "region": "{name}" (`build` '
-            f'takes its times from it) plus "box": [x0, y0, x1, y1] drawn by eye on the overview or a zoom, '
-            f'and a "why"'
+            f'takes its times from it) plus "box": [x0, y0, x1, y1] read on the overview or a zoom'
         )
     else:
         print(
-            '  nothing measured: give the graphic "box": [x0, y0, x1, y1] and "time": [on, off] by eye, '
-            'with a "why" (or try a tighter box around the element alone)'
+            '  nothing measured: give the graphic "box": [x0, y0, x1, y1] and "time": [on, off] read on frames '
+            "(or try a tighter box around the element alone)"
         )
 
 

@@ -204,25 +204,17 @@ class CaptionsAndFrames(unittest.TestCase):
 
     def test_build_ends_a_chunk_at_the_last_state_showing_the_layer(self):
         last = self.states[-1]["id"]
-        formula = {k: "x" for k in riffsheet_lib.constants.FORMULA_KEYS}
         j = {
             "video_format": "single_shot",
             "language": "en",
-            "lines": [{"words": "0-3", "mode": "voiceover", "speaker": "narrator"}],
-            "captions": [
-                {"id": "hook", "region": "cap", "read": [["T1-" + last, "gone soon"]], "semantic": "a hook line"}
-            ],
-            "segments": [
-                {"to": "end", "text": "Cells swarm, then bars, then a test pattern; the voice says a line [voice:vs1]."}
-            ],
-            "slots": [{"to": "end", "formula": formula}],
-            "report": {"what_happens": "x", "why_it_holds": "x", "swappable": []},
+            "lines": [{"words": "0-3", "mode": "voiceover", "speaker": "a narrator"}],
+            "captions": [{"id": "hook", "region": "cap", "read": [["T1-" + last, "gone soon"]]}],
         }
         p = os.path.join(clips.WORK, "j_fx.json")
         with open(p, "w", encoding="utf-8") as f:
             json.dump(j, f)
         out = os.path.join(clips.WORK, "build fx")
-        r = cs("build", self.d, "--judgment", p, "--out", out)
+        r = cs("build", self.d, "--readings", p, "--out", out)
         ok(self, r)
         with open(os.path.join(out, "riffsheet.json"), encoding="utf-8") as f:
             A = json.load(f)
@@ -233,8 +225,8 @@ class CaptionsAndFrames(unittest.TestCase):
         # a layer the still cells held with reaches the box's edges: size and place withdrawn, not guessed
         self.assertNotIn("approximate_size", cap["params"])
         self.assertNotIn("position_y_ratio", cap["params"])
-        # one line holding a sentence end and a comma, each followed by a pause: both warned about
-        self.assertIn("WARNINGS (2)", r.stdout)
+        # one line holding a sentence end and a comma, each followed by a pause: both on the list of what to do
+        self.assertIn("TO DO (", r.stdout)
         self.assertIn("'Gone.' (word 0) ends a sentence", r.stdout)
         self.assertIn("'again,' (word 2) is followed by a 0.30 s pause", r.stdout)
 
@@ -466,58 +458,29 @@ class FlashesAndFades(unittest.TestCase):
         self.assertEqual([(e["kind"], e.get("transition")) for e in ix["events"]], [("cut", "dissolve")])
         self.assertEqual([sh.get("in_by") for sh in ix["shots"]], [None, "dissolve"])
 
-    def test_a_judgment_need_not_name_a_flash_and_may_end_a_segment_on_it(self):
+    def test_a_flash_starts_no_shot_in_the_riffsheet(self):
         d = self.scan_of(self.flash, "flash and fade")
-        formula = {k: "x" for k in riffsheet_lib.constants.FORMULA_KEYS}
-        for k, first in enumerate(("S2", 1.0)):
-            j = {
-                "skip": [clips.CAMERA_SKIP],
-                "video_format": "single_shot",
-                "language": "en",
-                "segments": [
-                    {"to": first, "text": "Cells swarm."},
-                    {"to": "end", "text": "Cells swarm, then bars after a white frame at 00:02.0."},
-                ],
-                "slots": [{"to": "end", "formula": formula}],
-                "report": {"what_happens": "x", "why_it_holds": "x", "swappable": []},
-            }
-            p = os.path.join(clips.WORK, f"j_flash{k}.json")
-            with open(p, "w", encoding="utf-8") as f:
-                json.dump(j, f)
-            out = os.path.join(clips.WORK, f"build flash {k}")
-            r = cs("build", d, "--judgment", p, "--out", out)
-            ok(self, r)
-            # the loudness events of the beats under the pictures, and the sound's windows: accounted for by ranges
-            j["skip"] = [
-                {"id": "loud:1-99", "why": "the beats of the sound track; not about the pictures here"},
-                {"id": "sound:1-99", "why": "the sound track's windows; not about the pictures here"},
-                clips.CAMERA_SKIP,
-            ]
-            with open(p, "w", encoding="utf-8") as f:
-                json.dump(j, f)
-            r = cs("build", d, "--judgment", p, "--out", out)
-            ok(self, r)
-            if k == 0:  # the format asks for no flash, but the ledger lists it until it is accounted for
-                self.assertRegex(r.stdout, r"CHECKS: \d+ ran: \d+ passed, 1 failed \(all under LEDGER below\)")
-                self.assertIn("Not accounted for: flash:1 at 1.000 s (flash over one framing", r.stdout)
-                j["skip"].append({"id": "flash:1", "why": "a white frame over the same cells, nothing new shown"})
-                with open(p, "w", encoding="utf-8") as f:
-                    json.dump(j, f)
-                r = cs("build", d, "--judgment", p, "--out", out)
-                ok(self, r)
-            self.assertIn("CHECKS: all passed", r.stdout)
-            self.assertIn("2 shot(s)", r.stdout)
-            with open(os.path.join(out, "riffsheet.json"), encoding="utf-8") as f:
-                A = json.load(f)
-            self.assertEqual(A["_local"]["cuts"], [1.967])
-            self.assertEqual(A["_local"]["non_cut_changes"], [{"id": "E1", "t": 1.0, "kind": "flash", "box": None}])
-            sp = A["_local"]["sound_at_picture"]
-            self.assertTrue(sp["cuts"]["summary"].startswith("1 of 1 fades land on"))
-            self.assertTrue(sp["flashes"]["summary"].startswith("1 of 1 flashes land on"))
-            md = read(os.path.join(out, "riffsheet.md"))
-            self.assertIn("3.0 s · 2 shots", md)
-            self.assertIn("1 of 1 fades land on", md)
-            self.assertIn("1 of 1 flashes land on", md)
+        p = os.path.join(clips.WORK, "r_flash.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"language": "en"}, f)
+        out = os.path.join(clips.WORK, "build flash")
+        r = cs("build", d, "--readings", p, "--out", out)
+        ok(self, r)
+        self.assertIn("2 shot(s)", r.stdout)
+        with open(os.path.join(out, "riffsheet.json"), encoding="utf-8") as f:
+            A = json.load(f)
+        self.assertEqual(A["_local"]["cuts"], [1.967])
+        self.assertEqual(A["_local"]["non_cut_changes"], [{"id": "E1", "t": 1.0, "kind": "flash", "box": None}])
+        sp = A["_local"]["sound_at_picture"]
+        self.assertTrue(sp["cuts"]["summary"].startswith("1 of 1 fades land on"))
+        self.assertTrue(sp["flashes"]["summary"].startswith("1 of 1 flashes land on"))
+        md = read(os.path.join(out, "riffsheet.md"))
+        self.assertIn("3.0 s · 2 shots", md)
+        self.assertRegex(md, r"\| S2 \| 1\.967–3\.000 s \| fade 1\.967–\d\.\d{3} s; ")
+        self.assertIn("Flashes and dips (the whole picture turns lighter or darker and the same framing comes back: no "
+                      "new shot): flash 1.000 s (on a", md)  # fmt: skip
+        self.assertIn("1 of 1 fades land on", md)
+        self.assertIn("1 of 1 flashes land on", md)
 
 
 class CaptionGapAndEndCard(unittest.TestCase):
@@ -541,37 +504,32 @@ class CaptionGapAndEndCard(unittest.TestCase):
         self.assertIn("box not measured", r.stdout)
         self.assertIn("with its times only", r.stdout)
         self.assertNotIn("takes its box", r.stdout)
-        formula = {k: "x" for k in riffsheet_lib.constants.FORMULA_KEYS}
         j = {
-            "skip": [clips.CAMERA_SKIP],
             "video_format": "single_shot",
             "language": "en",
-            "graphics": [{"id": "end_card", "region": "card", "semantic": "an end card", "description": "a card"}],
-            "segments": [
-                {"to": "S2", "text": "Cells swarm; a hard cut at 00:01.0."},
-                {"to": "end", "text": "A white card stays up."},
-            ],
-            "slots": [{"to": "end", "formula": formula}],
-            "report": {"what_happens": "x", "why_it_holds": "x", "swappable": []},
+            "graphics": [{"id": "end_card", "what": "an end card", "region": "card", "description": "a card"}],
         }
         for k, box in enumerate((None, [0.2, 0.4, 0.8, 0.5])):
             if box:
-                j["graphics"][0].update({"box": box, "why": "drawn by eye: the card is a still picture"})
-            p = os.path.join(clips.WORK, f"j_card{k}.json")
+                j["graphics"][0]["box"] = box
+            p = os.path.join(clips.WORK, f"r_card{k}.json")
             with open(p, "w", encoding="utf-8") as f:
                 json.dump(j, f)
             out = os.path.join(clips.WORK, f"build card {k}")
-            r = cs("build", d, "--judgment", p, "--out", out)
+            r = cs("build", d, "--readings", p, "--out", out)
             ok(self, r)
-            if not box:
-                self.assertIn("graphic end_card: no box: region card measured its times but not its box", r.stdout)
-                continue
-            self.assertIn("CHECKS: all passed", r.stdout)
             with open(os.path.join(out, "riffsheet.json"), encoding="utf-8") as f:
                 g = [e for e in json.load(f)["scene_entities"] if e["kind"] == "graphic"][0]
             self.assertEqual(g["time_range"], [1.0, 2.0])
             self.assertEqual(g["_src"]["time_range"], "measured")
+            if not box:
+                self.assertIn("graphic end_card: no box measured", r.stdout)
+                self.assertIn('give "box" read on frames', r.stdout)
+                self.assertNotIn("x_ratio", g["params"])
+                continue
+            self.assertNotIn("no box measured", r.stdout)
             self.assertEqual((g["params"]["x_ratio"], g["params"]["width_ratio"]), (0.2, 0.6))
+            self.assertEqual(g["_src"]["params.x_ratio"], "seen")
 
 
 class CaptionLeavingOverAPictureOfItsGray(unittest.TestCase):
@@ -1381,11 +1339,6 @@ class CutsFoundWhereTheyHappen(unittest.TestCase):
         summary = read(os.path.join(d, "summary.txt"))
         a, b = e["span"]
         self.assertIn(f"in by cut at 1.333 s #40 inside a gradual change {a:.3f}–{b:.3f} s", summary)
-        # its ledger item names the switch; its time stays the change's, which a segment boundary at either end meets
-        with open(os.path.join(d, "ledger.json"), encoding="utf-8") as f:
-            (item,) = [it for it in json.load(f) if it["id"] == "cut:1"]
-        self.assertEqual(item["time"], [a, b])
-        self.assertIn("cut into S2 at 1.333 s #40, inside a gradual change", item["summary"])
         # the change's own frames before the switch are measured by neither shot's camera
         spans, _ = riffsheet_lib.camera.shot_spans(ix["events"], ix["shots"])
         self.assertEqual(spans, [(0, s - 1), (t + 1, ix["shots"][1]["frames"][1])])

@@ -6,8 +6,8 @@ mark, an app's bars) or another pane, is recognition, the agent's: it leaves out
 the whole run or a stretch of it. The picture left is fitted from each frame to the next as the scan fits the whole
 picture (camera.motion, camera.shot_camera), and at each shot change the frame after against the frame before
 (framing.framing), with the same boxes left out; a shot or a shot change where no box is active is measured as the
-scan measures it. Each shot and each shot change comes back in the scan's words and values as a ledger item of its
-own (camera:NAME:S2, camera:NAME:cut:3). One evidence sheet shows each shot's first and last frames (and its moves'
+scan measures it. Each shot and each shot change comes back in the scan's words and values, under an id of its own
+(camera:NAME:S2, camera:NAME:cut:3). One evidence sheet shows each shot's first and last frames (and its moves'
 starts and ends) with the boxes shaded and a mark where the path places each of 25 points of the shot's first frame:
 where the path follows the background, the marks stay on the same things in it; and, at each shot change that lines
 anything up, the frames either side with a mark on each block in place, or for a crop where the tighter frame's 25
@@ -21,12 +21,9 @@ import shutil
 import statistics
 
 from . import camera as C
-from . import ledger
 from .camfit import decode
 from .campath import placed
-from .coverage import change_ids
-from .details import view_name
-from .framing import _or, framing, framing_values, framing_words, in_place_shown
+from .framing import _or, framing, framing_words, in_place_shown
 from .media import extract_cells
 from .scandir import claim_name, frames_between, load_dir, parse_box, record_followup, scratch_dir
 from .sheets import cell_dims, compose, page_times, report_images
@@ -92,9 +89,21 @@ def masks(sizes, boxes, times):
     return mask, active
 
 
+def shot_change_ids(events):
+    """{frame: id} for each shot change: how it brings its picture in (cut, fade or dissolve) and its number among the
+    changes of that kind, in time order (`cut:3`)."""
+    out, n = {}, {}
+    for e in events:
+        if e["kind"] == "cut":
+            kind = e.get("transition", "cut")
+            n[kind] = n.get(kind, 0) + 1
+            out[e["frame"]] = f"{kind}:{n[kind]}"
+    return out
+
+
 def window_of(a, idx, pts):
     """What the run measures: its first and last frame, its shots as (index, first frame, last frame), each after
-    any gradual change into it and inside the run, and its shot changes as (ledger id, frame before, frame after),
+    any gradual change into it and inside the run, and its shot changes as (id, frame before, frame after),
     both frames inside the run. --shot: that shot alone; --from and --to: the frames between, across shot changes or
     not; neither: the whole video."""
     shots = idx["shots"]
@@ -117,7 +126,7 @@ def window_of(a, idx, pts):
             die("the window holds no frame")
         f0, f1 = frames[0], frames[-1]
     held = [(k, max(s, f0), min(e, f1)) for k, (s, e) in enumerate(spans) if s <= f1 and e >= f0]
-    ids = {e["frame"]: iid for e, iid in change_ids(idx["events"]) if e["kind"] == "cut"}
+    ids = shot_change_ids(idx["events"])
     cuts = [(ids[s], b, af) for s, (b, af) in sorted(pairs.items()) if s in ids and b >= f0 and af <= f1]
     return f0, f1, held, cuts
 
@@ -244,16 +253,6 @@ def cmd_camera(a):
         ],
     }
     write_json(os.path.join(d, "look", name + ".json"), rec, indent=1, ensure_ascii=False)
-    items = [
-        ledger.item(f"camera:{name}:{sh['id']}", "camera", sh["window"], f"{name} {sh['id']}: {sh['words']}",
-                    C.camera_values(sh["camera"]))
-        for sh in shots
-    ] + [
-        ledger.item(f"camera:{name}:{ch['id']}", "framing", ch["times"], f"{name} {ch['id']}: {ch['words']}",
-                    framing_values(ch["framing"]))
-        for ch in changes
-    ]  # fmt: skip
-    ledger.add(d, items, prefix=f"camera:{name}:")
     record_followup(d, {"cmd": "camera", "json": f"look/{name}.json", "window": window, "images": rec["images"]})
     print_camera(rec, len(frames), imgs, d)
 
@@ -321,10 +320,10 @@ def print_camera(rec, n, imgs, d):
             else:
                 print(f"    move {k}: not checked ({mv.get('picture_why')})")
     print(
-        f"  saved as look/{rec['name']}.json, each shot and shot change a ledger item (camera:{rec['name']}:...). On "
+        f"  saved as look/{rec['name']}.json, each shot and shot change under its id (camera:{rec['name']}:...). On "
         f"the sheet, each shot's frames have the boxes left out shaded and a mark where the path places each of 25 "
         f"points of the shot's first frame: the marks should stay on the same things in the background on every "
         f"frame of the shot; at a shot change that lines anything up, a mark on each block in place, or, for the "
         f"same framing pushed in or pulled out, the 25 points of the tighter frame and where they lie in the other:"
     )
-    report_images(imgs, d, [f"{{words|seen:{view_name(im['path'])}}}" for im in imgs])
+    report_images(imgs, d)

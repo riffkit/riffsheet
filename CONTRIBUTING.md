@@ -10,7 +10,7 @@ You need Python 3.9 or newer and ffmpeg 7 or newer built with libx264, freetype 
 RIFFSHEET_REQUIRE_FFMPEG=1 python3 -B -m unittest
 ```
 
-`RIFFSHEET_REQUIRE_FFMPEG=1` turns a missing ffmpeg or filter, or a missing speech synthesizer (`say` on macOS, `espeak-ng` on Linux, for the hearing check), into a failure; without it every test that needs one is skipped and the run still says OK. The suite takes about 3 to 4 minutes. Lint and formatting use ruff (`ruff check skills/riffsheet/scripts tests docs/media/make` and `ruff format --check skills/riffsheet/scripts tests docs/media/make`; settings in `pyproject.toml`).
+`RIFFSHEET_REQUIRE_FFMPEG=1` turns a missing ffmpeg or filter, or a missing speech synthesizer (`say` on macOS, `espeak-ng` on Linux, for the tests that draw a spoken voice), into a failure; without it every test that needs one is skipped and the run still says OK. The suite takes about 9 to 11 minutes. Lint and formatting use ruff (`ruff check skills/riffsheet/scripts tests docs/media/make` and `ruff format --check skills/riffsheet/scripts tests docs/media/make`; settings in `pyproject.toml`).
 
 ## How the work is divided
 
@@ -18,7 +18,7 @@ An analysis is split between the tool and the agent that runs it, and every chan
 
 - **The tool measures**: times, pixels and sound. When something changes, where it is, how it moves, how loud the sound is and how it holds. A measurement comes with its evidence (the picture it was read from, the numbers and the rule that produced them), or is marked not measured, with the reason. A value the evidence does not settle is left out, never guessed.
 - **The agent recognizes and judges**: what is seen, who speaks, what the words say, what a sound is, why the video holds a viewer. It may use its own means besides the tool's views, and it points the tool at what to measure.
-- **The tool checks the agent's claims against measurements, never its wording.** Each checkable statement says what it rests on; `build` checks that what it cites exists, lies in the stretch the statement is about, and agrees with the measured numbers. No rule reads the agent's English through a list of words: whether the words match the picture is for an independent verifier, given each statement with its evidence.
+- **The tool checks the agent's numbers against measurements, never its wording.** The agent writes its account in its own words and gives the numbers the tables need in a readings file; a time it reads on frames is set against the tool's own edge for the same item and said to agree, to differ by so many frames, or not to be measured, and the agent's value stands. No rule reads the agent's English through a list of words.
 - **Three states.** A check succeeded, failed or did not run, with why; a count never puts a check that did not run among the ones that succeeded.
 - **Known answers first.** A new measurement is tested on clips the tests draw with known values (a known move, size, fade or time), and what it still misses is written under Limits in `skills/riffsheet/references/TOOL.md`.
 

@@ -6,7 +6,6 @@ import shutil
 
 from .build import parse_range
 from .constants import MAX_PIXELS, MAX_SIDE, PAD
-from .details import view_name
 from .media import decode_rgb, extract_cells
 from .scandir import (
     claim_name,
@@ -19,7 +18,6 @@ from .scandir import (
     scratch_dir,
 )
 from .sheets import cell_dims, compose, fit_cell, page_times, report_images
-from .sources import color_name as measurement_name
 from .transcript import join_words, words_at
 from .util import _box_px, _hex, die, even, fmt_t
 
@@ -79,15 +77,7 @@ def cmd_zoom(a):
     pages = page_times(imgs, times)
     for im, ts in zip(imgs, pages):
         im["times"] = ts
-    mark = []
-    for im, ts in zip(imgs, pages):
-        nm = view_name(im["path"])
-        mark.append(
-            f"{{words|seen:{nm}}}"
-            if len(ts) == 1
-            else " or ".join(f"{{words|seen:{nm}@{fmt_t(t)}}}" for t in ts) + " (the moment the words describe)"
-        )
-    report_images(imgs, d, mark)
+    report_images(imgs, d)
     record_followup(
         d,
         {
@@ -269,10 +259,6 @@ def cmd_color(a):
         print(line)
     if a.ref and not gain:
         print("  --ref box too dark to correct with")
-    print(
-        f"  in a mark: {{words|measured:{measurement_name(pts[i], box)}}} (a #RRGGBB in the words is checked "
-        f"against these colors)"
-    )
     record_followup(d, {"cmd": "color", "frames": [i], "box": box, "ref": a.ref, "colors": named})
 
 
@@ -349,11 +335,7 @@ def dense(a, mouth):
     if words:
         ws = [w for w in words if w["end"] > a.start and w["start"] < a.end]
         print("  words: " + "  ".join(f"{w['word']}[{w['start']:.2f}-{w['end']:.2f}]" for w in ws))
-    pages = page_times(imgs, [pts[i] for i in sel])
-    mark = [
-        f"{{words|seen:{view_name(im['path'])}}} (frames {fmt_t(ts[0])}-{fmt_t(ts[-1])})" for im, ts in zip(imgs, pages)
-    ]
-    report_images(imgs, d, mark)
+    report_images(imgs, d)
     record_followup(
         d,
         {

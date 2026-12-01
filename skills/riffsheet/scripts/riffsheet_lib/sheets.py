@@ -217,15 +217,12 @@ def cell_dims(info, crop, long_side):
     return max(16, w), max(16, h), a
 
 
-def report_images(imgs, d, mark=None):
-    """Each image with its size and token cost. `mark`, for a view a source mark may name, gives per
-    image the text after the bar ({words|NAME}) and what it shows, printed as the name to use."""
+def report_images(imgs, d):
+    """Each image with its size and token cost."""
     tot = 0
-    for k, im in enumerate(imgs):
+    for im in imgs:
         rel = os.path.relpath(im["path"], d)
         print(f"  {rel}  {im['w']}x{im['h']}  ~{im['tokens']} tok")
-        if mark:
-            print(f"      in a mark: {mark[k]}")
         tot += im["tokens"]
     print(f"  total ~{tot} image tokens")
     return tot

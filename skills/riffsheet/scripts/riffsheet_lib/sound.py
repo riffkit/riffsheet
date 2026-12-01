@@ -6,7 +6,7 @@ transcriber's word times say) and the stretches between them. Per window, measur
 level, its bed (the quietest 20 ms), whether sound continues there (the rule UNDER THE VOICE uses), each band's
 level and the side's, how much of it holds one pitch (autocorrelation), how steady its spectrum stays from frame
 to frame (tonal against noise) and its sharp broadband hits, with their times. Numbers and times only: what a sound
-is (a voice, music, room sound, an effect) is the agent's inference from them, cited as inferred:sound:N.
+is (a voice, music, room sound, an effect) is the agent's inference from them, said to be inferred.
 """
 
 import math
@@ -17,7 +17,6 @@ import statistics
 import struct
 from itertools import accumulate
 
-from . import ledger
 from .audio import (
     ATTACK_WITHIN,
     BAND_PEAK_GAP_S,
@@ -426,7 +425,7 @@ def measure_sound(video, words, quiet):
     return out
 
 
-# ----------------------------------------------------------------------------- record, ledger, summary
+# ----------------------------------------------------------------------------- record, summary
 CONTINUOUS_WORDS = {True: "stays up", False: "falls to near silence", None: "in between"}
 
 
@@ -461,28 +460,6 @@ def window_text(w, mono=False):
     return f"{lev}, {bed}; {bands_text(w.get('bands'), mono)}; pitch stability {ps}; harmonic ratio {hr}; {hit}{word}"
 
 
-def window_values(w):
-    """The numbers of one window as (kind, name, value), for a statement that cites it as measured: the level, the
-    bed level, each band's level, pitch stability, harmonic ratio, the median period and the middle half of the
-    frames' periods, how many sharp hits and each one's time and rise (a value not measured is left out of the ledger
-    item)."""
-    out = [("db", "level_db", w.get("level_db")), ("db", "bed_db", w.get("bed_db"))]
-    out += [("db", f"{k} band", v) for k, v in (w.get("bands") or {}).items() if v is not None and v > -120]
-    out += [("share", k, w.get(k)) for k in ("pitch_stability", "harmonic_ratio")]
-    if w.get("pitch_hz"):
-        out.append(("count", "median period Hz", w["pitch_hz"][0]))
-        if len(w["pitch_hz"]) > 3:
-            out += [
-                ("count", "middle half from Hz", w["pitch_hz"][2]),
-                ("count", "middle half to Hz", w["pitch_hz"][3]),
-            ]
-    if w.get("transient") is not None:
-        out.append(("count", "sharp hits", len(w["transient"])))
-        for k, h in enumerate(w["transient"], 1):
-            out += [("time", f"hit {k} at", h.get("t")), ("db", f"hit {k} rise_db", h.get("rise_db"))]
-    return out
-
-
 def load_sound(out):
     """The windows scan wrote to DIR/sound.json, or None when it wrote none."""
     path = os.path.join(out, SOUND)
@@ -490,35 +467,22 @@ def load_sound(out):
 
 
 def record_sound(out, wins):
-    """Write DIR/sound.json and the windows' ledger items, sound:N (replacing an earlier scan's); with no
-    windows (no audio track, or a track that does not decode), remove both."""
+    """Write DIR/sound.json, the windows sound:N (replacing an earlier scan's); with no windows (no audio track, or
+    a track that does not decode), remove it."""
     path = os.path.join(out, SOUND)
     if wins is None:
         if os.path.exists(path):
             os.remove(path)
-        if os.path.exists(ledger.ledger_path(out)):
-            ledger.add(out, [], prefix="sound:")
         return
     write_json(path, wins, indent=1, ensure_ascii=False)
-    items = [
-        ledger.item(
-            w["id"],
-            "sound",
-            (w["from"], w["to"]),
-            f"{w['kind']} {w['from']:.2f}–{w['to']:.2f} s: {window_text(w)}",
-            window_values(w),
-        )
-        for w in wins
-    ]
-    ledger.add(out, items, prefix="sound:")
 
 
 def sound_lines(wins, mono=False):
     """The scan summary's SOUND WINDOWS block."""
     has_words = any(w["kind"] in ("pause", "words") for w in wins or [])
     L = [
-        "SOUND WINDOWS (measured; numbers, not what the sound is: what you infer from them, cite as "
-        "inferred:sound:N; all of it in DIR/sound.json)",
+        "SOUND WINDOWS (measured; numbers, not what the sound is: what you infer from them, say is inferred; all "
+        "of it in DIR/sound.json)",
         "  windows: each quiet stretch QUIET STRETCHES lists ("
         + ("`pause`; inside a transcriber's word when it says so" if has_words else "`quiet`: no words are known")
         + ")"
@@ -796,7 +760,7 @@ def sound_block(au, heard, wins):
     WINDOWS block."""
     L = [
         "SOUND (the mixed track, measured: numbers, not what a sound is; what you infer from them about a voice, a "
-        "bed, music, room sound or an effect, cite as inferred with the items it rests on)",
+        "bed, music, room sound or an effect, say is inferred, with the numbers it rests on)",
         loudness_line(au),
         channels_line(au),
         "  silences < -40 dB, >= 0.3 s: " + (", ".join(f"{a:.1f}–{b:.1f} s" for a, b in au["silences"]) or "none"),

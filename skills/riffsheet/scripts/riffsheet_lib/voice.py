@@ -492,14 +492,14 @@ def voice_lines(ix):
         more = f" (+{len(vr['runs_on']) - 8} in index.json)" if len(vr["runs_on"]) > 8 else ""
         L.append(
             f"  edges kept from the recognizer because the sound runs on past them (music, an effect or a click "
-            f"touching the voice, or the track's start or end: look and listen): {shown}{more}"
+            f"touching the voice, or the track's start or end: look on frames): {shown}{more}"
         )
     if vr["no_word"]:
         shown = ", ".join(f"{fmt_t(a)}–{fmt_t(b)} s {k}" for a, b, k in vr["no_word"][:8])
         more = f" (+{len(vr['no_word']) - 8} in index.json)" if len(vr["no_word"]) > 8 else ""
         L.append(
             f"  sound held by no word (a breath, a hum, a click or a stop's burst, an effect, or words the "
-            f"transcript does not have: look and listen before naming it): {shown}{more}"
+            f"transcript does not have: look before naming it): {shown}{more}"
         )
     return L
 

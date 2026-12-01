@@ -9,7 +9,8 @@ riffsheet records.
 The original's side is its riffsheet.json (the captions and graphics the analysis names, with their times)
 and the scan it was built from (shots, changes and sound, from `index.json`). The remake's side is a scan of
 the remake. Which of the remake's `text` states show a caption, and what they say, only the agent can tell
-(the tool reads no text): it gives them in a reading file (`--read`), in the judgment file's `read` shape.
+(the tool reads no text): it gives them in a reading file (`--read`), in the readings file's `read` shape: the states
+that show each chunk, or the times it read on frames.
 The remake's graphics are its `element` runs, or those the reading file lists.
 
 Each kind of item is paired on its own, in time order: as many pairs as lie within the tolerance, and of
@@ -239,7 +240,7 @@ def track_span(rec, name, what):
 
 def track_entrance(d, item, what):
     """The entrance a `track` run named by a reading-file item measured (None: not named), or why there is none. The
-    run is named `"motion": "NAME"`, as a judgment names it (or `"track": "NAME"`)."""
+    run is named `"motion": "NAME"`, as the readings file names it (or `"track": "NAME"`)."""
     name = item.get("motion", item.get("track"))
     if name is None:
         return None
@@ -294,29 +295,40 @@ def seconds(v, dur, what):
     die(f"{what}: a time must be seconds from 0 to {dur:.3f}, or 'end'")
 
 
-def remake_caption(d, c, k, notes):
+def remake_caption(d, c, k, notes, dur):
+    """A caption of the remake as the reading file gives it: each chunk the `text` states that show it (their edges
+    measured) or the times read on frames ([on, off, words]: `seen`, as compare calls a time given by eye)."""
     what = f"the remake's caption {c.get('id', k)}"
-    rec = region_record(d, c.get("region"), what)
-    if rec.get("kind") == "track":
-        die(f"{what}: a caption's 'region' is a `text` run (name a `track` run under 'track' for its entrance)")
     read = c.get("read")
-    if not (isinstance(read, list) and read and all(isinstance(x, list) and len(x) == 2 for x in read)):
-        die(f"{what}: 'read' must list [states, words] pairs, as in the judgment file")
-    chunks = sorted(
-        ({**span_of(states_of(rec, spec, what), what, notes), "words": str(words)} for spec, words in read),
-        key=lambda x: x["on"] if x["on"] is not None else -1.0,  # a chunk cut off by the window's start is first
-    )
+    shapes = [len(x) if isinstance(x, list) else 0 for x in read] if isinstance(read, list) else []
+    if not (read and all(n in (2, 3) for n in shapes)):
+        die(f"{what}: 'read' must list [states, words] or [on, off, words], as in the readings file")
+    rec = None
+    if 2 in shapes or "region" in c:
+        rec = region_record(d, c.get("region"), what)
+        if rec.get("kind") == "track":
+            die(f"{what}: a caption's 'region' is a `text` run (name a `track` run under 'track' for its entrance)")
+    chunks = []
+    for x in read:
+        if len(x) == 3:
+            on, off = seconds(x[0], dur, what), seconds(x[1], dur, what)
+            if off <= on:
+                die(f"{what}: a chunk read as {x[:2]} ends before it starts")
+            chunks.append({"states": "read", "on": on, "off": off, "unresolved": {}, "words": str(x[2])})
+        else:
+            chunks.append({**span_of(states_of(rec, x[0], what), what, notes), "words": str(x[1])})
+    chunks.sort(key=lambda x: x["on"] if x["on"] is not None else -1.0)  # a chunk cut off by the window's start first
     first, last = chunks[0], chunks[-1]
     unresolved = {k_: v for k_, v in first["unresolved"].items() if k_ == "on"}
     unresolved.update({k_: v for k_, v in last["unresolved"].items() if k_ == "off"})
     return {
         "id": str(c.get("id", f"c{k}")),
-        "region": c["region"],
+        "region": c.get("region"),
         "states": ",".join(x["states"] for x in chunks),
         "on": first["on"],
         "off": last["off"],
         "unresolved": unresolved,
-        "times": "measured",
+        "times": "seen" if "read" in (first["states"], last["states"]) else "measured",
         "text": " ".join(x["words"] for x in chunks if x["words"]),
         "enter": track_entrance(d, c, what),
     }
@@ -362,7 +374,7 @@ def remake_reading(d, idx, read_path, dur):
         for key, items in R.items():
             if not (isinstance(items, list) and all(isinstance(x, dict) for x in items)):
                 die(f"reading file {read_path}: '{key}' must be a list of objects")
-    caps = [remake_caption(d, c, k, notes) for k, c in enumerate(R["captions"], 1)] if "captions" in R else None
+    caps = [remake_caption(d, c, k, notes, dur) for k, c in enumerate(R["captions"], 1)] if "captions" in R else None
     if "graphics" in R:
         grs = [remake_graphic(d, g, k, dur, notes) for k, g in enumerate(R["graphics"], 1)]
         source = "as the reading file lists them"
@@ -786,7 +798,7 @@ def not_compared(key, original_has):
         return (
             "which of the remake's `text` states show a caption, and what they say, is for you to read: give them "
             'with --read R.json, {"captions": [{"region": "NAME", "read": [["T4", "words"], ...]}]}, as in the '
-            "judgment file"
+            "readings file"
         )
     if not original_has:
         return "the riffsheet names no graphics, and no graphic was measured on the remake"

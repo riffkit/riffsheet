@@ -21,12 +21,10 @@ says whether they are here and what getting them costs.
   mouth  DIR --box ... (--words A-B | --line N | --from S --to E)
                                                  the mouth at each word and pause (--every-frame: all)
   color  DIR --at T --box ...                    measured main colors of a box, with plain names
-  hear-check DIR [--answer DIGITS | --cannot-hear]  whether this agent can hear: a test the tool sets and marks
-  listen DIR [--from S --to E]                   after a passed hearing check: the sound, cut for listening
-  build  DIR [--judgment J.json] [--out O]       no J: the measured sheet to judge against;
-                                                 with J: riffsheet.json + riffsheet.md, plus checks
-         [--verified V]                          with the answers of an independent verifier (verify)
-  verify DIR --judgment J.json --out V           each statement to verify, with its evidence, for a verifier
+  build  DIR                                     the measured sheet: words, pace, regions read so far
+  build  DIR --readings R.json --account A.md [--out O]
+                                                 riffsheet.json + riffsheet.md: the account with the measured
+                                                 tables in place, and each time you read checked
   compare RESULT REMAKE_DIR [--read R.json] [--out C]
                                                  a remake's scan against a riffsheet: shot changes, shots,
                                                  captions, graphics and cuts on loudness, paired and timed
@@ -35,9 +33,9 @@ Boxes are fractions of the frame: x0,y0,x1,y1 with 0,0 = top-left. Overview cell
 Every label shows the true timestamp of the frame it sits under (from the decoder, not a resampler).
 Runs on Python 3.9 or newer; needs ffmpeg 7.0 or newer (filter scripts are passed as -/filter_complex).
 
-Exit status: 0 done; 1 an error (one line on stderr); 2 a usage error; 3 `build` refused (statements
-given as heard without a passed hearing check: nothing written, the list printed under NOT HEARD). Failed
-checks and ledger items not accounted for do not stop `build`: they are written under its open checks.
+Exit status: 0 done; 1 an error (one line on stderr; for `build`, problems in the readings' structure, each
+listed, nothing written); 2 a usage error. A time you read that differs from the tool's edge, and what is left to
+do, never stop `build`: it prints them and writes the riffsheet.
 """
 
 import argparse
@@ -49,14 +47,12 @@ from .camerafollow import cmd_camera
 from .capabilities import cmd_check
 from .compare import PAIR_WITHIN_S, cmd_compare
 from .elements import cmd_element
-from .hearing import cmd_hear_check, cmd_listen
 from .scan import cmd_scan
 from .scandir import remove_scratch
 from .text import cmd_text
 from .track import cmd_track
 from .transcript import TRANSCRIBE_MODEL, cmd_transcribe
 from .util import die, set_entry
-from .verify import cmd_verify
 from .views import cmd_color, cmd_zoom, dense
 
 
@@ -161,7 +157,7 @@ def main(argv=None, entry=None):
         p.add_argument("--to", dest="end", type=float)
         if mouth:
             p.add_argument("--line", type=int, help="the transcriber's line N (L N on the build sheet)")
-            p.add_argument("--words", help="word index range A-B: one of your own lines, as in the judgment file")
+            p.add_argument("--words", help="word index range A-B: one of your own lines, as in the readings file")
         p.add_argument("--every", type=int, default=1, help="keep every Kth real frame")
         if mouth:
             p.add_argument(
@@ -172,35 +168,22 @@ def main(argv=None, entry=None):
         p.add_argument("--size", type=int, help="cell long side in px")
         p.add_argument("--name")
         p.set_defaults(fn=(lambda a, m=mouth: dense(a, m)))
-    p = sub.add_parser("hear-check", help="whether this agent can hear: a sound test the tool sets and marks")
+    p = sub.add_parser("build", help="riffsheet.json + riffsheet.md from the scan, your readings and your account")
     p.add_argument("dir")
-    g = p.add_mutually_exclusive_group()
-    g.add_argument("--answer", help="the digits you heard in the newest check file, in order")
-    g.add_argument("--cannot-hear", action="store_true", help="record that you cannot open a sound file as sound")
-    p.set_defaults(fn=cmd_hear_check)
-    p = sub.add_parser("listen", help="after a passed hearing check: the video's sound cut into files to open")
-    p.add_argument("dir")
-    p.add_argument("--from", dest="start", type=float)
-    p.add_argument("--to", dest="end", type=float)
-    p.set_defaults(fn=cmd_listen)
-    p = sub.add_parser("build", help="write riffsheet.json + riffsheet.md from the scan and a judgment file")
-    p.add_argument("dir")
-    p.add_argument("--judgment", help="the agent's judgment JSON (omit to print the measured sheet)")
+    p.add_argument(
+        "--readings", help="your readings JSON: lines, captions, graphics, withdrawn rows (omit both for the sheet)"
+    )
+    p.add_argument("--account", help="your account, Markdown with the placeholders {{shots}}, {{lines}} ...")
     p.add_argument("--out", help="output folder (default DIR/out)")
-    p.add_argument("--verified", help="a folder `verify` wrote, with the verifier's answers.json")
     p.set_defaults(fn=cmd_build)
-    p = sub.add_parser("verify", help="each statement of a judgment with its evidence, for an independent verifier")
-    p.add_argument("dir")
-    p.add_argument("--judgment", required=True, help="the agent's judgment JSON")
-    p.add_argument("--out", required=True, help="the folder to write the claims and their evidence to")
-    p.set_defaults(fn=cmd_verify)
     p = sub.add_parser("compare", help="a remake's scan against a riffsheet: structure and times, paired")
     p.add_argument("result", help="the original's riffsheet.json, or the folder `build` wrote it to")
     p.add_argument("remake", help="the remake's scan folder (after `scan`, and the `text` and `element` runs on it)")
     p.add_argument(
         "--read",
         help="the remake's captions (and graphics) as you read them: "
-        '{"captions": [{"region": "NAME", "read": [["T4", "words"]]}], "graphics": [{"region": "NAME"}]}',
+        '{"captions": [{"region": "NAME", "read": [["T4", "words"], [1.2, 1.5, "words"]]}], '
+        '"graphics": [{"region": "NAME"}]}',
     )
     p.add_argument("--original-scan", help="the scan folder the riffsheet was built from (default: as it records)")
     p.add_argument(

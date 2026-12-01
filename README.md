@@ -60,7 +60,7 @@ Why does this TikTok work? I want to make my own version.
 Analyze this Reel and list every caption with its timing.
 ```
 
-About 4 to 8 minutes later you have `riffsheet.md` to read and `riffsheet.json` with every value, and your agent tells you in your own language what it found: one plain line per shot, why the video holds a viewer and what your version has to keep. Here is part of one riffsheet from the examples, an 8-second video spoken in Spanish, with “…” where words are left out. Read the whole [`riffsheet.md`](examples/outfit-rules/riffsheet.md) and its [`riffsheet.json`](examples/outfit-rules/riffsheet.json).
+Minutes later you have `riffsheet.md` to read and `riffsheet.json` with the data, and your agent tells you in your own language what it found: one plain line per shot, why the video holds a viewer and what your version has to keep. Here is part of one riffsheet from the examples, an 8-second video spoken in Spanish, with “…” where words are left out. It was written with release 0.3.2, which told the video beat by beat; this release writes the agent's account with the tool's measured tables in it ([What you get](#what-you-get)). Read the whole [`riffsheet.md`](examples/outfit-rules/riffsheet.md) and its [`riffsheet.json`](examples/outfit-rules/riffsheet.json).
 
 > **8.042 s · 4 shots · one picture at a time · spoken on camera (es) · 5 spoken lines**
 >
@@ -72,7 +72,7 @@ About 4 to 8 minutes later you have `riffsheet.md` to read and `riffsheet.json` 
 
 ## Examples
 
-Two first runs by coding agents that had never seen the project, on videos of ours, each with the pictures the agent worked from, the commands it ran and what it was unsure of. Nothing the agents wrote was edited, apart from one time in the red-carpet judgment that named a shot the tool no longer finds (its README says which).
+Two first runs by coding agents that had never seen the project, on videos of ours, each with the pictures the agent worked from, the commands it ran and what it was unsure of. Nothing the agents wrote was edited, apart from one time in the red-carpet judgment that named a shot the tool no longer finds (its README says which). They were made with release 0.3.2: their `judgment.json` is the form that release took, before this release's account and readings files.
 
 | | |
 |---|---|
@@ -83,36 +83,25 @@ Two first runs by coding agents that had never seen the project, on videos of ou
 
 Two files per video, written in English:
 
-- `riffsheet.md`, an account of the video for a person to read: what happens, why it holds a viewer, and then each beat in order, with what is on screen, what is said, what the beat does for the viewer and what a remake has to keep.
-- `riffsheet.json`, the complete data: every spoken line with its time and pace, every caption with its words, times, position, size and colors, every graphic with its box and times, the people and objects, a time-coded description of each segment, where sound events fall on the shot changes, flashes and caption appearances, and where each value came from. The format is in [`schema/riffsheet.schema.json`](skills/riffsheet/schema/riffsheet.schema.json).
-If you ask for the whole account in your language, the agent also writes `riffsheet.zh.md` (or `.es.md`, `.ja.md` and so on) from the checked `riffsheet.md`: every time and number unchanged, and the spoken lines and on-screen words left in the video's own language.
+- `riffsheet.md`, the agent's account of the video for a person to read, with the tool's measured tables in it: what happens; each shot, with every shot change and how it comes in; every spoken line with its times, speaker, rate and pauses; every caption cue and graphic with its on and off time to the millisecond; the sound's measures and what the agent infers they are; why it holds a viewer and what a remake has to keep; and, where the agent read a time on frames, how it compares with the tool's own.
+- `riffsheet.json`, the data: the account, every spoken line with its times, pace and words, every caption with its cues, times, position, size and colors, every graphic with its box and times, the sound's measures, where sound events fall on the shot changes, flashes and caption appearances, and where each value came from. The format is in [`schema/riffsheet.schema.json`](skills/riffsheet/schema/riffsheet.schema.json).
 
-The line quoted above, in `riffsheet.json`, with the agent's correction of a misheard word:
-
-```json
-{"id": "vs3", "time_range": [2.58, 3.96], "text": "holgado con ajustado, no,",
- "mode": "on_camera_dialogue", "speaker": "protagonist",
- "_src": {"time_range": "measured", "text": "measured"},
- "_pace": {"unit": "words", "count": 4, "per_s": 2.9, "band": "measured", "longest_gap_s": 0.14,
-           "pauses_over_0_4s": [], "trend": null},
- "_notes": ["transcript 'olvado' -> 'holgado' (seen in a word-for-word caption)"]}
-```
+If you ask for the whole account in your language, the agent also writes `riffsheet.zh.md` (or `.es.md`, `.ja.md` and so on) from `riffsheet.md`: every time and number unchanged, and the spoken lines and on-screen words left in the video's own language.
 
 ## How it keeps to what is on screen
 
-- **Measured where a measurement is possible.** Cut times, the frame on which each caption appears and the frame on which it is gone, and whether the camera holds still are measured from the frames; loudness, the time of each spoken word and the pace of each line, from the sound.
-- **Every value says where it came from:** measured by the tool, seen by the agent, heard by the agent (only after it passes the tool's hearing check), inferred, uncertain, established by the agent's own means, or not judged. Where the evidence does not settle a measurement, the tool leaves the value out and says why.
-- **Every detail points to a close view of its moment.** A statement about what people wear and hold, a product or the place has to name a large view of a moment it describes, or be marked uncertain; until then the tool writes no riffsheet. The tool checks that the view exists and shows that moment; matching the words to it is the agent's work.
-- **It says what it could not judge.** Tone of voice, what kind of music plays and anything else the pictures and measurements do not settle are listed as not judged, unless the agent passed the hearing check and heard them.
-- **It says what did not run, and what came from elsewhere.** If speech recognition was not set up, or failed, the riffsheet says under the line under its title that the speech was not transcribed and why; it never reads as a video without speech. A transcript from another recognizer, and any fact the agent established by its own means, is marked as such, and what the tool lacked for the video is listed.
+- **Measured where a measurement is possible.** Cut times, the frame on which each caption appears and the frame on which it is gone, and how the camera moves are measured from the frames; loudness, where each spoken word starts and ends, and the pace of each line, from the sound. Where the evidence does not settle a measurement, the tool leaves the value out and says not measured.
+- **The agent's readings are set against the measurements, never overruled.** Where the agent reads a time on frames (a caption shown a word at a time, an arrow that fades out), the tool sets it against its own edge for the same item and says whether the two agree, differ by so many frames, or the time is not measured there. The agent's reading stands, and `riffsheet.md` lists every difference. The tool never reads the agent's words.
+- **What a sound is, inferred and said so.** The tool measures the sound; the agent infers from the numbers what it is (a voice alone, a room's own noise, a music bed, an added effect) and says it is inferred.
+- **It says what did not run.** If speech recognition was not set up, or failed, the riffsheet says with the spoken lines that the speech was not transcribed and why; it never reads as a video without speech. A transcript from another recognizer is marked as such.
 - **Nothing to install but ffmpeg.** Plain Python, standard library only. No model download is needed; speech recognition is optional.
-- **It explains why the video works.** Beat by beat, what each part does for the viewer, and one test a remake has to pass to keep it.
+- **It explains why the video works.** What each beat does for the viewer, and what a remake has to keep, as tests a remake can pass.
 
 The procedure the agent follows is [`references/METHOD.md`](skills/riffsheet/references/METHOD.md); each command is described in [`references/TOOL.md`](skills/riffsheet/references/TOOL.md).
 
 ## How accurate it is
 
-Two tests, run on 2026-11-27 on development builds made before release 0.1.0 (details and method in [EVAL.md](EVAL.md)):
+This release's process (the agent's account with the measured tables) has not been scored statement by statement yet; [EVAL.md](EVAL.md#04-what-the-bench-showed) says what the bench scored of the process it replaces and of the agent alone. Two tests, run on 2026-11-27 on development builds made before release 0.1.0 (details and method in [EVAL.md](EVAL.md)):
 
 | measure | result |
 |---|---|
@@ -125,16 +114,16 @@ Measured again on release 0.1.0: the cut finder still found 24 of the 25 hard cu
 
 ## What it cannot do
 
-- **Hear, by itself.** The tool measures loudness, word times, and where sound events fall on the shot changes, flashes and caption appearances, but not what a sound is. Most agents cannot hear either, and then music, tone of voice and sound effects are marked as not judged. An agent whose model takes sound as input can, after it passes the tool's hearing check (a voice saying six random digits, marked by the tool); it then says what the sound is, marked heard by the agent. We verified the check with a hearing model driven by a script, and at our request someone ran the whole path once with a coding agent whose model takes sound as input, on the red-carpet video ([#11](https://github.com/riffkit/riffsheet/issues/11)). It passed the check on the first try. When they then gave the agent's model only the sound, it no longer reported the camera clicks it had named beside pictures of flashes, and it was unsure about the crowd. Separately, we ran two larger speech recognition models, given no hint, and both found the longer phrase the agent heard sung, word for word. An agent can take a sound the picture suggests for one it heard, so what it says it heard is its account, not a measurement, and how accurate such accounts are has not been scored. Speech recognition can return words where nobody speaks: the tool flags those the recognizer itself rates as possibly not speech, and the agent checks the mouth and sets them aside (the red-carpet example). Words without the flag can still be music. Without speech recognition there are no spoken lines at all.
+- **Hear, by itself.** The tool measures loudness, word times, the sound's bands and pauses, and where sound events fall on the shot changes, flashes and caption appearances, but not what a sound is. The agent infers that from the measurements and says it is inferred. An agent whose model takes sound as input may say it heard something, and nothing in the tool checks that: what it says it heard is its account, not a measurement, and how accurate such accounts are has not been scored. At our request someone ran an earlier release's hearing path with a coding agent whose model takes sound as input, on the red-carpet video ([#11](https://github.com/riffkit/riffsheet/issues/11)): beside pictures of flashes it named camera clicks, and when its model was given only the sound, it no longer did. Separately, we ran two larger speech recognition models, given no hint, and both found the longer phrase the agent heard sung, word for word. Speech recognition can return words where nobody speaks: the tool flags those the recognizer itself rates as possibly not speech, and the agent checks the mouth and sets them aside (the red-carpet example). Words without the flag can still be music. Without speech recognition there are no spoken lines at all.
 - **Read text by itself.** The tool finds captions and when they change; the agent reads the words from the pictures. Over a picture that holds still, the tool often cannot tell a caption from the picture behind it: it then says which seconds its search for captions that stay up did not cover and why it could not measure a caption's style, and the agent gives its own reading and says so.
 - **Catch every edit.** A jump cut inside one framing is found when a tenth of the picture or more changes in one frame and keeps its colors: 7 of 9 on a 45-second talking video (measured on 0.1.0). Smaller jumps are flagged for the agent or not found, and so is a jump hidden under a flash; a different outfit, person or object faded in over the same background is not detected; a slow dissolve can be missed. A flash is told apart from a change of picture only when the whole change takes two or three frames; a longer one counts as a shot change. [`references/TOOL.md`](skills/riffsheet/references/TOOL.md) lists every known limit.
 - **Handle long videos well.** It is made for clips up to about a minute and was tested on clips of 8 to 45 seconds. A longer video runs with its overview pictures spaced further apart, and past three minutes the tool warns what will be slow.
 - **Fetch videos from a link.** Give it the file.
-- **Check what the agent tells you in your language.** The riffsheet the tool checks is written in English, whatever language you ask in. The agent's account in your language, and a translation if you ask for one, are its own writing, which the tool does not check; where they differ from `riffsheet.md`, `riffsheet.md` is right. The video can be in any language: its spoken lines and on-screen words are kept as they are.
+- **Check what the agent writes.** The tool checks only the times the agent reads, against its own. The account in `riffsheet.md` is the agent's own writing, in English whatever language you ask in; its report in your language, and a translation if you ask for one, are its own writing too, and where they differ from `riffsheet.md`, `riffsheet.md` is right. The video can be in any language: its spoken lines and on-screen words are kept as they are.
 
 ## Time and cost
 
-The tool's own work takes seconds for a short clip. Most of the time is the agent's: five first runs on release 0.1.0 (8 to 45 seconds, the two examples among them) each finished without help in about 4 to 8 minutes, with about 40 commands and 20 images opened for the examples. They were not scored statement by statement. The cost in agent usage comes mostly from the images it opens and the number of steps, so the procedure batches them, and the tool prints each image's size and estimated token cost.
+The tool's own work takes seconds for a short clip. Most of the time is the agent's: five first runs on release 0.1.0 (8 to 45 seconds, the two examples among them) each finished without help in about 4 to 8 minutes, with about 40 commands and 20 images opened for the examples. They were not scored statement by statement. On four clips during this release's development, runs of the process it replaces took 11 to 26 minutes, and runs in which the agent wrote its own account with the tool took 9 to 18. The cost in agent usage comes mostly from the images it opens and the number of steps, so the procedure batches them, and the tool prints each image's size and estimated token cost.
 
 ## From the sheet to your own version
 

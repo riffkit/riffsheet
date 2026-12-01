@@ -43,14 +43,11 @@ from tests.clips import CLIPS, FPS, H, W, cs, ff, index, ok, refused, scan
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib.camera  # noqa: E402
+import riffsheet_lib.camerafollow  # noqa: E402
 import riffsheet_lib.camfit  # noqa: E402
 import riffsheet_lib.campath  # noqa: E402
 import riffsheet_lib.camshake  # noqa: E402
-import riffsheet_lib.coverage  # noqa: E402
-import riffsheet_lib.details  # noqa: E402
 import riffsheet_lib.framing  # noqa: E402
-import riffsheet_lib.ledger  # noqa: E402
-import riffsheet_lib.sources  # noqa: E402
 
 BASE = 1.4  # at zoom 1 a frame shows 1.4 x 360 by 1.4 x 640 texture pixels: the texture is twice the frame
 TRUTH = {}  # frame -> the drawn crop: center (texture pixels), width and height
@@ -572,7 +569,7 @@ class Framing(unittest.TestCase):
             self.assertLessEqual(abs(rec["turn"] + 3), 0.15, rec)
             self.assertRegex(riffsheet_lib.framing.framing_words(rec), rf"^same framing {change} 1\.3\dx$")
 
-    def test_summary_and_ledger(self):
+    def test_summary(self):
         d = scan("camera")
         with open(os.path.join(d, "summary.txt"), encoding="utf-8") as f:
             text = f.read()
@@ -580,20 +577,8 @@ class Framing(unittest.TestCase):
         self.assertRegex(text, r"same framing pushed in 1\.[45]\dx \(box ")
         self.assertRegex(text, r"same framing pulled out 1\.[45]\dx \(box ")
         self.assertIn("another picture", text)
-        with open(os.path.join(d, "ledger.json"), encoding="utf-8") as f:
-            items = {it["id"]: it for it in json.load(f)}
-        cut1 = items["cut:1"]
-        self.assertIn("same framing pushed in", cut1["summary"])
-        values = {v["name"]: (v["kind"], v["value"]) for v in cut1["values"]}
-        self.assertEqual(values["same framing"], ("count", 1))
-        scale = cut_at(self.ix, 45)["framing"]["scale"]
-        self.assertEqual(values["scale (the picture after against before; over 1: pushed in)"], ("scale", scale))
-        self.assertEqual(values["pushed in"], ("scale", round(max(scale, 1 / scale), 3)))
-        self.assertNotIn("pulled out", values)
-        self.assertEqual(items["cut:3"]["values"], [{"name": "same framing", "kind": "count", "value": 0}])
-        # a camera item for each shot, the cuts kept as cuts
-        self.assertEqual(sorted(i for i in items if i.startswith("camera:")), [f"camera:S{k}" for k in range(1, 7)])
-        self.assertEqual(sum(1 for i in items if i.startswith("cut:")), 5)
+        self.assertEqual(sum(1 for e in self.ix["events"] if e["kind"] == "cut"), 5)  # the cuts kept as cuts
+        self.assertEqual(len(self.ix["shots"]), 6)
 
 
 class Moves(unittest.TestCase):
@@ -778,10 +763,8 @@ class Evidence(unittest.TestCase):
         for mv in cam["moves"]:
             self.assertLessEqual(mv["picture"]["with"], 0.05, mv)
             self.assertGreaterEqual(mv["picture"]["held"], 0.15, mv)
-        names = [name for _, name, *_ in riffsheet_lib.camera.camera_values(cam)]
-        for name in ("move 1 with the fit", "move 1 held", "held", "held box x0", "neither box y1"):
-            self.assertIn(name, names)
-        self.assertIn("scale (over 1: larger)", names)  # the whole picture's own values stay
+        words = riffsheet_lib.camera.camera_words(cam)
+        self.assertIn(f"picture held {pic['held']:.2f} (", words)  # the evidence, in the words of the shot
 
     def test_a_moving_camera(self):
         # nothing holds still under a camera that moves over a still picture, and most of it moves with the fit
@@ -840,55 +823,7 @@ class Evidence(unittest.TestCase):
             self.assertIs(rec["same_framing"], False, (f, rec))
 
 
-class Cited(unittest.TestCase):
-    """A statement citing a shot change or a shot's camera as measured is checked against the numbers as the words
-    give them."""
-
-    def test_numbers_in_the_words_agree(self):
-        d = scan("camera")
-        ix = index(d)
-        with open(os.path.join(d, "ledger.json"), encoding="utf-8") as f:
-            items = {it["id"]: it for it in json.load(f)}
-        with open(os.path.join(d, "frames.json"), encoding="utf-8") as f:
-            pts = json.load(f)["pts"]
-        cam = shot_at(ix, 215)["camera"]
-        pan = riffsheet_lib.camera.move_words(cam["moves"][0]).split()[2]  # "pan right 0.21 ..."
-        cases = [
-            ("cut:1", f"pushed in {cut_at(ix, 45)['framing']['scale']:.2f}x", True),
-            ("cut:1", "pushed in 2.20x", False),
-            ("cut:2", f"pulled out {1 / cut_at(ix, 90)['framing']['scale']:.2f}x", True),
-            ("camera:S5", f"the camera pans right {pan}", True),
-            ("camera:S5", "the camera pans right 0.45", False),
-        ]
-        for iid, words, agree in cases:
-            values = riffsheet_lib.coverage.item_values(d, items[iid], None, pts)
-            got = [riffsheet_lib.sources.agrees(n, values, 1 / FPS) for n in riffsheet_lib.sources.numbers(words)]
-            self.assertTrue(got, (iid, words))  # the number is read: a zoom written 1.56x as the scan prints it
-            self.assertEqual(all(got), agree, (iid, words, got))
-        # the pan's amount given the wrong way agrees with a value whose name says the way the camera went, which the
-        # verifier is given with the statement
-        values = riffsheet_lib.coverage.item_values(d, items["camera:S5"], None, pts)
-        (n,) = riffsheet_lib.sources.numbers(f"the camera pans left {pan}")
-        self.assertTrue(riffsheet_lib.sources.agrees(n, values, 1 / FPS).endswith("pan right"))
-        # a pull-out given as a push-in: its amount agrees with the value named for the way it went
-        (n,) = riffsheet_lib.sources.numbers(f"pushed in {1 / cut_at(ix, 90)['framing']['scale']:.2f}x")
-        cut2 = riffsheet_lib.coverage.item_values(d, items["cut:2"], None, pts)
-        self.assertEqual(riffsheet_lib.sources.agrees(n, cut2, 1 / FPS), "pulled out")
-
-    def test_every_number_an_item_prints_is_one_of_its_values(self):
-        """Each camera and shot change item's summary, cited as measured as it is printed, agrees number by number:
-        both shakes, a cadence's counts, the picture's shares and boxes, each move's shares and times, the
-        unresolved stretches; for the scans of the three drawn camera clips and the `camera` runs over them."""
-        followups(scan("camera3"))
-        for clip in ("camera", "camera2", "camera3"):
-            d = scan(clip)
-            checked = number_checks(self, d)
-            self.assertTrue(any(i.startswith("camera:S") for i in checked), (clip, checked))
-        self.assertIn("camera:selfie:S2", checked)
-        self.assertIn("camera:caption:S1", checked)
-        for k in range(1, 12):  # one run over the whole clip: an item for each shot, and for each shot change
-            self.assertIn(f"camera:all:S{k}", checked)
-
+class MostlyUnresolved(unittest.TestCase):
     def test_a_shot_mostly_unresolved(self):
         cam = {
             "measured": True, "steady": None, "unresolved_share": 0.62, "scale": 1.0,
@@ -897,32 +832,6 @@ class Cited(unittest.TestCase):
         }  # fmt: skip
         words = riffsheet_lib.camera.camera_words(cam)
         self.assertIn("steadiness not measured (0.62 of the shot is unresolved)", words)
-        it = riffsheet_lib.ledger.item(
-            "camera:S1", "camera", (0.0, 2.0), words, riffsheet_lib.camera.camera_values(cam)
-        )
-        values = riffsheet_lib.coverage.item_values("", it, None, [])
-        for n in riffsheet_lib.sources.numbers(words):
-            self.assertTrue(riffsheet_lib.sources.agrees(n, values, 1 / FPS), (n, words))
-
-
-def number_checks(test, d):
-    """Cite each camera and shot change item of scan folder d whose summary holds a number as measured with its own
-    summary's words, and check that the numbers agree; returns the ids checked."""
-    items = {it["id"]: it for it in riffsheet_lib.ledger.load(d)}
-    src = riffsheet_lib.sources.Sources(
-        d, {}, items, lambda it: riffsheet_lib.coverage.item_values(d, it, None, []), {}, {}, False, 1 / FPS
-    )
-    checked = []
-    for iid, it in items.items():
-        if not iid.startswith(("camera:", "cut:")):
-            continue
-        words = it["summary"].split(": ", 1)[1] if iid.startswith("camera:") else it["summary"]
-        if not riffsheet_lib.sources.numbers(words):
-            continue  # nothing to compare: no number check
-        src.take("{" + words + "|measured:" + iid + "}", it["time"], "here", [])
-        test.assertEqual(src.marks[-1]["checks"]["numbers agree"]["state"], "passed", (iid, words))
-        checked.append(iid)
-    return checked
 
 
 class Unresolved(unittest.TestCase):
@@ -930,7 +839,7 @@ class Unresolved(unittest.TestCase):
 
     def test_changing_picture_is_unresolved(self):
         # the game of life: every cell changes every frame, no motion of the whole picture explains it (the scan the
-        # judgment tests use, with its transcript: one scan of the clip for both)
+        # build tests use, with its transcript: one scan of the clip for both)
         d = scan(*clips.main_key())
         cam = index(d)["shots"][2]["camera"]
         self.assertTrue(cam["unresolved"] or not cam.get("measured"), cam)
@@ -1128,9 +1037,9 @@ class PathMath(unittest.TestCase):
                "cadence": None,
                "picture": None, "shake": {"place": 0.0, "scale": 0.0}, "moves": [pan], "unresolved": [],
                "unresolved_share": 0.0}  # fmt: skip
-        names = [name for _, name, *_ in riffsheet_lib.camera.camera_values(cam)]
-        self.assertIn("move 1 pan right", names)
-        self.assertFalse([n for n in names if n.startswith("move 1") and ("tilt" in n or " y " in n)], names)
+        words = riffsheet_lib.camera.camera_words(cam)
+        self.assertIn("pan right", words)
+        self.assertNotIn("tilt", words)
 
     def test_cadence(self):
         C = riffsheet_lib.camera
@@ -1550,8 +1459,7 @@ class PathMath(unittest.TestCase):
             self.assertEqual(mv["kind"], "zoom", mv)
             self.assertTrue(mv["toward"], mv)
             self.assertRegex(riffsheet_lib.camera.move_words(mv), rf"^push in 1\.50x toward {px:.2f},{py:.2f} ")
-            values = dict((name, v) for _, name, v, *_ in riffsheet_lib.camera.camera_values(only_moves([mv])))
-            self.assertAlmostEqual(values["move 1 toward x"], px, delta=0.01)
+            self.assertAlmostEqual(mv["about"][0], px, delta=0.01)
 
     def test_amounts_measured_on_the_frame_not_on_the_first_picture(self):
         # a 3x push-in toward a point near the right edge leaves the shot's first frame's center far off the frame
@@ -1606,15 +1514,7 @@ class PathMath(unittest.TestCase):
         self.assertLessEqual(abs(first["shift"][0] - want[0]), PLACE / 2, (first, want))
         words = riffsheet_lib.camera.move_words(first)
         self.assertRegex(words, r"^push in 1\.(49|50|51)x 0\.\d+-1\.\d+ s and pan right 0\.3\d 0\.\d+-2\.\d+ s$")
-        names = [name for _, name, *_ in riffsheet_lib.camera.camera_values(only_moves([first]))]
-        for name in ("move 1 push in from", "move 1 push in to", "move 1 pan right from", "move 1 pan right to"):
-            self.assertIn(name, names)
-        # the words' numbers are the item's values
-        it = riffsheet_lib.ledger.item("camera:S1", "camera", (0, 3.3), words, riffsheet_lib.camera.camera_values(
-            only_moves([first])))  # fmt: skip
-        values = riffsheet_lib.coverage.item_values("", it, None, [])
-        for n in riffsheet_lib.sources.numbers(words):
-            self.assertTrue(riffsheet_lib.sources.agrees(n, values, 1 / 24), (n, words))
+        self.assertEqual(set(first["times"]), {"z", "x"})  # each piece with its own time
 
     def test_the_largest_moves_by_how_far_the_content_moves(self):
         # the SHOTS line's largest moves are ranked by how far each moves the frame's content, pans, tilts and zooms
@@ -1670,11 +1570,6 @@ class PathMath(unittest.TestCase):
                    "cadence": None, "moves": [], "picture": None, "unresolved": []}  # fmt: skip
             words = C.camera_words(cam)
             self.assertEqual("outside the moves" in words, steady == "smooth", words)
-            values = riffsheet_lib.coverage.item_values(
-                "", riffsheet_lib.ledger.item("camera:S1", "camera", (0, 2), words, C.camera_values(cam)), None, []
-            )
-            for n in riffsheet_lib.sources.numbers(words):
-                self.assertTrue(riffsheet_lib.sources.agrees(n, values, 1 / FPS), (n, words))
         self.assertIn("smooth (shake 0.0001 place, 0.0002 size); outside the moves the path ranges size 0.0219", words)
 
     def test_shake_components(self):
@@ -1781,11 +1676,7 @@ class LeftOut(unittest.TestCase):
         self.assertLessEqual(abs(mv["shift"][0] - content_shift(0, 44, TRUTH3)[0]), PLACE, mv)
         self.assertGreaterEqual(mv["picture"]["with"], 0.7, mv)
         self.assertEqual(rec["left_out"], [{"box": [0.0, 0.09, 1.0, 0.23], "from": None, "to": None}])
-        item = riffsheet_lib.ledger.by_id(self.d)["camera:caption:S1"]
-        self.assertEqual(item["kind"], "camera")
-        values = {v["name"]: v["value"] for v in item["values"]}
-        self.assertEqual(values["move 1 pan right"], abs(mv["shift"][0]))
-        self.assertNotIn("0.09", item["summary"])  # the boxes are on the printout's first line, not in the item
+        self.assertIn(f"pan right {abs(mv['shift'][0]):.2f}", out)
         self.assertIn("left out 0.00,0.09,1.00,0.23 (all the run)", out)
         self.assertIn("camera (picture outside the boxes) ", out)
 
@@ -1821,7 +1712,7 @@ class LeftOut(unittest.TestCase):
         else:
             self.assertIn("follows the picture nowhere", cam["why"])
 
-    def test_the_record_the_sheet_and_the_ledger(self):
+    def test_the_record_and_the_sheet(self):
         rec, out = self.runs["caption"]
         self.assertEqual(rec["kind"], "camera")
         # the run's window is the frames it shows; its shot's span runs up to the next shot's first frame, as SHOTS
@@ -1832,17 +1723,14 @@ class LeftOut(unittest.TestCase):
         self.assertEqual(rec["changes"], [])
         self.assertEqual(rec["images"][0]["path"], "look/caption.jpg")
         self.assertTrue(os.path.exists(os.path.join(self.d, "look", "caption.jpg")))
-        self.assertIn("in a mark: {words|seen:caption}", out)
-        with open(os.path.join(self.d, "frames.json"), encoding="utf-8") as fh:
-            pts = json.load(fh)["pts"]
-        view = riffsheet_lib.details.confirm_views(index(self.d), pts, self.d)["caption"]
-        self.assertEqual((view["span"], view["sheet"]), (rec["window"], "camera"))
-        regions = cs("build", self.d).stdout.split("TEXT REGIONS read so far (use the name in the judgment file): ")[1]
+        self.assertEqual(rec["images"][0]["span"], rec["window"])
+        regions = cs("build", self.d).stdout.split("TEXT AND ELEMENT RUNS so far (a caption's or graphic's region in "
+                                                   "the readings): ")[1]  # fmt: skip
         self.assertNotIn("caption", regions.splitlines()[0])
-        # again under its name: its items are replaced
+        # again under its name: its record is replaced
         ok(self, cs("camera", self.d, "--shot", "S1", "--leave-out", "0,0.09,1,0.23", "--name", "caption"))
-        ids = [it["id"] for it in riffsheet_lib.ledger.load(self.d) if it["id"].startswith("camera:caption:")]
-        self.assertEqual(ids, ["camera:caption:S1"])
+        with open(os.path.join(self.d, "look", "caption.json"), encoding="utf-8") as fh:
+            self.assertEqual([sh["id"] for sh in json.load(fh)["shots"]], ["S1"])
 
     def test_a_box_s_time_holds_the_frames_its_printed_times_name(self):
         # @S-E holds the frames from S up to E as the scan prints their times, not the frame at E: a shot's span or a
@@ -1978,25 +1866,19 @@ class Layers(unittest.TestCase):
     def test_one_run_every_shot_and_every_shot_change(self):
         self.assertEqual(sorted(self.shots, key=lambda x: int(x[1:])), [f"S{k}" for k in range(1, 12)])
         self.assertEqual(sorted(self.changes, key=lambda x: int(x.split(":")[1])), [f"cut:{k}" for k in range(1, 11)])
-        items = riffsheet_lib.ledger.by_id(self.d)
-        for k in range(1, 12):
-            it = items[f"camera:all:S{k}"]
-            self.assertEqual((it["kind"], it["time"]), ("camera", self.shots[f"S{k}"]["window"]))
+        C = riffsheet_lib.camera
         for k in range(1, 11):
-            it = items[f"camera:all:cut:{k}"]
-            self.assertEqual(it["kind"], "framing")
-            self.assertTrue(it["values"], it)
-        # where a shot's boxes are those of a run over that shot alone, its values are that run's
-        self.assertEqual(items["camera:all:S1"]["values"], items["camera:caption:S1"]["values"])
+            self.assertIn("framing", self.changes[f"cut:{k}"])
+        # where a shot's boxes are those of a run over that shot alone, its camera is that run's
+        with open(os.path.join(self.d, "look", "caption.json"), encoding="utf-8") as fh:
+            alone = json.load(fh)["shots"][0]
+        self.assertEqual(self.shots["S1"]["words"], alone["words"])
         # a shot where nothing is left out is measured as the scan measures it
         self.assertFalse(self.shots["S4"]["left_out"])
-        self.assertEqual(items["camera:all:S4"]["values"], items["camera:S4"]["values"])
-        # one sheet: its pages in time order, each a view spanning its own frames
-        with open(os.path.join(self.d, "frames.json"), encoding="utf-8") as fh:
-            pts = json.load(fh)["pts"]
-        views = riffsheet_lib.details.confirm_views(index(self.d), pts, self.d)
-        spans = [views[riffsheet_lib.details.view_name(im["path"])]["span"] for im in self.all["images"]]
-        self.assertEqual(spans, [im["span"] for im in self.all["images"]])
+        self.assertEqual(C.camera_words(self.shots["S4"]["camera"]), C.camera_words(self.ix["shots"][3]["camera"]))
+        # one sheet: its pages in time order, each spanning its own frames
+        spans = [im["span"] for im in self.all["images"]]
+        self.assertEqual(spans, sorted(spans))
         self.assertEqual((spans[0][0], spans[-1][1]), (self.all["window"][0], self.all["window"][1]))
         # each shot's span runs up to the next shot's first frame (the last one's, to the video's end), as SHOTS prints,
         # but where the next shot comes in by a gradual change with a switch frame inside it: the change's own frames
@@ -2033,7 +1915,8 @@ class SmallBoxLeftOut(unittest.TestCase):
                          abs(g["to"] - w["to"]) <= 1.5 / FPS] + [abs(a - b) <= 0.011 for a, b in zip(
                              g["shift"] + g.get("about", []), w["shift"] + w.get("about", []))]  # fmt: skip
                 self.assertTrue(all(close), (sh["id"], C.move_words(g), C.move_words(w)))
-        cuts = {iid: e for e, iid in riffsheet_lib.coverage.change_ids(ix["events"])}
+        ids = riffsheet_lib.camerafollow.shot_change_ids(ix["events"])
+        cuts = {ids[e["frame"]]: e for e in ix["events"] if e["kind"] == "cut"}
         for ch in rec["changes"]:
             want = cuts[ch["id"]]["framing"]
             self.assertEqual(
@@ -2051,8 +1934,6 @@ class NothingLeftOut(unittest.TestCase):
         r = cs("camera", d, "--shot", "S5", "--name", "whole5")
         ok(self, r)
         self.assertIn("nothing left out", r.stdout)
-        items = riffsheet_lib.ledger.by_id(d)
-        self.assertEqual(items["camera:whole5:S5"]["values"], items["camera:S5"]["values"])
         with open(os.path.join(d, "look", "whole5.json"), encoding="utf-8") as f:
             rec = json.load(f)
         C = riffsheet_lib.camera

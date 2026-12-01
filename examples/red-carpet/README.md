@@ -1,6 +1,6 @@
 # Example: red carpet (12 seconds, edited to music, nobody speaks)
 
-A video of ours: a young woman slumps on a fire escape at dusk under the caption "can't tonight, way too much going on", kicks her sneaker into the lens, and the picture fades into a car at night, then a red-carpet arrival at a hotel. Watch it at https://riffkit.ai/showcase/hero-center-v2.mp4 (not included here).
+A video of ours: a young woman slumps on a fire escape at dusk under the caption "can't tonight, way too much going on", kicks her sneaker into the lens, and the picture fades into a car at night, then a red-carpet arrival at a hotel. Watch it at https://riffkit.ai/showcase/hero-center-v2.mp4 (not included here). It was made, and last rebuilt, with riffsheet 0.3.2 and earlier releases: its `judgment.json` and its `riffsheet.json` (`format_version` 2) are in the form of those releases, not in the account and readings of 0.4.
 
 ## How this result was made
 

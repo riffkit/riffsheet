@@ -14,12 +14,8 @@ from tests.clips import CLIPS, FPS, H, W, cs, ff, index, jpeg_size, ok, refused,
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib.constants  # noqa: E402
-import riffsheet_lib.coverage  # noqa: E402
-import riffsheet_lib.details  # noqa: E402
-import riffsheet_lib.ledger  # noqa: E402
 import riffsheet_lib.media  # noqa: E402
 import riffsheet_lib.sheets  # noqa: E402
-import riffsheet_lib.sources  # noqa: E402
 import riffsheet_lib.track  # noqa: E402
 
 EW, EH = 160, 80  # the element: a yellow rounded box with dark text
@@ -444,73 +440,16 @@ class CameraMoves(unittest.TestCase):
 
 
 class TrackRecords(unittest.TestCase):
-    """What `track` writes besides its measurements: the ledger items, the follow-up record, the evidence."""
+    """What `track` writes besides its measurements: the movements' ids, the follow-up record, the evidence."""
 
-    def test_ledger_items_replace_their_own(self):
-        rec, out, d = track(self, "track", "ledgered", f"{POP6 / FPS - 0.15}", f"{60 / FPS - 0.05}", "--box", BOX)
-        ids = [it["id"] for it in riffsheet_lib.ledger.load(d) if it["id"].startswith("move:ledgered:")]
-        self.assertEqual(ids, ["move:ledgered:1"])
-        item = riffsheet_lib.ledger.by_id(d)["move:ledgered:1"]
-        self.assertEqual(item["kind"], "move")
-        self.assertEqual(item["time"], [round(POP6 / FPS, 3), round((POP6 + 6) / FPS, 3)])
-        self.assertIn("enter", item["summary"])
-        # its numbers, for a statement citing it as measured: the steps, the length, its start and end, its overshoot,
-        # its fitted ease and the entrance's keys, the offsets also as amounts named by their direction
-        keys = {k: v for k, v in rec["enter"].items() if k not in ("enter_style", "enter_ease")}
-        dx, dy = keys["enter_dx"], keys["enter_dy"]
-        keys[f"enter: starts {'right of' if dx >= 0 else 'left of'} where it holds"] = abs(dx)
-        keys[f"enter: starts {'below' if dy >= 0 else 'above'} where it holds"] = abs(dy)
+    def test_a_run_again_replaces_its_movements(self):
+        rec, out, d = track(self, "track", "again", f"{POP6 / FPS - 0.15}", f"{60 / FPS - 0.05}", "--box", BOX)
         seg = next(s for s in rec["segments"] if s.get("id"))
-        values = {v["name"]: v["value"] for v in item["values"]}
-        self.assertEqual(
-            {k: values.get(k) for k in ("frames", "duration", *keys)},
-            {"frames": seg["frames"], "duration": round(seg["to"] - seg["from"], 3), **keys},
-        )
-        self.assertEqual(
-            (values["scale at start"], values["scale at end"]), (seg["start"]["scale"], seg["end"]["scale"])
-        )
-        self.assertEqual(values["overshoot scale"], seg["overshoot"]["scale"])  # it reaches 1.1 on its way to 1
-        self.assertEqual([values[f"ease {k}"] for k in ("x1", "y1", "x2", "y2")], seg["ease"])
-        self.assertEqual(seg["id"], "move:ledgered:1")
-        self.assertIn("move:ledgered:1", out)
-        # the same name again: its items are replaced, not added
-        track(self, "track", "ledgered", f"{POP6 / FPS - 0.15}", f"{60 / FPS - 0.05}", "--box", BOX)
-        ids = [it["id"] for it in riffsheet_lib.ledger.load(d) if it["id"].startswith("move:ledgered:")]
-        self.assertEqual(ids, ["move:ledgered:1"])
-
-    def test_every_number_an_item_prints_is_one_of_its_values(self):
-        """Each item's summary (the line `track` prints for it), written into a measured statement as printed, agrees
-        number by number with the item's values: every entrance and exit by its start and end, also those after the
-        first, which carry no enter_* or exit_* keys; an overshoot and a fitted ease by their own values; a run of
-        small movements by its count and its largest movement."""
-        runs = (("track", "every", "0.2", "7.3", "--box", BOX),
-                ("track_wobble", "every_wobble", "0", "3.95", "--box", "0.2,0.2,0.6,0.6"))  # fmt: skip
-        seen = []
-        for clip, name, start, end, *extra in runs:
-            rec, out, d = track(self, clip, name, start, end, *extra)
-            items = {it["id"]: it for it in riffsheet_lib.ledger.load(d) if it["id"].startswith(f"move:{name}:")}
-            src = riffsheet_lib.sources.Sources(
-                d,
-                {},
-                items,
-                lambda it, d=d: riffsheet_lib.coverage.item_values(d, it, None, []),
-                {},
-                {},
-                False,
-                1 / FPS,
-            )
-            for iid, it in items.items():
-                words = it["summary"].split(": ", 1)[1]
-                self.assertIn(words.split("; partly unresolved")[0], out)  # as printed
-                src.take("{" + words + "|measured:" + iid + "}", it["time"], "here", [])
-                m = src.marks[-1]
-                self.assertEqual(m["checks"]["numbers agree"]["state"], "passed", (it["summary"], m["checks"]))
-                seen.append(words)
-        kinds = [
-            k for k in ("enter", "exit", "move", "small movements", "overshoot", "ease [") if any(k in w for w in seen)
-        ]
-        self.assertEqual(len(kinds), 6, seen)
-        self.assertGreater(sum("enter," in w for w in seen), 1, seen)  # entrances after the first
+        self.assertEqual((seg["id"], seg["kind"]), ("move:again:1", "enter"))
+        self.assertEqual((seg["from"], seg["to"]), (round(POP6 / FPS, 3), round((POP6 + 6) / FPS, 3)))
+        self.assertIn("move:again:1", out)
+        rec2, out2, d = track(self, "track", "again", f"{POP6 / FPS - 0.15}", f"{60 / FPS - 0.05}", "--box", BOX)
+        self.assertEqual(rec2["segments"], rec["segments"])  # its record replaced by the same measurement
 
     def test_record_and_evidence(self):
         rec, out, d = track(self, "track", "evidence", f"{POP1 / FPS - 0.15}", f"{30 / FPS - 0.05}", "--box", BOX)
@@ -535,14 +474,9 @@ class TrackRecords(unittest.TestCase):
         self.assertEqual(len(f), 1)
         self.assertEqual(f[0]["frames"], [rec["ref_frame"]])
         self.assertIn("look/evidence.jpg", out)
-        # the evidence sheet is a view a seen: mark can cite, showing the window; the record is no text region
-        self.assertIn("in a mark: {words|seen:evidence}", out)
-        idx = index(d)
-        with open(os.path.join(d, "frames.json"), encoding="utf-8") as fh:
-            pts = json.load(fh)["pts"]
-        view = riffsheet_lib.details.confirm_views(idx, pts, d)["evidence"]
-        self.assertEqual((view["span"], view["sheet"]), (rec["window"], "track"))
-        regions = cs("build", d).stdout.split("TEXT REGIONS read so far (use the name in the judgment file): ")[1]
+        # the record is no region a caption or graphic reads
+        regions = cs("build", d).stdout.split("TEXT AND ELEMENT RUNS so far (a caption's or graphic's region in the "
+                                              "readings): ")[1]  # fmt: skip
         self.assertNotIn("evidence", regions.splitlines()[0])
 
     def test_a_name_another_command_wrote_under_is_refused(self):
@@ -558,7 +492,6 @@ class TrackRecords(unittest.TestCase):
         refused(self, r, "--name logo_text: `text` already wrote look/logo_text")
         with open(os.path.join(d, "look", "logo_text.json"), encoding="utf-8") as fh:
             self.assertEqual(fh.read(), region)
-        self.assertFalse(any(it["id"].startswith("move:logo_text:") for it in riffsheet_lib.ledger.load(d)))
         track(self, "track", "logo_track", "1.0", "1.5", "--box", LOGO)
         for cmd, extra in (("text", ("--box", LOGO)), ("element", ("--box", LOGO, "--at", "1.2"))):
             r = cs(cmd, d, *extra, "--name", "logo_track")
@@ -567,19 +500,16 @@ class TrackRecords(unittest.TestCase):
         refused(self, cs("frames", d, "--from", "1", "--to", "1.2", "--name", "logo_text"), "`text` already wrote")
         track(self, "track", "logo_track", "1.0", "1.5", "--box", LOGO)  # its own name: replaced
 
-    def test_small_movements_in_a_row_are_one_item(self):
+    def test_small_movements_in_a_row_are_one(self):
         """A wobbling camera: each small movement (under 0.02 of the frame) is in the record, but the run of them is
-        one ledger item, printed once; the pan after it is an item of its own."""
+        listed as one movement, printed once; the pan after it is listed on its own."""
         rec, out, d = track(self, "track_wobble", "wobble", "0", "3.95", "--box", "0.2,0.2,0.6,0.6")
-        items = [it for it in riffsheet_lib.ledger.load(d) if it["id"].startswith("move:wobble:")]
-        self.assertEqual([it["id"] for it in items], ["move:wobble:1", "move:wobble:2"])
+        ids = list(dict.fromkeys(s["id"] for s in rec["segments"] if s.get("id")))
+        self.assertEqual(ids, ["move:wobble:1", "move:wobble:2"])
         run = [s for s in rec["segments"] if s.get("id") == "move:wobble:1"]
         self.assertGreaterEqual(len(run), riffsheet_lib.track.SMALL_RUN)
-        values = {v["name"]: v["value"] for v in items[0]["values"]}
-        self.assertEqual(values["movements"], len(run))
-        self.assertLess(values["largest movement"], riffsheet_lib.track.SMALL_MOVE)
-        self.assertEqual(items[0]["time"], [run[0]["from"], run[-1]["to"]])
-        self.assertIn(f"{len(run)} small movements in a row", items[0]["summary"])
+        self.assertLess(max(riffsheet_lib.track.movement_size(s) for s in run), riffsheet_lib.track.SMALL_MOVE)
+        self.assertIn(f"{len(run)} small movements in a row", out)
         self.assertEqual(out.count("move:wobble:1"), 1)
         pan = next(s for s in rec["segments"] if s.get("id") == "move:wobble:2")  # with the last wobble before it
         self.assertLessEqual(abs(pan["end"]["dx"] - pan["start"]["dx"] + 72 / W), 0.02, pan)

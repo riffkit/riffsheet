@@ -15,7 +15,7 @@ labels: wrong reading
 **What the video shows instead, and at what time**
 
 
-**The view the statement named** (listed under `_local.confirmations` in `riffsheet.json`, or the name after the bar in its mark in the judgment file, such as `zoom_4.60_30-70-60-100`; or "none"). If you can, attach that picture from the scan folder's `look/` folder.
+**Where it comes from:** a table the tool measured (and which row), or the agent's own account. If the agent named a picture it looked at (in the scan folder's `look/` folder, such as `zoom_4.60_30-70-60-100.jpg`), attach it if you can.
 
 
 **Versions:** `python3 -I scripts/riffsheet.py --version` (in the skill's folder), and which agent wrote it:

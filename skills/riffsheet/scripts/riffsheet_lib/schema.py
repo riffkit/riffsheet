@@ -3,15 +3,13 @@
 import re
 
 from . import FORMAT_VERSION
-from .constants import FORMULA_KEYS, PACE_WORDS, VIDEO_FORMATS
+from .constants import PACE_WORDS, VIDEO_FORMATS
 
 # ----------------------------------------------------------------------------- riffsheet.json format
-# The format `build` writes, as a JSON Schema (draft 2020-12). It lives here, in the tool, so that the tool
-# on its own still checks its own output; schema/riffsheet.schema.json is this dict written out
-# (the test suite checks the two agree). Values the agent supplies verbatim (attributes, formula, notes)
-# are left open; values the tool computes are typed exactly. Fields whose wrong value `build` reports as
-# an open check (an unknown `mode` or `video_format`) are typed as strings, not enums, so that the
-# analysis is still written with the problem listed under `_local.checks`.
+# The format `build` writes, as a JSON Schema (draft 2020-12). It lives here, in the tool, so that the tool on its own
+# still checks its own output; schema/riffsheet.schema.json is this dict written out (the test suite checks the two
+# agree). Values the agent supplies verbatim (its account, a graphic's description and inline text) are left open;
+# values the tool computes are typed exactly; the sound measurements are index.json's own records, carried over.
 _NUM = {"type": "number"}
 _PAIR = {"type": "array", "items": _NUM, "minItems": 2, "maxItems": 2}
 _BOX = {"type": "array", "items": _NUM, "minItems": 4, "maxItems": 4}
@@ -19,11 +17,12 @@ _HEX = {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
 _STRS = {"type": "array", "items": {"type": "string"}}
 _SRC = {
     "type": "object",
-    "description": "where a field's value came from; untagged fields were seen by the agent",
-    "additionalProperties": {"enum": ["measured", "seen", "heard", "inferred", "cannot_judge_locally", "default"]},
+    "description": "where a value came from: measured by the tool, seen (read by the agent on frames), inferred "
+    "(taken from a measured caption of the same region), default, or not_measured",
+    "additionalProperties": {"enum": ["measured", "seen", "inferred", "default", "not_measured"]},
 }
-_NOTES = {"type": "array", "description": "free notes: corrections, uncertainties, why a value is missing"}
-# a caption's or graphic's entrance, measured by the `track` run its judgment names (`motion`): all six or none
+_NOTES = {"type": "array", "description": "free notes: corrections, why a value is missing"}
+# a caption's or graphic's entrance, measured by the `track` run its readings name (`motion`): all six or none
 _ENTER = {
     "enter_dx": {
         "type": "number",
@@ -70,9 +69,8 @@ _SOUND_AT = {
                     "id": {"type": "string"},
                     "kind": {
                         "enum": ["cut", "fade", "dissolve", "flash", "dip", "caption"],
-                        "description": "a shot change is a cut, fade or dissolve, a flash or dip over one framing "
-                        "starts no shot (earlier riffsheet versions wrote cut for every whole-picture change, "
-                        "flashes and dips included)",
+                        "description": "a shot change is a cut, fade or dissolve; a flash or dip over one framing "
+                        "starts no shot",
                     },
                     "span": _PAIR,
                     "on": {"type": "array", "items": _SOUND},
@@ -82,58 +80,66 @@ _SOUND_AT = {
         },
     },
 }
+
 ANALYSIS_SCHEMA = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "riffsheet.schema.json",
     "title": "riffsheet analysis",
-    "description": "riffsheet.json as written by `riffsheet build`. Keys starting with _ carry provenance and "
-    "measurements beside the analysis itself.",
+    "description": "riffsheet.json as written by `riffsheet build`: the agent's account, its readings as the tool "
+    "built them (spoken lines, captions, graphics) and the measurements the tables of riffsheet.md show. Keys "
+    "starting with _ carry provenance and measurements beside them.",
     "type": "object",
-    "required": [
-        "format_version",
-        "prose",
-        "audio",
-        "scene_entities",
-        "slots",
-        "metadata",
-        "_prose_segments",
-        "_local",
-    ],
+    "required": ["format_version", "account", "audio", "scene_entities", "metadata", "_local"],
     "additionalProperties": False,
     "properties": {
         "format_version": {"const": FORMAT_VERSION},
-        "prose": {"type": "string", "description": "the prose segments joined by blank lines"},
+        "account": {
+            "type": "string",
+            "description": "the agent's account as it wrote it (Markdown), with its placeholders ({{shots}}, "
+            "{{lines}}, {{captions}}, {{graphics}}, {{sound}}) where riffsheet.md puts the measured tables; the tool "
+            "does not read it",
+        },
         "audio": {
             "type": "object",
-            "required": ["voice_segments"],
+            "required": ["voice_segments", "sound"],
             "additionalProperties": False,
             "properties": {
                 "voice_segments": {"type": "array", "items": {"$ref": "#/$defs/voice_segment"}},
-                "heard": {
-                    "type": "array",
-                    "description": "what the sound is, as heard by the agent after it passed the hearing check "
-                    "(_local.hearing); absent in files written before riffsheet 0.2.0",
-                    "items": {"$ref": "#/$defs/heard"},
+                "sound": {
+                    "description": "tool-measured, as index.json's audio holds it: loudness, the quiet stretches, "
+                    "under_voice (the pauses' floors against the speech and the verdict), bands_in_quiet, pulse, end, "
+                    "mono and side_under_mix_db; events_no_word, the rises, drops and peaks no word lies under; "
+                    "no_word, the sounds no word holds by the voice's measure (absent when the voice was not "
+                    "measured); pause_windows, the least, median and most pitch stability and harmonic ratio of the "
+                    "windows over the quiet stretches under_voice measures, and how many. Numbers, not what the sound "
+                    "is. null without an audio track",
+                    "anyOf": [{"type": "null"}, {"type": "object"}],
                 },
             },
         },
         "scene_entities": {"type": "array", "items": {"$ref": "#/$defs/entity"}},
-        "slots": {"type": "array", "items": {"$ref": "#/$defs/slot"}},
         "metadata": {"$ref": "#/$defs/metadata"},
-        "_prose_segments": {"type": "array", "items": {"$ref": "#/$defs/prose_segment"}},
         "_local": {"$ref": "#/$defs/local"},
     },
     "$defs": {
         "voice_segment": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["id", "time_range", "text", "mode", "speaker", "_src", "_pace"],
+            "required": ["id", "time_range", "text", "mode", "speaker", "_src", "_pace", "_words"],
             "properties": {
                 "id": {"type": "string", "pattern": "^vs[0-9]+$"},
-                "time_range": _PAIR,
-                "text": {"type": "string"},
-                "mode": {"type": "string", "description": "on_camera_dialogue, voiceover or no_dialogue"},
-                "speaker": {"type": ["string", "null"]},
+                "time_range": {
+                    **_PAIR,
+                    "description": "measured on the voice (its first word's start, its last word's end), or read by "
+                    "the agent (_src.time_range seen, checked under _local.checks)",
+                },
+                "text": {"type": "string", "description": "the transcript's words, with the agent's spelling fixes"},
+                "mode": {
+                    "description": "on_camera_dialogue, voiceover or no_dialogue, as the agent judged it; null: not "
+                    "given",
+                    "anyOf": [{"enum": ["on_camera_dialogue", "voiceover", "no_dialogue"]}, {"type": "null"}],
+                },
+                "speaker": {"type": ["string", "null"], "description": "who speaks, in the agent's words"},
                 "_src": _SRC,
                 "_pace": {
                     "type": "object",
@@ -149,45 +155,42 @@ ANALYSIS_SCHEMA = {
                         "trend": {"enum": ["speeds up", "slows down", "even", None]},
                     },
                 },
+                "_words": {
+                    "type": "array",
+                    "description": "the line's words as the speech recognizer heard them, each with its start and end "
+                    "(by: how each was settled, `sound` measured on the voice; absent when the voice was not measured)",
+                    "items": {
+                        "type": "object",
+                        "required": ["word", "start", "end"],
+                        "additionalProperties": False,
+                        "properties": {"word": {"type": "string"}, "start": _NUM, "end": _NUM, "by": _STRS},
+                    },
+                },
                 "_notes": _NOTES,
-            },
-        },
-        "heard": {
-            "type": "object",
-            "required": ["id", "time_range", "about", "text", "clip", "_src"],
-            "additionalProperties": False,
-            "properties": {
-                "id": {"type": "string", "pattern": "^h[0-9]+$"},
-                "time_range": _PAIR,
-                "about": {"enum": ["music", "voice", "effect", "ambience", "other"]},
-                "text": {"type": "string"},
-                "clip": {"type": "string", "description": "the sound file `listen` cut, that the agent heard it in"},
-                "_src": _SRC,
             },
         },
         "entity": {
             "type": "object",
-            "required": ["id", "kind", "semantic", "time_range", "attributes", "params"],
+            "required": ["id", "kind", "time_range", "params", "_src"],
             "properties": {
                 "id": {"type": "string"},
-                "kind": {"enum": ["person", "subtitle", "graphic", "source_image"]},
-                "semantic": {"type": "string"},
+                "kind": {"enum": ["subtitle", "graphic"]},
+                "what": {"type": "string", "description": "a graphic: what it is, in the agent's words"},
                 "time_range": _PAIR,
-                "attributes": {"type": "object"},
                 "params": {"type": "object"},
                 "_src": _SRC,
                 "_notes": _NOTES,
                 "_measured_style": {"$ref": "#/$defs/measured_style"},
                 "_cues": {
                     "type": "array",
-                    "description": "a caption's cues in order: the words of each as read, and its on and off "
-                    "times, measured from the pixels of the text states it reads (absent in files written "
-                    "before riffsheet 0.4.0)",
+                    "description": "a caption's cues in order: the words of each as read, its on and off times, and "
+                    "where they came from (`from`: the `text` states it reads, their edges measured; or read, the "
+                    "agent's times read on frames)",
                     "items": {
                         "type": "object",
-                        "required": ["text", "time_range"],
+                        "required": ["text", "time_range", "from"],
                         "additionalProperties": False,
-                        "properties": {"text": {"type": "string"}, "time_range": _PAIR},
+                        "properties": {"text": {"type": "string"}, "time_range": _PAIR, "from": {"type": "string"}},
                     },
                 },
                 "_word_times": {
@@ -204,39 +207,22 @@ ANALYSIS_SCHEMA = {
                 },
                 "_word_by_word": {
                     "type": "boolean",
-                    "description": "the caption uses a text state inside which its words keep coming in (a "
-                    "reveal the `text` split did not separate)",
+                    "description": "the caption reads a text state inside which its words keep coming in (a reveal "
+                    "the `text` split did not separate)",
                 },
             },
             "additionalProperties": False,
             "allOf": [
                 {
-                    "if": {"properties": {"kind": {"const": "person"}}},
-                    "then": {"properties": {"params": {"type": "object", "additionalProperties": False}}},
-                },
-                {
                     "if": {"properties": {"kind": {"const": "subtitle"}}},
                     "then": {
-                        "required": ["_measured_style", "_src"],
+                        "required": ["_measured_style", "_cues"],
                         "properties": {"params": {"$ref": "#/$defs/subtitle_params"}},
                     },
                 },
                 {
                     "if": {"properties": {"kind": {"const": "graphic"}}},
-                    "then": {"properties": {"params": {"$ref": "#/$defs/graphic_params"}}},
-                },
-                {
-                    "if": {"properties": {"kind": {"const": "source_image"}}},
-                    "then": {
-                        "properties": {
-                            "params": {
-                                "type": "object",
-                                "required": ["description"],
-                                "additionalProperties": False,
-                                "properties": {"description": {"type": "string"}},
-                            }
-                        }
-                    },
+                    "then": {"required": ["what"], "properties": {"params": {"$ref": "#/$defs/graphic_params"}}},
                 },
             ],
         },
@@ -262,7 +248,6 @@ ANALYSIS_SCHEMA = {
                     "description": "the caption's cues in order, each its words as read: how it splits over time",
                 },
                 "voice_anchor": {"type": "string"},
-                "visual_anchor": {"type": "string"},
                 "highlight_words": {},
                 "highlight_color": {"type": "string"},
                 "enter_style": {
@@ -313,53 +298,22 @@ ANALYSIS_SCHEMA = {
                 "rows": {"type": "integer"},
             },
         },
-        "slot": {
-            "type": "object",
-            "required": ["id", "time_range", "formula", "_src"],
-            "additionalProperties": False,
-            "properties": {
-                "id": {"type": "string", "pattern": "^s[0-9]+$"},
-                "time_range": _PAIR,
-                "formula": {"type": "object", "description": "the agent's formula: " + ", ".join(FORMULA_KEYS)},
-                "_src": _SRC,
-            },
-        },
         "metadata": {
             "type": "object",
             "additionalProperties": False,
             "required": ["duration_seconds", "video_format", "language", "speaking_mode", "_src"],
             "properties": {
                 "duration_seconds": _NUM,
-                "video_format": {"type": "string", "description": "one of " + ", ".join(VIDEO_FORMATS)},
+                "video_format": {"enum": list(VIDEO_FORMATS)},
                 "language": {"type": ["string", "null"]},
                 "speaking_mode": {
-                    "enum": ["none", "on_camera", "voiceover", "mixed"],
-                    "description": "from the spoken lines; none with _src.speaking_mode cannot_judge_locally means "
-                    "the speech was not transcribed (_local.stages says why): the analysis has no spoken lines, "
-                    "and whether anyone speaks is not known; _src.speaking_mode inferred means the agent set words "
-                    "the transcript holds aside as not speech (_local.dropped_as_music), and the value rests on "
-                    "that judgment",
+                    "enum": ["none", "on_camera", "voiceover", "mixed", "not given"],
+                    "description": "from the spoken lines' modes (not given: a line has none); none with "
+                    "_src.speaking_mode not_measured means the speech was not transcribed (_local.stages says why): "
+                    "the analysis has no spoken lines, and whether anyone speaks is not known; _src.speaking_mode seen "
+                    "means the agent set words the transcript holds aside as not speech (_local.dropped_as_music)",
                 },
                 "_src": _SRC,
-            },
-        },
-        "prose_segment": {
-            "type": "object",
-            "required": ["window", "text"],
-            "additionalProperties": False,
-            "properties": {
-                "window": _PAIR,
-                "text": {"type": "string"},
-                "claims": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "properties": {
-                        "inferred": {},
-                        "uncertain": {"type": "array"},
-                        "cannot_judge_locally": {},
-                        "measured": _STRS,
-                    },
-                },
             },
         },
         "local": {
@@ -368,17 +322,16 @@ ANALYSIS_SCHEMA = {
             "required": [
                 "method",
                 "scan",
-                "tags",
+                "stages",
                 "cuts",
                 "non_cut_changes",
-                "camera_still_share",
+                "withdrawn",
+                "sound_at_picture",
                 "dropped_as_music",
-                "cannot_judge_locally",
-                "tool_gaps",
                 "followups",
-                "images_viewed",
                 "checks",
-                "confirmations",
+                "check_counts",
+                "todo",
             ],
             "properties": {
                 "method": {"type": "string"},
@@ -388,8 +341,7 @@ ANALYSIS_SCHEMA = {
                     "description": "tool-written: each optional stage (speech_recognition) and whether it ran "
                     "(by: what made it; tested: whether that was the tool's tested path, `transcribe` with the "
                     "small model, null when nothing says), failed (it was there and stopped while running; why) or "
-                    "did not run (why); "
-                    "absent in files written before riffsheet 0.2.0",
+                    "did not run (why)",
                     "additionalProperties": {
                         "anyOf": [
                             {
@@ -414,27 +366,11 @@ ANALYSIS_SCHEMA = {
                         ]
                     },
                 },
-                "hearing": {
-                    "type": "object",
-                    "description": "tool-written: the hearing check for this analysis. passed: the agent heard the "
-                    "test and its `heard` statements went out; failed, cannot_hear (the agent said it cannot open "
-                    "sound) or not_taken: what the sound is was not judged; no_audio_track: nothing to hear. "
-                    "Absent in files written before riffsheet 0.2.0",
-                    "required": ["state"],
-                    "additionalProperties": False,
-                    "properties": {
-                        "state": {"enum": ["passed", "failed", "cannot_hear", "not_taken", "no_audio_track"]},
-                        "checks_answered": {"type": "integer"},
-                        "checks_passed": {"type": "integer"},
-                    },
-                },
-                "tags": {"type": "string"},
                 "cuts": {
                     "type": "array",
                     "items": _NUM,
-                    "description": "the start of each shot after the first, where a cut, fade or dissolve brings "
-                    "another picture (earlier riffsheet versions also started a shot at a flash or dip over one "
-                    "framing)",
+                    "description": "the scan's shot changes: the start of each shot after the first, where a cut, fade "
+                    "or dissolve brings another picture (one the agent withdrew is still here: see withdrawn)",
                 },
                 "non_cut_changes": {
                     "type": "array",
@@ -452,13 +388,31 @@ ANALYSIS_SCHEMA = {
                         },
                     },
                 },
-                "camera_still_share": {"type": "object", "additionalProperties": {"type": ["number", "null"]}},
+                "withdrawn": {
+                    "type": "array",
+                    "description": "picture changes the agent judged false and took out of riffsheet.md's shot table, "
+                    "each with why: id as the agent gave it (a shot, S5, or an event, E4), the scan's event, its time, "
+                    "kind and the shot it started",
+                    "items": {
+                        "type": "object",
+                        "required": ["id", "event", "t", "kind", "shot", "why"],
+                        "additionalProperties": False,
+                        "properties": {
+                            "id": {"type": "string"},
+                            "event": {"type": "string"},
+                            "t": _NUM,
+                            "kind": {"type": "string"},
+                            "shot": {"type": ["string", "null"]},
+                            "why": {"type": "string"},
+                        },
+                    },
+                },
                 "sound_at_picture": {
                     "description": "tool-measured: which shot changes (under cuts: the cuts, fades and dissolves), "
-                    "flashes and dips over one framing (under flashes; absent in earlier files) and caption "
-                    "appearances a loudness peak, rise or drop falls on, within tolerance_s (one frame interval plus "
+                    "flashes and dips over one framing (under flashes) and caption appearances whose times are "
+                    "measured a loudness peak, rise or drop falls on, within tolerance_s (one frame interval plus "
                     "10 ms), and how many of each would by chance; times only, not what the sound is; null without "
-                    "an audio track (absent in files written before it)",
+                    "an audio track",
                     "anyOf": [
                         {"type": "null"},
                         {
@@ -484,19 +438,6 @@ ANALYSIS_SCHEMA = {
                         "properties": {"words": {}, "text": {"type": "string"}, "why": {}},
                     },
                 },
-                "cannot_judge_locally": {},
-                "tool_gaps": {"description": "the agent's record of what the tool lacked for this analysis"},
-                "own_means": {
-                    "type": "array",
-                    "description": "facts the agent established by means the tool does not provide, each with "
-                    "what it used (absent in files written before riffsheet 0.2.0)",
-                    "items": {
-                        "type": "object",
-                        "required": ["fact", "used"],
-                        "additionalProperties": False,
-                        "properties": {"fact": {"type": "string"}, "used": {"type": "string"}, "time_range": _PAIR},
-                    },
-                },
                 "followups": {
                     "type": "array",
                     "items": {
@@ -505,17 +446,10 @@ ANALYSIS_SCHEMA = {
                         "properties": {k: {} for k in ("cmd", "json", "window", "box", "frames")},
                     },
                 },
-                "images_viewed": {},
-                "checks": {
-                    "description": "every open check: the format's problems, failed source-mark checks, ledger "
-                    "items not accounted for, statements the verifier refuted, then each check that did not run "
-                    "(beginning `Did not run: `, with why); all passed only when every check ran and none failed",
-                    "anyOf": [{"const": "all passed"}, _STRS],
-                },
                 "motion": {
                     "type": "array",
                     "description": "tool-written: each caption and graphic that names the `track` run measuring "
-                    "how it moves (`motion` in the judgment): whether its entrance went into its params (enter, or "
+                    "how it moves (`motion` in the readings): whether its entrance went into its params (enter, or "
                     "enter_why), the run's exit (exit_* keys) and its unresolved stretches (absent when none names "
                     "one)",
                     "items": {
@@ -532,150 +466,38 @@ ANALYSIS_SCHEMA = {
                         },
                     },
                 },
+                "checks": {
+                    "type": "array",
+                    "description": "each time the agent read (a caption cue's or graphic's on and off, a line's "
+                    "start and end) set against the same item's nearest measured edge: agrees (within one frame "
+                    "interval), differs (by frames, up to 0.25 s) or not measured (no edge of that item that near, or "
+                    "none: why); the agent's time stands either way",
+                    "items": {
+                        "type": "object",
+                        "required": ["item", "what", "side", "read", "state"],
+                        "additionalProperties": False,
+                        "properties": {
+                            "item": {"type": "string"},
+                            "what": {"type": "string"},
+                            "side": {"enum": ["on", "off"]},
+                            "read": _NUM,
+                            "state": {"enum": ["agrees", "differs", "not measured"]},
+                            "measured": _NUM,
+                            "edge": {"type": "string"},
+                            "frames": {"type": "integer"},
+                            "why": {"type": "string"},
+                        },
+                    },
+                },
                 "check_counts": {
                     "type": "object",
-                    "description": "tool-written: how many of build's checks ran and passed, failed, and did not "
-                    "run, with why (not_run_why: each reason and how many checks it held back); the verifier's "
-                    "verdicts are counted under verification (absent in files written before riffsheet 0.4.0)",
-                    "required": ["passed", "failed", "not_run"],
+                    "required": ["agrees", "differs", "not measured"],
                     "additionalProperties": False,
-                    "properties": {
-                        "passed": {"type": "integer"},
-                        "failed": {"type": "integer"},
-                        "not_run": {"type": "integer"},
-                        "not_run_why": {"type": "object", "additionalProperties": {"type": "integer"}},
-                    },
+                    "properties": {k: {"type": "integer"} for k in ("agrees", "differs", "not measured")},
                 },
-                "ledger": {
-                    "type": "object",
-                    "description": "tool-written: the measured items the analysis has to account for, each with "
-                    "how the judgment accounts for it (empty: not accounted for); state not_run, with why, for a "
-                    "scan folder without a ledger (absent in files written before riffsheet 0.4.0)",
-                    "required": ["state", "items"],
-                    "additionalProperties": False,
-                    "properties": {
-                        "state": {"enum": ["ran", "not_run"]},
-                        "why": {"type": "string"},
-                        "items": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "required": ["id", "kind", "time", "summary", "accounted_by"],
-                                "properties": {
-                                    "id": {"type": "string"},
-                                    "kind": {"type": "string"},
-                                    "time": _PAIR,
-                                    "summary": {"type": "string"},
-                                    "accounted_by": _STRS,
-                                },
-                            },
-                        },
-                    },
-                },
-                "sources": {
-                    "type": "array",
-                    "description": "every source mark of the judgment: where it stands, its words, its source and "
-                    "what it cites, the stretch of the statement, and each check with its state (passed, failed or "
-                    "not_run, with why); absent in files written before riffsheet 0.4.0",
-                    "items": {
-                        "type": "object",
-                        "required": ["where", "words", "mark", "source", "refs", "time", "checks"],
-                        "additionalProperties": False,
-                        "properties": {
-                            "where": {"type": "string"},
-                            "words": {"type": "string"},
-                            "mark": {"type": "string"},
-                            "source": {"enum": ["seen", "measured", "inferred", "heard", "own", "uncertain"]},
-                            "refs": _STRS,
-                            "time": _PAIR,
-                            "used": {"type": "string"},
-                            "view": {"type": "string"},
-                            "agrees": _STRS,
-                            "checks": {
-                                "type": "object",
-                                "additionalProperties": {
-                                    "type": "object",
-                                    "required": ["state"],
-                                    "additionalProperties": False,
-                                    "properties": {
-                                        "state": {"enum": ["passed", "failed", "not_run"]},
-                                        "why": {"type": "string"},
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-                "skips": {
-                    "type": "array",
-                    "description": "ledger items the judgment sets aside, each with why",
-                    "items": {
-                        "type": "object",
-                        "required": ["id", "why"],
-                        "additionalProperties": False,
-                        "properties": {"id": {"type": "string"}, "why": {"type": "string"}},
-                    },
-                },
-                "report_uncertain": {
+                "todo": {
                     **_STRS,
-                    "description": "the report's statements that go out uncertain, each with its field: marked "
-                    "uncertain by the agent ({words|?}), or the verifier could not tell (absent in files written "
-                    "before riffsheet 0.4.0)",
-                },
-                "confirmations": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "required": ["where", "words", "view", "t", "box"],
-                        "additionalProperties": False,
-                        "properties": {
-                            "where": {"type": "string"},
-                            "words": {"type": "string"},
-                            "view": {"type": "string"},
-                            "t": _NUM,
-                            "box": {"anyOf": [_BOX, {"type": "null"}]},
-                        },
-                    },
-                },
-                "verification": {
-                    "type": "object",
-                    "description": "tool-written: what an independent verifier said of each statement whose words "
-                    "the tool cannot check (each marked statement, a measured one with what it cites given as text, "
-                    "wherever marks are allowed, and each sentence of segment prose with no mark or with four words "
-                    "or more outside its marks). ran: build was "
-                    "given the verifier's folder (--verified); not_run: it was not (why), and nothing was "
-                    "verified. The counts say how the statements went out: confirmed, uncertain (the verifier could "
-                    "not tell), refuted (each an open check, with what the verifier saw) and unchecked (no answer, "
-                    "changed after it was given to the verifier, or no verifier: why). Absent in files written "
-                    "before riffsheet 0.4.0",
-                    "required": ["state", "statements", "confirmed", "uncertain", "refuted", "unchecked", "claims"],
-                    "additionalProperties": False,
-                    "properties": {
-                        "state": {"enum": ["ran", "not_run"]},
-                        "why": {"type": "string"},
-                        "statements": {"type": "integer"},
-                        "confirmed": {"type": "integer"},
-                        "uncertain": {"type": "integer"},
-                        "refuted": {"type": "integer"},
-                        "unchecked": {"type": "integer"},
-                        "claims": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "required": ["where", "text", "source", "time", "verdict"],
-                                "additionalProperties": False,
-                                "properties": {
-                                    "where": {"type": "string"},
-                                    "text": {"type": "string"},
-                                    "source": {"type": ["string", "null"]},
-                                    "time": _PAIR,
-                                    "verdict": {"enum": ["confirmed", "refuted", "cannot_tell", "unchecked"]},
-                                    "saw": {"type": "string"},
-                                    "why": {"type": "string"},
-                                },
-                            },
-                        },
-                    },
+                    "description": "what build listed as left to do when it wrote this file (it never stops the build)",
                 },
             },
         },

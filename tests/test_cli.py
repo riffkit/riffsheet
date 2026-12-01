@@ -136,8 +136,7 @@ class Failures(unittest.TestCase):
         r = cs("build")  # no scan folder given
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("usage:", r.stderr)
-        self.assertEqual(riffsheet_lib.constants.EXIT_REFUSED, 3)
-        self.assertIn("3 `build` refused", cs("--help").stdout)
+        self.assertNotIn("3 `build` refused", cs("--help").stdout)  # no third status: 1 an error, 2 a usage error
 
     def test_bad_arguments(self):
         d = scan("vfr")
@@ -146,7 +145,7 @@ class Failures(unittest.TestCase):
         bad = os.path.join(clips.WORK, "bad.json")
         with open(bad, "w") as f:
             f.write("{not json")
-        refused(self, cs("build", d, "--judgment", bad), "not valid JSON")
+        refused(self, cs("build", d, "--readings", bad), "not valid JSON")
         refused(
             self,
             cs("scan", CLIPS["vfr"], "--out", os.path.join(clips.WORK, "y"), "--transcript", bad),

@@ -41,14 +41,13 @@ from .campath import (
     moved,
     picture,
     picture_checks,
-    picture_values,
     picture_words,
     runs_of,
     steps,
     still,
 )
 from .camshake import shake_of
-from .framing import _or, framing, shift_values, zoom_values
+from .framing import _or, framing
 from .util import fmt_t
 
 # ----------------------------------------------------------------------------- within a shot
@@ -560,7 +559,7 @@ def outside_words(cam):
 
 
 def camera_words(cam, most=None, what="camera (whole picture)"):
-    """A shot's camera in a few words (the SHOTS line, a ledger item's summary): `what` was measured, its
+    """A shot's camera in a few words (the SHOTS line, a `camera` run's line): `what` was measured, its
     steadiness with both shakes, the moves in time order (the `most` largest), each with the shares of the
     picture's detail that move with the fit and that hold still while it moves, the picture's shares over the shot,
     how far the path goes outside the moves, the unresolved stretches."""
@@ -631,55 +630,3 @@ def measure_camera(video, info, pts, events, shots, tmp):
         return framings, [{"measured": False, "why": why} for _ in shots]
     rows = motion(F, pts, spans)
     return framings, [shot_camera(rows, a, b, pts, info, F)[0] for a, b in spans]
-
-
-def camera_values(cam):
-    """A shot's camera as (kind, name, value), for its ledger item, each amount with its direction: over the
-    shot, the scale (over 1: larger) and the push in or pull out it makes (zoom_values); how far the path goes outside
-    the moves on each channel, both shakes, the share unresolved when the steadiness is not measured for it, a
-    frame-rate cadence's period, ratio, counts and chance, the picture's shares and boxes; each move's times, its scale,
-    the point it grows about, its shift along its axes, signed (right and down positive) and named the camera's way
-    (shift_values), and the shares that move with the fit and that hold still while it moves; each unresolved
-    stretch's times. Every number camera_words prints is one of them."""
-    if not cam or not cam.get("measured"):
-        return [("count", "frames", cam["frames"])] if cam and "frames" in cam else []
-    out = zoom_values("", cam["scale"], ("pushed in over the shot", "pulled out over the shot"))
-    out += [
-        ("share", "outside the moves x", cam["outside"]["x"]),
-        ("share", "outside the moves y", cam["outside"]["y"]),
-        ("share", "outside the moves size (log)", cam["outside"]["size"]),
-        ("share", "shake (place)", cam["shake"]["place"]),
-        ("share", "shake (size)", cam["shake"]["scale"]),
-    ]
-    if cam.get("steady") is None and cam["unresolved_share"] > UNRESOLVED_MOST:
-        out.append(("share", "unresolved share", cam["unresolved_share"]))
-    cad = cam.get("cadence")
-    if cad:
-        out += [
-            ("time", "cadence period", cad["period_s"]),
-            ("scale", "cadence: its step against the others", cad["ratio"]),
-            ("count", "cadence steps", cad["steps"]),
-            ("count", "steps measured", cad["measured"]),
-            ("share", "cadence chance", cad["chance"]),
-        ]
-    if cam.get("picture"):
-        out += picture_values(cam["picture"])
-    for k, mv in enumerate(cam["moves"], 1):
-        out += [("time", f"move {k} from", mv["from"]), ("time", f"move {k} to", mv["to"])]
-        if mv["kind"] == "zoom":
-            out += zoom_values(f"move {k} ", mv["scale"])
-            if mv.get("toward"):
-                out += [("share", f"move {k} toward {c}", v) for c, v in zip("xy", mv["about"])]
-        if mv.get("axes"):
-            out += shift_values(f"move {k} ", *mv["shift"], axes=mv["axes"])
-        times = mv.get("times") or {}
-        if len({tuple(t) for t in times.values()}) > 1:  # each piece's own time, as the words give it
-            for c, (t0, t1) in times.items():
-                name = " ".join(piece_words(mv, c).split()[:2])  # push in, pull out, pan right, tilt up ...
-                out += [("time", f"move {k} {name} from", t0), ("time", f"move {k} {name} to", t1)]
-        if mv.get("picture"):
-            pic = mv["picture"]
-            out += [("share", f"move {k} with the fit", pic["with"]), ("share", f"move {k} held", pic["held"])]
-    for k, u in enumerate(cam["unresolved"], 1):
-        out += [("time", f"unresolved {k} from", u["from"]), ("time", f"unresolved {k} to", u["to"])]
-    return out

@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 from tests import clips
-from tests.clips import CLIPS, TOOL, cs, index, judgment, ok, read, refused
+from tests.clips import CLIPS, TOOL, cs, index, ok, read, refused
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
 import riffsheet_lib.capabilities as caps  # noqa: E402
@@ -49,8 +49,8 @@ class Check(unittest.TestCase):
         R = json.loads(r.stdout)
         self.assertEqual(R["ffmpeg"]["state"], "ready")
         self.assertEqual(R["ffmpeg"]["filters_missing"], [])
-        sp, hc = R["capabilities"]
-        self.assertEqual((sp["id"], sp["state"], hc["id"]), ("speech_recognition", "missing", "hearing_check"))
+        (sp,) = R["capabilities"]
+        self.assertEqual((sp["id"], sp["state"]), ("speech_recognition", "missing"))
         # facts only: no verdict on whether this video needs it
         self.assertNotIn("verdict", R)
         self.assertNotIn("not_for_this_video", sp)
@@ -136,6 +136,27 @@ class Check(unittest.TestCase):
         if sys.platform == "darwin":
             why += ", as Homebrew's ffmpeg-full formula is on macOS and its ffmpeg formula is not"
         self.assertEqual(ff["problems"], [why])
+
+
+class SystemPackage(unittest.TestCase):
+    def test_check_says_what_needs_a_system_package(self):
+        """On Debian and Ubuntu, `python3 -m venv` needs python3-venv: a system package, and check says so (installing
+        one needs the person's yes); SKILL.md tells the agent to say so when it asks."""
+        saved = caps.importlib.util.find_spec, caps._in_venv
+        caps.importlib.util.find_spec = lambda name: None
+        caps._in_venv = lambda venv: False
+        try:
+            sp = caps.speech_status()
+        finally:
+            caps.importlib.util.find_spec, caps._in_venv = saved
+        facts = " ".join(sp["facts"])
+        self.assertIn("system package python3-venv", facts)
+        self.assertIn("the person's yes", facts)
+        skill = read(os.path.join(clips.SKILL, "SKILL.md"))
+        self.assertIn("any system package it needs", skill)
+        self.assertIn("`python3-venv`", skill)
+        self.assertNotIn("cut to music", skill)  # an agent that only sees pictures cannot tell that
+        self.assertIn("a voice-over cannot be seen", skill)
 
 
 class Stages(unittest.TestCase):
@@ -255,37 +276,22 @@ class Stages(unittest.TestCase):
         states = json.loads(read(os.path.join(d, "look", "cap.json")))["states"]
         ids = [next(s["id"] for s in states if s["on"] == t) for t in (2.3, 3.0)]
 
-        def run(name, what_happens):
-            j = judgment("Bars stand still.", *ids)
-            j.pop("lines")
-            j["captions"][0].pop("voice_anchor")
-            j["captions"][0]["semantic"] = "a caption"
-            j["segments"][1]["text"] = "Bars stand still; a hard cut at 00:04.0."
-            j["report"]["what_happens"] = what_happens
-            p = os.path.join(clips.WORK, name + ".json")
-            with open(p, "w", encoding="utf-8") as f:
-                json.dump(j, f)
-            out = os.path.join(clips.WORK, "build " + name)
-            return cs("build", d, "--judgment", p, "--out", out), out
+        def edit(R):
+            R.pop("lines")
+            R["captions"][0].pop("voice_anchor")
 
-        r, _ = run("untranscribed claim", "Three pictures in turn; nobody speaks.")
-        ok(self, r)  # the words are not read: what checks a statement is its source mark
-        self.assertIn("CHECKS: all passed", r.stdout)
-        r, out = run("untranscribed", "Three pictures in turn.")
+        r, out = clips.build_readings(d, ids, "untranscribed", edit)
         ok(self, r)
-        self.assertIn("CHECKS: all passed", r.stdout)
         self.assertIn("speaking none (speech not transcribed)", r.stdout)
         A = json.loads(read(os.path.join(out, "riffsheet.json")))
         self.assertEqual(A["_local"]["stages"]["speech_recognition"]["state"], "not_run")
-        self.assertEqual(A["metadata"]["_src"]["speaking_mode"], "cannot_judge_locally")
-        md = read(os.path.join(out, "riffsheet.md")).splitlines()
-        self.assertTrue(md[2].startswith("**Verification.** Did not run"), md[2])
-        self.assertRegex(md[4], r"^\*\*Checks\.\*\* All \d+ of the tool's checks ran and passed\.$")
-        self.assertIn("· speech not transcribed", md[6])
-        self.assertNotIn("no speech", "\n".join(md))
-        self.assertTrue(md[8].startswith("**Sound.** Not judged: no hearing check was taken"), md[8])
-        self.assertTrue(md[10].startswith("**Not in this analysis.** Speech recognition did not run:"), md[10])
-        self.assertIn("whether anyone speaks is not known", md[10])
+        self.assertEqual(A["metadata"]["_src"]["speaking_mode"], "not_measured")
+        md = read(os.path.join(out, "riffsheet.md"))
+        self.assertIn("· speech not transcribed", md.splitlines()[2])
+        self.assertNotIn("no speech", md)
+        self.assertIn("## Spoken lines\n\nNot in this analysis: Speech recognition did not run:", md)
+        self.assertIn("whether anyone speaks is not known", md)
+        self.assertIn("- Rises and drops (the words are not known): ", md)
 
 
 def fake_transcribe(t, *extra, no_speech=0.412):
@@ -378,7 +384,7 @@ class PossiblyNotSpeech(unittest.TestCase):
             ("element", d, "--box", "0.05,0.10,0.45,0.32", "--at", "5.0", "--name", "red"),
         ):
             ok(self, cs(*args))
-        r, out = clips.build_judgment(d, clips.caption_ids(d), "doubted")
+        r, out = clips.build_readings(d, clips.caption_ids(d), "doubted")
         ok(self, r)
         self.assertIn(
             ", POSSIBLY NOT SPEECH by the recognizer's own estimates (no-speech probability 0.41; language en "
@@ -392,24 +398,22 @@ class PossiblyNotSpeech(unittest.TestCase):
         self.assertNotIn("Set aside as not speech", read(os.path.join(out, "riffsheet.md")))
 
         # the same words set aside as not speech: riffsheet.md names them with the agent's reason, and
-        # speaking_mode rests on that judgment
-        def set_aside(j):
-            j["lines"] = []
-            j["music_words"] = [{"words": "0-1", "why": "flagged POSSIBLY NOT SPEECH at 0.41, and no face is in frame"}]
-            j["captions"][0]["voice_anchor"] = None
-            j["segments"][1]["text"] = "Bars stand still; a hard cut at 00:04.0."
+        # speaking_mode rests on that reading
+        def set_aside(R):
+            R["lines"] = []
+            R["music_words"] = [{"words": "0-1", "why": "flagged POSSIBLY NOT SPEECH at 0.41, and no face is in frame"}]
+            R["captions"][0]["voice_anchor"] = None
 
-        r, out = clips.build_judgment(d, clips.caption_ids(d), "doubted set aside", edit=set_aside)
+        r, out = clips.build_readings(d, clips.caption_ids(d), "doubted set aside", edit=set_aside)
         ok(self, r)
         A = json.loads(read(os.path.join(out, "riffsheet.json")))
-        self.assertEqual((A["metadata"]["speaking_mode"], A["metadata"]["_src"]["speaking_mode"]), ("none", "inferred"))
-        md = read(os.path.join(out, "riffsheet.md")).split("\n")
-        self.assertIn(" · no speech · ", md[6])
-        self.assertRegex(
-            md[8],
-            r"^\*\*Set aside as not speech\.\*\* The agent judged these words, which the speech recognizer returned, "
-            r"not to be speech, so no spoken line holds them: “[^”]+” \(00:02\.3–00:03\.4\)\. Its reason: Flagged "
-            r"POSSIBLY NOT SPEECH at 0\.41, and no face is in frame\.$",
+        self.assertEqual((A["metadata"]["speaking_mode"], A["metadata"]["_src"]["speaking_mode"]), ("none", "seen"))
+        md = read(os.path.join(out, "riffsheet.md"))
+        self.assertIn(" · no speech", md.splitlines()[2])
+        self.assertIn(
+            "Set aside as not speech by the analysis (words the speech recognizer returned): “hello world” "
+            "(00:02.3–00:03.4): flagged POSSIBLY NOT SPEECH at 0.41, and no face is in frame.\n",
+            md,
         )
         # under the threshold, or from a recognizer that gives no such estimate: nothing is printed
         ok(self, fake_transcribe(t, no_speech=0.011))
@@ -424,7 +428,7 @@ class PossiblyNotSpeech(unittest.TestCase):
     def test_words_set_aside_beside_a_spoken_line(self):
         """A spoken line kept and words set aside from two other ranges: the paragraph names each set, on
         one line of riffsheet.md whatever the reason or the words hold, and speaking_mode keeps the line's
-        mode, tagged as resting on the agent's judgment."""
+        mode, tagged as resting on the agent's reading."""
         t = os.path.join(clips.WORK, "t beside a line.json")
         T = json.loads(read(CLIPS["main_transcript"]))  # hello world, 2.3-3.4 s: the line kept
         hey = [{"start": 5.0, "end": 5.3, "word": " hey"}, {"start": 5.3, "end": 5.6, "word": " hey"}]
@@ -440,29 +444,25 @@ class PossiblyNotSpeech(unittest.TestCase):
         ):
             ok(self, cs(*args))
 
-        def set_aside(j):
-            j["music_words"] = [
+        def set_aside(R):
+            R["music_words"] = [
                 {"words": "2", "why": "no mouth moves through them\n\n# while a face is in frame"},
                 {"words": "3-4", "why": "repeated like a refrain, as the caption “HEY HEY.”"},
             ]
 
-        r, out = clips.build_judgment(d, clips.caption_ids(d), "beside a line", edit=set_aside)
+        r, out = clips.build_readings(d, clips.caption_ids(d), "beside a line", edit=set_aside)
         ok(self, r)
         A = json.loads(read(os.path.join(out, "riffsheet.json")))
         self.assertEqual(
-            (A["metadata"]["speaking_mode"], A["metadata"]["_src"]["speaking_mode"]), ("voiceover", "inferred")
+            (A["metadata"]["speaking_mode"], A["metadata"]["_src"]["speaking_mode"]), ("voiceover", "seen")
         )
         self.assertEqual([v["text"] for v in A["audio"]["voice_segments"]], ["hello world"])
-        md = read(os.path.join(out, "riffsheet.md")).split("\n")
-        self.assertEqual(
-            md[8:10],
-            [
-                "**Set aside as not speech.** The agent judged these words, which the speech recognizer returned, "
-                "not to be speech, so no spoken line holds them: “na na na” (00:04.2–00:04.8). Its reason: No mouth "
-                "moves through them # while a face is in frame. “hey hey” (00:05.0–00:05.6). Its reason: Repeated "
-                "like a refrain, as the caption “HEY HEY.”",
-                "",
-            ],
+        md = read(os.path.join(out, "riffsheet.md"))
+        self.assertIn(
+            "Set aside as not speech by the analysis (words the speech recognizer returned): “na na na” "
+            "(00:04.2–00:04.8): no mouth moves through them # while a face is in frame; “hey hey” (00:05.0–00:05.6): "
+            "repeated like a refrain, as the caption “HEY HEY.”\n",
+            md,
         )
 
     def test_each_line_of_a_rated_stretch_is_flagged(self):
@@ -481,40 +481,15 @@ class PossiblyNotSpeech(unittest.TestCase):
         self.assertIn("POSSIBLY NOT SPEECH: words 1-1 (L1, 3.000–3.400 s), ", r.stdout)
 
 
-class OtherMeans(clips.MainClipCase):
-    """What the agent did by its own means, and what the tool lacked, are said in riffsheet.md."""
+class OtherPath(clips.MainClipCase):
+    """A transcript that is not the tool's tested path is said where the spoken lines are."""
 
     def test_riffsheet_says_what_came_from_elsewhere(self):
-        def edit(j):
-            j["own_means"] = [{"fact": "The tone is a 440 Hz sine", "used": "a spectrum of my own", "time": [4, "end"]}]
-            j["tool_gaps"] = ["no command measures pitch"]
-
-        r, out = self.build("other means", edit=edit)
+        r, out = self.build("other path")
         ok(self, r)
         self.assertIn("OUTSIDE THE TESTED PATH: The spoken words come from a transcript given to scan", r.stdout)
-        A = json.loads(read(os.path.join(out, "riffsheet.json")))
-        self.assertEqual(
-            A["_local"]["own_means"],
-            [{"fact": "The tone is a 440 Hz sine", "used": "a spectrum of my own", "time_range": [4.0, 6.0]}],
-        )
         md = read(os.path.join(out, "riffsheet.md"))
-        self.assertIn("**Outside the tool's tested path.** The spoken words come from a transcript", md)
-        self.assertIn("## Established by the agent's own means, outside the tool", md)
-        self.assertIn("- The tone is a 440 Hz sine (used: a spectrum of my own; 00:04.0–00:06.0).", md)
-        self.assertIn("## What the tool lacked here (recorded by the agent)\n\n- no command measures pitch", md)
-        r, _ = self.build("bad other means", edit=lambda j: j.update(own_means=[{"fact": "x"}]))
-        self.assertIn("own_means[0]: give each as", r.stdout)
-        # wrong types are problems listed by build, never a traceback or a list of characters
-        for change, needle in (
-            ({"own_means": "a spectrum"}, "own_means: give a list"),
-            ({"own_means": [{"fact": {"a": 1}, "used": "x"}]}, "own_means[0]: give each as"),
-            ({"own_means": [{"fact": "x", "used": "y", "time": [{"a": 1}, 2]}]}, "own_means[0]: 'time' is"),
-            ({"tool_gaps": "no pitch command"}, "tool_gaps: give a list"),
-        ):
-            r, out = self.build("bad other means", edit=lambda j, c=change: j.update(c))
-            ok(self, r)
-            self.assertIn(needle, r.stdout)
-            self.assertNotIn("\n- n\n", read(os.path.join(out, "riffsheet.md")))
+        self.assertIn("## Spoken lines\n\nOutside the tool's tested path: The spoken words come from a transcript", md)
 
 
 class NoHomeFolder(clips.MainClipCase):
@@ -544,16 +519,14 @@ class NoHomeFolder(clips.MainClipCase):
         with open(p, "w", encoding="utf-8") as f:
             json.dump(idx, f)
 
-        def edit(j):
-            j["own_means"] = [{"fact": "The tone is a 440 Hz sine", "used": f"a spectrum from {home}/bin/spec"}]
-
-        j = judgment("Bars stand still.", *self.ids)
-        edit(j)
         jp = os.path.join(clips.WORK, "private.json")
         with open(jp, "w", encoding="utf-8") as f:
-            json.dump(j, f)
+            json.dump(clips.readings(*self.ids), f)
+        ap = os.path.join(clips.WORK, "private.md")
+        with open(ap, "w", encoding="utf-8") as f:
+            f.write(f"The tone is a 440 Hz sine, by a spectrum from {home}/bin/spec.\n\n{{{{lines}}}}\n")
         out = os.path.join(clips.WORK, "build private")
-        ok(self, cs("build", d, "--judgment", jp, "--out", out, env=dict(os.environ, HOME=home)))
+        ok(self, cs("build", d, "--readings", jp, "--account", ap, "--out", out, env=dict(os.environ, HOME=home)))
         for name in ("riffsheet.json", "riffsheet.md"):
             text = read(os.path.join(out, name))
             self.assertNotIn(home, text, name)
@@ -582,7 +555,7 @@ class Words(unittest.TestCase):
             "video_format": "single_shot",
             "speaking_mode": "none",
             "language": "es",
-            "_src": {"language": "seen", "speaking_mode": "cannot_judge_locally"},
+            "_src": {"language": "seen", "speaking_mode": "not_measured"},
         }
         self.assertEqual(
             report.headline(m, 4, 0),

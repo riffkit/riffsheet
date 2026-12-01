@@ -25,7 +25,7 @@ def load_dir(d):
     if not os.path.exists(idx.get("video", "")):
         die(
             f"the video this scan was made from is no longer at {idx.get('video')}; scan it again (a new scan "
-            f"into this folder starts its analysis over: run the follow-up commands and the hearing check again)"
+            f"into this folder starts its analysis over: run the follow-up commands again)"
         )
     set_timeout(run_timeout_for(idx["facts"].get("duration_video_s", 0)))
     return idx, fr["pts"], words
@@ -161,7 +161,7 @@ def name_owner(idx, name):
 
 def claim_name(idx, name, cmd):
     """Refuse a name another command's files in look/ already go by: `cmd` would replace them (a text region or
-    element record build reads, a sheet a mark cites). Running the same command again under its name replaces
+    element record build reads, a sheet the agent opens). Running the same command again under its name replaces
     what it wrote, as documented."""
     owner = name_owner(idx, name)
     if owner is not None and owner != cmd:

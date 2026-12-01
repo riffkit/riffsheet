@@ -18,9 +18,7 @@ import re
 import shutil
 import statistics
 
-from . import ledger
 from .constants import HOLD_T
-from .details import view_name
 from .media import extract_cells, run, select_graph
 from .scandir import (
     claim_name,
@@ -1374,7 +1372,7 @@ MOVE_TOL = {"dx": 0.002, "dy": 0.002, "scale": 0.01, "rot": 0.5, "opacity": 0.03
 # overshoots) only past these: about the fit's own spread on a held region
 SMALL_MOVE = 0.02  # a movement that changes the region by less than this (movement_size: a share of the frame, or
 # the log of its scale) is small: the least the camera's own measurement counts as a move (camera.MOVE_MIN) ...
-SMALL_RUN = 3  # ... and this many small ones in a row (handheld wobble, a busy picture) are one ledger item
+SMALL_RUN = 3  # ... and this many small ones in a row (handheld wobble, a busy picture) are one listed movement
 SHEET_MAX_PAGES = 3  # the evidence sheet holds at most this many pages: past what they hold, fewer frames of each
 # movement, evenly spread, and the record says what it kept (sheet_note)
 
@@ -1391,7 +1389,7 @@ def _runs(idx):
 
 def changed(s):
     """Whether a movement changes anything past what the record counts as a change (MOVE_TOL), from its start
-    to its end or past its end (overshoot): a movement that changes nothing (`no change`) is no ledger item."""
+    to its end or past its end (overshoot): a movement that changes nothing (`no change`) is not listed."""
     a, b = s.get("start"), s.get("end")
     if not (a and b):
         return True
@@ -1414,10 +1412,10 @@ def movement_size(s):
 
 
 def item_groups(segs):
-    """The segments that are ledger items, grouped one list per item, in time order: each entrance, exit and
+    """The segments listed as movements, grouped one list per movement, in time order: each entrance, exit and
     change and each movement that changes something (changed()); a run of
     SMALL_RUN movements or more in a row, each under SMALL_MOVE (handheld wobble, a busy picture), with only holds
-    between them, is one item."""
+    between them, is one."""
     groups, run = [], []
 
     def flush():
@@ -1487,12 +1485,12 @@ def _even(idx, cap):
 
 def sheet_frames(rec, tr, cap=None):
     """Window indices to show, and a note when they are fewer than the frames to show: the reference, then for
-    each ledger item its frames from the one before it began (an entrance: the last frame without it) to the one
+    each listed movement its frames from the one before it began (an entrance: the last frame without it) to the one
     after it ended (an exit: the first without it), sampled evenly past SHEET_MOVE_FRAMES (a run of small movements
-    is one item: its frames are sampled over the whole run); for a change its first and last frames; each
+    is one movement: its frames are sampled over the whole run); for a change its first and last frames; each
     unresolved span's frames. Past `cap` frames in all, each keeps its first and last frames and fewer between,
-    then those are thinned evenly to `cap` over the whole window, which can drop some items' end frames: the note
-    says of how many items the first and last frames are shown.
+    then those are thinned evenly to `cap` over the whole window, which can drop some movements' end frames: the note
+    says of how many movements the first and last frames are shown.
     With none of these, the window's first and last frames."""
     t_of = {round(r["t"], 3): i for i, r in enumerate(rec["frames"])}
     spans, at = [], {}  # [first, last, only the ends] for each item, change and unresolved stretch
@@ -1573,7 +1571,7 @@ def draw_sheet(video, info, rec, tr, d, name, tmp):
 
 # ----------------------------------------------------------------------------- the command
 def seg_line(s):
-    """One segment, in a line of the printout and the summary of its ledger item."""
+    """One segment, in a line of the printout."""
     span = f"{fmt_t(s['from'])}-{fmt_t(s['to'])} s"
     if s["kind"] in ("absent", "hold"):
         extra = ""
@@ -1613,7 +1611,7 @@ def ease_told(s):
 
 
 def run_line(g):
-    """A run of small movements that is one ledger item, in a line of the printout and its item's summary."""
+    """A run of small movements listed as one, in a line of the printout."""
     sizes = [movement_size(s) for s in g]
     return (
         f"{fmt_t(g[0]['from'])}-{fmt_t(g[-1]['to'])} s: {len(g)} small movements in a row, with holds between, the "
@@ -1621,98 +1619,12 @@ def run_line(g):
     )
 
 
-def run_values(g):
-    """The numbers of a run of small movements as (kind, name, value): how many, their frames, the run's duration
-    and the largest movement's size."""
-    return [
-        ("count", "movements", len(g)),
-        ("count", "frames", sum(s["frames"] for s in g)),
-        ("time", "duration", round(g[-1]["to"] - g[0]["from"], 3)),
-        ("share", "largest movement", round(max(movement_size(s) for s in g), 4)),
-    ]
-
-
 def item_segments(rec):
-    """{ledger id: its segments, in order}: one segment, or the run of small movements the item stands for."""
+    """{movement id: its segments, in order}: one segment, or the run of small movements it stands for."""
     out = {}
     for s in rec["segments"]:
         if s.get("id"):
             out.setdefault(s["id"], []).append(s)
-    return out
-
-
-KEY_KINDS = {"dx": "share", "dy": "share", "scale": "scale", "opacity": "share", "dur": "time"}  # an enter_* key's
-
-
-def change_values(a, b):
-    """A movement from state a to state b as (kind, name, value[, way]), each amount with a direction kept signed
-    and named by its direction (ledger.WAYS): its place at its start and end (signed, right and down positive, as
-    the summary prints it) and its shift; its size at its start and end and the change, a scale (over 1: larger)
-    with how many times larger or smaller named by its direction; its turn in degrees at its start and end and the
-    change (clockwise positive); its opacity at its start and end."""
-    out = []
-    for k, plus in (("dx", "right"), ("dy", "down")):
-        out += [
-            ("share", f"{k} at start ({plus} +)", a[k], "signed"),
-            ("share", f"{k} at end ({plus} +)", b[k], "signed"),
-        ]
-    dx, dy = rnd(b["dx"] - a["dx"], 4), rnd(b["dy"] - a["dy"], 4)
-    out += [
-        ("share", "x change (right +)", dx, "signed"),
-        ("share", "y change (down +)", dy, "signed"),
-        ("share", "moves right" if dx >= 0 else "moves left", abs(dx), "named"),
-        ("share", "moves down" if dy >= 0 else "moves up", abs(dy), "named"),
-    ]
-    out += [("scale", "scale at start", a["scale"]), ("scale", "scale at end", b["scale"])]
-    if a["scale"] > 0 and b["scale"] > 0:
-        sc = rnd(b["scale"] / a["scale"], 4)
-        out += [
-            ("scale", "scale change (over 1: larger)", sc),
-            ("scale", "grows" if sc > 1 else "shrinks", rnd(max(sc, 1 / sc), 3)),
-        ]
-    turn = rnd(b["rot"] - a["rot"], 2)
-    out += [
-        ("angle", "turn at start (clockwise +)", a["rot"], "signed"),
-        ("angle", "turn at end (clockwise +)", b["rot"], "signed"),
-        ("angle", "turn change (clockwise +)", turn, "signed"),
-        ("angle", "turns clockwise" if turn >= 0 else "turns counterclockwise", abs(turn), "named"),
-    ]
-    out += [("share", "opacity at start", a["opacity"]), ("share", "opacity at end", b["opacity"])]
-    return out
-
-
-def move_values(rec, s):
-    """The numbers of one movement as (kind, name, value[, way]), for a statement that cites it as measured: every
-    number its line (seg_line, the item's summary) prints is one of them. Its frames (steps from its start to its
-    end) and duration in seconds; its start, end and change (change_values); how far each quantity goes past its
-    end (`overshoot scale`, a share of its size like the place and the opacity; `overshoot rot` in degrees); its
-    ease's four numbers when its frames tell a curve that is not the straight line (ease_told; `ease linear` and an
-    ease too short to tell print none); for the first entrance or exit, the keys a caption or graphic takes
-    (enter_*, exit_*; the style is a word). enter_scale is a scale, the size at the first frame against the held one
-    (`pops in from 0.7x`). The offsets are signed (right and down positive) and, as the words give them, each amount
-    is also named by its direction (`enter: starts left of where it holds`), so a number given with the wrong
-    direction is told by its name."""
-    out = [("count", "frames", s.get("frames")), ("time", "duration", round(s["to"] - s["from"], 3))]
-    if s["kind"] in ("enter", "move", "exit") and s.get("start") and s.get("end"):
-        out += change_values(s["start"], s["end"])
-    for k, v in (s.get("overshoot") or {}).items():
-        out.append(("angle" if k == "rot" else "share", f"overshoot {k}", v))
-    ease = ease_told(s)
-    if ease and ease != LINEAR:
-        out += [("share", f"ease {name}", v) for name, v in zip(("x1", "y1", "x2", "y2"), ease)]
-    first = next((x for x in rec["segments"] if x["kind"] == s["kind"]), None)
-    if s["kind"] in ("enter", "exit") and first is s:  # the keys are the first entrance's (exit's): Cut.keys
-        side = s["kind"]
-        for key, v in (rec.get(side) or {}).items():
-            kind = KEY_KINDS.get(key.split("_", 1)[1])
-            offset = key.endswith(("_dx", "_dy")) and isinstance(v, (int, float))  # signed: right and down +
-            if kind:
-                out.append((kind, key, v) + (("signed",) if offset else ()))
-            if offset:
-                way = ("right of" if v >= 0 else "left of") if key.endswith("_dx") else ("below" if v >= 0 else "above")
-                at = "starts" if side == "enter" else "ends"
-                held = "where it holds" if side == "enter" else "where it held"
-                out.append(("share", f"{side}: {at} {way} {held}", abs(v), "named"))
     return out
 
 
@@ -1751,17 +1663,6 @@ def cmd_track(a):
     rec["images"] = [{"path": os.path.relpath(im["path"], d), "w": im["w"], "h": im["h"]} for im in imgs]
     shutil.rmtree(tmp, ignore_errors=True)
     write_json(os.path.join(d, "look", name + ".json"), rec, indent=1, ensure_ascii=False)
-    items = []
-    for iid, g in item_segments(rec).items():
-        t0, t1 = g[0]["from"], g[-1]["to"]
-        if len(g) == 1:
-            summary, values = f"{name}: " + seg_line(g[0]), move_values(rec, g[0])
-        else:
-            summary, values = f"{name}: " + run_line(g), run_values(g)
-        if any(u["from"] <= t1 and t0 <= u["to"] for u in rec["unresolved"]):
-            summary += f"; partly unresolved (look/{name}.json says why)"
-        items.append(ledger.item(iid, "move", (t0, t1), summary, values))
-    ledger.add(d, items, prefix=f"move:{name}:")
     record_followup(
         d,
         {
@@ -1813,4 +1714,4 @@ def print_track(rec, imgs, d, ref_given):
     )
     if rec.get("sheet_note"):
         print(f"  SHEET: {rec['sheet_note']}")
-    report_images(imgs, d, [f"{{words|seen:{view_name(im['path'])}}}" for im in imgs])
+    report_images(imgs, d)

@@ -44,7 +44,7 @@ jobs:
       - name: ffmpeg and a speech synthesizer (Linux)
         if: runner.os == 'Linux'
         # the runner's Ubuntu ships ffmpeg 8; the next step prints the version and the tool refuses anything older than 7.
-        # espeak-ng makes the hearing check's sound on Linux (macOS has say), so that path is tested here too
+        # espeak-ng speaks the voice some sound tests draw on Linux (macOS has say), so those tests run here too
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng

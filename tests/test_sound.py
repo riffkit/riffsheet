@@ -14,6 +14,7 @@ import math
 import os
 import shutil
 import statistics
+import subprocess
 import sys
 import time
 import unittest
@@ -23,7 +24,7 @@ from tests import clips
 from tests.clips import CLIPS, cs, ok, read
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
-from riffsheet_lib import audio, hearing, ledger, sound  # noqa: E402
+from riffsheet_lib import audio, sound  # noqa: E402
 
 SOUNDS = {}  # name -> path of a drawn sound
 CHORD = "0.2*sin(2*PI*261.63*t)+0.2*sin(2*PI*329.63*t)+0.2*sin(2*PI*392*t)"  # C major, held
@@ -179,13 +180,38 @@ class DrawnSounds(unittest.TestCase):
         self.assertEqual(sum(len(w["transient"]) for w in tonal[:1] + noise + self.w["silence"]), 0)
 
 
+SYNTHESIZERS = ("say", "espeak-ng", "espeak")
+
+
+def synthesizer():
+    """(name, path) of the first speech synthesizer on PATH, or None."""
+    for name in SYNTHESIZERS:
+        p = shutil.which(name)
+        if p:
+            return name, p
+    return None
+
+
+def synthesize(text, out_wav, tmp_wav):
+    """Speak `text` into out_wav (16 kHz mono WAV, no metadata) with the first synthesizer found."""
+    name, path = synthesizer()
+    if name == "say":
+        cmd = [path, "--file-format=WAVE", "--data-format=LEI16@22050", "-o", tmp_wav, "-f", "-"]
+    else:
+        cmd = [path, "-w", tmp_wav, "--stdin"]
+    subprocess.run(cmd, input=text.encode("ascii"), capture_output=True, check=True)
+    clips.ff("-i", tmp_wav, "-map_metadata", "-1", "-fflags", "+bitexact", "-ac", "1", "-ar", "16000", "-c:a",
+             "pcm_s16le", out_wav)  # fmt: skip
+    os.remove(tmp_wav)
+
+
 class Voice(unittest.TestCase):
     """A synthesized voice with known pauses, alone and over a bed: the pauses tell the beds apart."""
 
     @classmethod
     def setUpClass(cls):
         # like a missing ffmpeg: skipped on a machine without one, a failure where everything is required
-        if not hearing.synthesizer():
+        if not synthesizer():
             why = "no speech synthesizer on PATH (say, espeak-ng, espeak)"
             if os.environ.get("RIFFSHEET_REQUIRE_FFMPEG"):
                 raise RuntimeError(why + ", and RIFFSHEET_REQUIRE_FFMPEG=1 requires every program the tests use")
@@ -195,7 +221,7 @@ class Voice(unittest.TestCase):
         cls.words, t, parts = [], 0.3, []
         for i, text in enumerate(("Look at this.", "Nobody tells you", "how easy it is.")):
             p = os.path.join(d, f"phrase {i}.wav")
-            hearing.synthesize(text, p, os.path.join(d, "tmp.wav"))
+            synthesize(text, p, os.path.join(d, "tmp.wav"))
             with wave.open(p) as f:
                 n = f.getnframes() / f.getframerate()
             cls.words.append({"start": round(t, 3), "end": round(t + n, 3), "word": text})
@@ -514,7 +540,7 @@ class EdgeTracks(unittest.TestCase):
 
 
 class Scan(unittest.TestCase):
-    """What scan writes (sound.json, the ledger's sound:N items) and prints (SOUND WINDOWS)."""
+    """What scan writes (sound.json, the windows sound:N) and prints (SOUND WINDOWS)."""
 
     def test_written_listed_and_printed(self):
         d = os.path.join(clips.WORK, "scan sound")
@@ -537,20 +563,6 @@ class Scan(unittest.TestCase):
             self.assertEqual(w["continuous"], True)
             self.assertGreaterEqual(w["pitch_stability"], 0.95)
             self.assertGreaterEqual(w["harmonic_ratio"], 0.95)
-        items = {it["id"]: it for it in ledger.load(d) if it["id"].startswith("sound:")}
-        self.assertEqual(list(items), [w["id"] for w in ws])
-        self.assertEqual([items[w["id"]]["time"] for w in ws], [[w["from"], w["to"]] for w in ws])
-        self.assertEqual({it["kind"] for it in items.values()}, {"sound"})
-        self.assertEqual(
-            [items[w["id"]]["values"] for w in ws],
-            [ledger.item("x", "sound", (0, 1), "", sound.window_values(w))["values"] for w in ws],
-        )
-        # scan starts the ledger over before it adds them: its own items stay, the sound windows after them
-        ids = [it["id"] for it in ledger.load(d)]
-        cams = [f"camera:S{k}" for k in range(1, 4)]
-        self.assertEqual(ids, ["cut:1", "cut:2", "line:L0"] + cams + list(items))
-        self.assertIn(f"LEDGER (ledger.json): {len(ids)} measured item(s) the analysis accounts for (2 cut, 1 line, "
-                      f"3 camera, {len(ws)} sound); `text`, `element` and `track` add theirs", r.stdout)  # fmt: skip
         self.assertIn("track ", r.stdout.split("NEXT")[1])  # the follow-up commands it names include `track`
         block = r.stdout.split("\nSOUND WINDOWS (")[1].split("\n\n")[0]
         self.assertIn("channels: one, or two the same", r.stdout)  # a mono track: no side printed
@@ -561,7 +573,6 @@ class Scan(unittest.TestCase):
         # a scan of a video with no audio into the same folder leaves no sound windows behind
         ok(self, cs("scan", CLIPS["split"], "--out", d))
         self.assertFalse(os.path.exists(os.path.join(d, "sound.json")))
-        self.assertEqual([it for it in ledger.load(d) if it["id"].startswith("sound:")], [])
         shutil.rmtree(d)
 
     def test_without_words_the_track_is_one_window(self):

@@ -12,12 +12,13 @@ Release 0.3.0 changed what counts as a shot change. A flash or dip of the whole 
 
 Release 0.3.1 changed how `text` tells when a caption leaves, and 0.3.2 when it marks a state as showing none. Caption times were measured again on 0.3.2, on a larger set than the two videos of test 1 (below, under [Measured on 0.3.2](#measured-on-032)); those two videos were not measured again, and nothing else on this page was.
 
+Release 0.4 replaces what the agent writes and what the tool checks of it: the agent writes its own account and a short readings file, the tool puts its measured tables into the account and checks only the times the agent reads against its own edges (below, under [0.4: what the bench showed](#04-what-the-bench-showed), what led to it). Its process has not been scored yet; tests 1 and 2 below were run on the process of 0.1.0, which this release no longer has.
+
 ## What the tool does to stay accurate
 
-- It measures what can be measured instead of estimating it by eye: cut times, the frame on which each caption appears and the frame on which it is gone, and whether the camera holds still, from the frames; loudness, word times and the pace of each line, from the sound.
-- Every value in `riffsheet.json` says where it came from: measured by the tool, seen by the agent, heard by the agent (only after it passes the tool's hearing check), inferred, uncertain, established by the agent's own means, or not judged. Where the evidence does not settle a measurement, the value is left out with the reason.
-- Statements about what people wear and hold, about products and about the place must each name a large view of a moment they describe (a movement may name a sheet of consecutive frames instead). Until every one does, or is marked uncertain, the tool writes no riffsheet. The tool checks that the view exists and shows that moment, not that the agent looked at it or that the words match it: that reading is the agent's, and the tests below are what measure it.
-- What neither the pictures nor the measurements settle, such as tone of voice or what kind of music plays, is listed as not judged rather than guessed, unless the agent passed the hearing check and heard it.
+- It measures what can be measured instead of estimating it by eye: cut times and how each shot comes in, the frame on which each caption appears and the frame on which it is gone, and the camera's moves, from the frames; loudness, where each spoken word starts and ends and the pace of each line, from the sound. Where the evidence does not settle a measurement, the value is left out and said to be not measured.
+- Each value in the riffsheet's tables says whether the tool measured it or the agent read it on frames. A time the agent read is set against the tool's own edge for the same item and said to agree, to differ by so many frames, or not to be measured there; the agent's reading stands.
+- The tool reads nothing the agent writes in words: what the pictures show and what a sound is are the agent's account, and the tests below are what measure it.
 
 ## Test 1: statements checked against the frames
 
@@ -121,10 +122,27 @@ The same set of videos again (78 in all, one of which has no place to measure), 
 
 0.3.1 gives the same figures. So the box around a place's captions should hold nothing else that is drawn. Even then, a caption that fades in can get its on time late, no state of its own, or one marked NO LAYER: where a caption leaves as the next one fades in, the state can be marked NO LAYER while the next one shows. In the boxes around the captions only, 100 states are marked NO LAYER, and in 21 of them a caption that has finished fading in is on for more than half their frames. Captions that fade in were not measured on videos without such a line. The videos are not public, and captions in other styles may do better or worse.
 
+## 0.4: what the bench showed
+
+During 0.4's development, a strong model and a weaker one each analyzed four videos (8 to 45 s) in several ways, and each analysis was scored fact by fact against answer keys written beforehand for each video, the same keys for every run. Counted here are the facts each stated correctly and wrongly:
+
+| run | correct | wrong |
+|---|---|---|
+| strong model alone, no tool | 314 | 8 |
+| strong model, the tool as it stood then, with that version's full process (source marks on every statement, a ledger of measured items to account for, an independent verifier, the hearing check), two runs | 247 and 243 | 11 and 14 |
+| strong model, the same tool, writing its own account with none of that process | 298 | 16 |
+| weaker model alone | 98 | 50 |
+| weaker model, the same tool, full process | 139 | 22 |
+| weaker model, the same tool, writing its own account | 158 | 33 |
+
+The full process lost facts the same agent found with the same tool and a lighter process: caption times taken only from `text` states that did not split word-by-word captions, graphic times rounded to a tenth of a second, a rule that a reading never overrules a measurement (which forced several wrong tool edges over right readings), no place for a time or a number the agent read itself, and the hearing check's framing, under which what the sound is went unjudged. Its checks prevented few wrong statements: no wrong statement was caught by the source marks, and the verifier caught one or two. Of the strong model's 16 wrong statements with the lighter process, 13 came from a wrong tool reading (a missed jump cut, a word's end the recognizer left unworded, a sound at a cut, a camera point), which 0.4's measurement changes address. So 0.4 drops that process: the agent writes its own account, a short readings file holds the times and words the tables and `compare` need, and the tool's checks are the times read against its own edges. The weaker model did better with times rendered for it (with them its spoken lines were right more often and its captions wrong less often), so the tables stay.
+
+0.4's process itself has not been scored. Four videos and one run of most arms is a small sample.
+
 ## What these tests do not show
 
 - The checking agents are the same kind of model as the agent that wrote the riffsheets. They can share its blind spots, and an error both miss is not counted.
-- Anything that needs hearing was not scored in test 1: tone of voice, what kind of music plays, sound effects by name. The agents in these tests could not hear, so their riffsheets mark these as not judged. Since 0.2.0 an agent that passes the hearing check may describe the sound; how accurate that is has not been scored.
+- Anything that needs hearing was not scored in test 1: tone of voice, what kind of music plays, sound effects by name. The agents in these tests could not hear, so their riffsheets marked these as not judged. In 0.4 the agent infers what the sound is from the measurements and says so; how accurate that is has not been scored on its own.
 - Results vary from run to run, by a few statements per video.
 - Ten videos is a small sample. Formats not in it may do better or worse.
 - Test 2 is one video and one run, and its scorers are the same kind of model as the agent being scored. Facts are not weighted: a color and a cut time count the same.

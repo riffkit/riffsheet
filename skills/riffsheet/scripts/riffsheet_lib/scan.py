@@ -7,7 +7,7 @@ import shutil
 import statistics
 import time
 
-from . import VERSION, ledger, util
+from . import VERSION, util
 from .audio import (
     ONSET_BLOCK_S,
     SOUND_WORDS,
@@ -19,10 +19,8 @@ from .audio import (
 from .camera import HOLD_S, MOVE_MIN, SHAKE, TURN, camera_words, measure_camera
 from .capabilities import STAGE_RECORDS, stage_lines, stages_of, untested_lines
 from .constants import LONG_VIDEO_S, REGION_SETTLE_MIN, STEP_X, STILL_LOCKED
-from .coverage import scan_items
 from .elements import element_candidates, element_line, element_record, find_panes
 from .framing import LINE_MARGIN, LINE_MIN, PLACE_ROWS, framing_words
-from .hearing import forget
 from .media import extract_cells, probe, run, run_timeout_for, set_timeout
 from .picture import (
     FIX_MOVING,
@@ -542,17 +540,15 @@ def cmd_scan(a):
         "overview_step_s": step,
         "_words": words,
     }
-    forget(out)  # a hearing record and cut sound files belong to the video they were made for
-    # so do the records and pictures follow-up commands wrote, and the earlier scan's element records and pictures
+    # the records and pictures follow-up commands wrote belong to the video they were made for, and so do the earlier
+    # scan's element records and pictures
     forget_followups(out, keep=[im["path"] for im in images])
     for m in elements:  # written after them: an element of this scan may have the id of an earlier one
         write_json(
             os.path.join(out, "look", m["id"] + ".json"), element_record(m, m["id"]), indent=1, ensure_ascii=False
         )
     write_json(os.path.join(out, "frames.json"), {"pts": pts})
-    # what the analysis has to account for starts over with the scan: follow-up commands add their items
-    ledger.replace(out, [it for it, _ in scan_items(index)])
-    record_sound(out, sound)  # DIR/sound.json and its ledger items, after the ledger starts over (none: no audio)
+    record_sound(out, sound)  # DIR/sound.json (none: no audio)
     index["scan_seconds"] = round(time.time() - t0, 2)
     write_json(os.path.join(out, "index.json"), index, indent=1, ensure_ascii=False)
     summ = summary_text(index, out)
@@ -565,8 +561,8 @@ def cmd_scan(a):
     if built:
         print(
             f"EARLIER RESULT: {os.path.join(out, 'out')} holds {' and '.join(built)} built before this scan, not "
-            f"from it; a `build` that writes there replaces them, one REFUSED or whose output breaks the format "
-            f"removes them, and any other that stops on an error leaves them"
+            f"from it; a `build` with readings or an account that writes there replaces them, and one that stops "
+            f"removes them"
         )
 
 
@@ -789,7 +785,7 @@ def summary_text(ix, out):
     if fl.get("layers"):
         L.append(
             "  Skip one whose box shows no lettering, logo or drawn shape on the overview (leaves, an edge of "
-            "furniture, a still object): say so under tool_gaps"
+            "furniture, a still object)"
         )
     span = ", ".join(f"{fmt_t(a_)}–{fmt_t(b_)} s" for a_, b_ in fl.get("untested", []))
     if span and fl.get("note"):  # the test did not run
@@ -837,16 +833,6 @@ def summary_text(ix, out):
     if ix.get("sound_at_cuts"):
         L += sound_at_lines(ix["sound_at_cuts"])
         L.append("")
-    items = [it for it, _ in scan_items(ix)] + [{"kind": "sound"} for _ in load_sound(out) or []]
-    kinds = {}
-    for it in items:
-        kinds[it["kind"]] = kinds.get(it["kind"], 0) + 1
-    L.append(
-        f"LEDGER ({ledger.LEDGER}): {len(items)} measured item(s) the analysis accounts for"
-        + (" (" + ", ".join(f"{n} {k}" for k, n in kinds.items()) + ")" if items else "")
-        + "; `text`, `element` and `track` add theirs; `build DIR` lists each with its id and time"
-    )
-    L.append("")
     L.append("IMAGES (pixel size, estimated tokens = ceil(w/28) x ceil(h/28))")
     tot = 0
     for im in ix["images"]:

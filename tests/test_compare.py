@@ -113,7 +113,7 @@ def riffsheet_for(d, name, enter=None):
     os.makedirs(out, exist_ok=True)
     more = dict(enter or {})
     doc = {
-        "format_version": 2,
+        "format_version": 3,
         "metadata": {"duration_seconds": idx["facts"]["duration_video_s"]},
         "scene_entities": [
             {
@@ -205,7 +205,7 @@ class TrackTimes(unittest.TestCase):
     """When a `track` record has its target on screen: from the absent stretches around what it saw."""
 
     def test_a_run_named_motion_or_track(self):
-        """A reading file names the run that measured an entrance as a judgment does, `motion`, or `track`."""
+        """A reading file names the run that measured an entrance as the readings file does, `motion`, or `track`."""
         import tempfile
 
         d = tempfile.mkdtemp(prefix="riffsheet-compare-")
@@ -373,7 +373,7 @@ class Compare(unittest.TestCase):
         read = reading(self.moved, MOVED, "entering")
         with open(read, encoding="utf-8") as f:
             doc = json.load(f)
-        doc["captions"][0]["motion"] = "caption_track"  # named as a judgment names it (`track` is read too)
+        doc["captions"][0]["motion"] = "caption_track"  # named as the readings file names it (`track` is read too)
         doc["graphics"] = [{"region": "block_track"}]
         with open(read, "w", encoding="utf-8") as f:
             json.dump(doc, f)
@@ -447,6 +447,28 @@ class CompareBuilt(clips.MainClipCase):
         self.assertEqual(frames(c["graphics"]), [(0, 0)])
         self.assertEqual(c["totals"]["paired"], c["totals"]["at_0"])
         self.assertEqual(c["totals"]["missing"] + c["totals"]["extra"], 0)
+
+    def test_times_read_on_frames_on_both_sides(self):
+        """The original's caption read on frames, and the remake's too: paired by those times, said to be by eye."""
+
+        def edit(R):
+            R["captions"][0]["read"] = [[2.3, 3.0, "HELLO"], [3.0, 3.7, "WORLD"]]
+
+        r, out = self.build("compare read times", edit=edit)
+        ok(self, r)
+        read = os.path.join(clips.WORK, "compare main read times.json")
+        with open(read, "w", encoding="utf-8") as f:
+            json.dump({"captions": [{"read": [[2.333, 3.0, "HELLO"], [3.0, 3.7, "WORLD"]]}]}, f)
+        r, c = run(self, out, self.d, "--read", read, name="built read times")
+        self.assertEqual(frames(c["captions"]), [(1, 0)])
+        (pair,) = c["captions"]["items"]
+        self.assertEqual((pair["original"]["times"], pair["remake"]["times"]), ("seen", "seen"))
+        self.assertIn("(by eye)", r.stdout)
+        bad = os.path.join(clips.WORK, "compare main read backwards.json")
+        with open(bad, "w", encoding="utf-8") as f:
+            json.dump({"captions": [{"read": [[3.0, 2.3, "HELLO"]]}]}, f)
+        refused(self, cs("compare", out, self.d, "--read", bad, "--out", os.path.join(clips.WORK, "cmp bad")),
+                "ends before it starts")  # fmt: skip
 
 
 if __name__ == "__main__":
