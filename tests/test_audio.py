@@ -1,5 +1,6 @@
 """Unit tests for the sound measures on hand-made level series (no video, no ffmpeg)."""
 
+import math
 import os
 import sys
 import unittest
@@ -131,6 +132,32 @@ class UnderVoice(unittest.TestCase):
         self.assertEqual((r["verdict"], r["silent"], r["continues"]), ("unclear", 0, 0))
         self.assertEqual(r["speech_db"], -20.0)
 
+    def test_the_same_mix_quieter_or_louder(self):
+        """The verdicts are set against the speech level alone: the same mix 25 dB quieter or 10 dB louder gets the
+        same verdict (a bed 12 dB under a quiet voice still stays up)."""
+        for floor in (-70, -32, -42):
+            db, words, spans = self.levels(floor)
+            want = audio.pause_verdict(db, words, spans)["verdict"]
+            for gain in (-25.0, 10.0):
+                self.assertEqual(audio.pause_verdict([x + gain for x in db], words, spans)["verdict"], want, floor)
+        db, words, spans = self.levels(-32)
+        self.assertEqual(audio.pause_verdict([x - 30 for x in db], words, spans)["verdict"], "something_continues")
+
+    def test_only_while_the_voice_speaks(self):
+        """The quiet stretches measured lie from the first word's start to the last word's end: a lead-in before the
+        voice and a tail after it are not under it; of those, the ones between words when there are 3 or more."""
+
+        def st(a, b, w=None):
+            return {"from": a, "to": b, "in_word": w}
+
+        q = {"speech_span": [1.0, 5.0], "stretches": [st(0.0, 0.9), st(1.5, 1.7), st(2.2, 2.3, "w")]}
+        q["stretches"] += [st(2.5, 2.7), st(3.5, 3.7), st(4.9, 5.2), st(5.2, 6.0)]
+        got = [(x["from"], x["to"]) for x in audio.under_voice_stretches(q)]
+        self.assertEqual(got, [(1.5, 1.7), (2.5, 2.7), (3.5, 3.7)])
+        q["stretches"] = [x for x in q["stretches"] if x["from"] != 3.5]  # two between words: every one inside
+        got = [(x["from"], x["to"]) for x in audio.under_voice_stretches(q)]
+        self.assertEqual(got, [(1.5, 1.7), (2.2, 2.3), (2.5, 2.7)])
+
     def test_a_pause_is_measured_on_the_20_ms_blocks_wholly_inside_it(self):
         db, words, _ = self.levels(-70)
         # 0.49-1.01 s holds the blocks 0.5-1.0 whole: the voice's blocks on either side are left out
@@ -185,27 +212,33 @@ class QuietStretches(unittest.TestCase):
         self.assertAlmostEqual(q["stretches"][0]["level_db"], -60.0, places=1)
 
     def test_a_gap_between_words_with_a_breath_in_it(self):
-        """A gap between the transcriber's words whose level dips under the threshold but not for 0.1 s at once (a
-        breath fills most of it) is a pause by the words; a gap the level never dips in is not (words the recognizer
-        missed)."""
-
-        def track(dip):
-            lv = [-60.0] * 50 + [-20.0] * 250  # 0.5 s at the floor, then the voice
-            for k in range(100, 150):
-                lv[k] = -30.0  # a breath, above the threshold (-40 dB, midway between floor and voice) ...
-            if dip:
-                lv[100:106] = [-60.0] * 6  # ... after 60 ms at the floor
-            lv[250:260] = [-60.0] * 10  # a quiet stretch of 0.1 s
-            return bands_of({"full": lv, "mid": lv})
-
+        """A gap between the transcriber's words that a breath fills is no quiet stretch, though its level dips under
+        the threshold for 60 ms: the level is not quiet there (SOUND WINDOWS measures the gap as a window of its own).
+        Every stretch is 0.1 s or more whose every 10 ms lies under the threshold, its level under it too."""
+        lv = [-60.0] * 50 + [-20.0] * 250  # 0.5 s at the floor, then the voice
+        lv[100:150] = [-30.0] * 50  # a breath, above the threshold (-40 dB, midway between floor and voice) ...
+        lv[100:106] = [-60.0] * 6  # ... after 60 ms at the floor
+        lv[250:260] = [-60.0] * 10  # a quiet stretch of 0.1 s
         words = [{"start": 0.5, "end": 0.97, "word": "a"}, {"start": 1.53, "end": 2.47, "word": "b"}]
         words += [{"start": 2.63, "end": 3.0, "word": "c"}]
-        q = audio.quiet_stretches(track(True), words)
+        q = audio.quiet_stretches(bands_of({"full": lv, "mid": lv}), words)
         self.assertEqual(q["threshold_db"], -40.0)
-        got = [(x["from"], x["to"], x.get("by")) for x in q["stretches"]]
-        self.assertEqual(got, [(0.0, 0.5, None), (1.0, 1.5, "words"), (2.5, 2.6, None)])
-        got = [(x["from"], x["to"]) for x in audio.quiet_stretches(track(False), words)["stretches"]]
-        self.assertEqual(got, [(0.0, 0.5), (2.5, 2.6)])
+        self.assertEqual([(x["from"], x["to"]) for x in q["stretches"]], [(0.0, 0.5), (2.5, 2.6)])
+        self.assertTrue(all(x["level_db"] < q["threshold_db"] for x in q["stretches"]))
+        self.assertEqual(q["speech_span"], [0.5, 3.0])
+
+    def test_the_high_band_over_each_stretch(self):
+        """Each stretch gives the band above 4 kHz over it against that band's own floor: a hiss 30 dB over the high
+        band's floor in a stretch the level above 60 Hz calls quiet (a rumble holds that level up) shows there."""
+        full = [-20.0] * 100 + [-55.0] * 30 + [-20.0] * 100 + [-55.0] * 30 + [-20.0] * 40
+        low = [x - 1 for x in full]  # the voice and a rumble, in the low band
+        high = [-90.0] * 300
+        high[230:250] = [-60.0] * 20  # a hiss, 30 dB over the high band's floor, in the second stretch
+        q = audio.quiet_stretches(bands_of({"full": full, "low": low, "high": high}), [])
+        self.assertEqual([(x["from"], x["to"]) for x in q["stretches"]], [(1.0, 1.3), (2.3, 2.6)])
+        self.assertEqual(q["high_floor_db"], -90.0)
+        self.assertAlmostEqual(q["stretches"][0]["high_db"], -90.0, places=1)
+        self.assertAlmostEqual(q["stretches"][1]["high_db"], -60.0 - 10 * math.log10(30 / 20), places=1)
 
     def test_no_contrast_no_stretch(self):
         q = audio.quiet_stretches(self.track(floor=-23.0), [])
@@ -263,13 +296,14 @@ class SoundAtPicture(unittest.TestCase):
     def test_on_off_and_nearest(self):
         events = [ev("peak", 1.0), ev("cliff_rise", 1.01), ev("cliff_drop", 2.5), ev("cliff_rise", 5.0)]
         changes = [
-            {"id": "E1", "kind": "cut", "span": [1.02, 1.02]},  # on the peak; the rise 10 ms later is the same onset
+            {"id": "E1", "kind": "cut", "span": [1.02, 1.02]},  # on the peak and the rise 10 ms after it: one onset
             {"id": "E2", "kind": "cut", "span": [2.0, 2.0]},  # half a second before the drop
             {"id": "E3", "kind": "cut", "span": [3.6, 3.7]},  # nothing within 1 s
             {"id": "E4", "kind": "cut", "span": [4.9, 4.96]},  # a gradual change the rise lands just after
         ]
         r = audio.sound_at(changes, events, 0.043)
-        self.assertEqual(r[0]["on"], [{"type": "peak", "t": 1.0, "dt": -0.02, "db": -10.0}])
+        # the peak at 1.00 and the rise at 1.01 are one moment, given as the rise (it carries each band's change)
+        self.assertEqual(r[0]["on"], [{"type": "cliff_rise", "t": 1.01, "dt": -0.01, "db": -10.0}])
         self.assertEqual((r[1]["on"], r[1]["nearest"]), ([], {"type": "cliff_drop", "t": 2.5, "dt": 0.5, "db": -10.0}))
         self.assertEqual((r[2]["on"], r[2]["nearest"]), ([], None))
         self.assertEqual([x["t"] for x in r[3]["on"]], [5.0])

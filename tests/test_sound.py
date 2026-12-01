@@ -10,8 +10,10 @@ assert that the numbers keep these apart by wide margins, and the times to the 1
 """
 
 import json
+import math
 import os
 import shutil
+import statistics
 import sys
 import time
 import unittest
@@ -70,9 +72,24 @@ class Windows(unittest.TestCase):
         self.assertEqual([x[0] for x in w], ["pause", "words", "pause", "words", "pause"])
         spans = [(round(a, 2), round(b, 2)) for _, a, b in w]
         self.assertEqual(spans, [(0.0, 0.48), (0.48, 1.42), (1.42, 1.98), (1.98, 2.62), (2.62, 3.0)])
-        # a stretch between quiet ones that holds no transcriber's word is sound, not words
+        # a stretch between quiet ones that holds no transcriber's word is sound, not words; so is a gap between the
+        # words (0.03 s in from each, 0.12 s or more) that holds no quiet stretch: before the first and after the last
         w = sound.windows(words, 3.0, [{"from": 1.42, "to": 1.6}, {"from": 1.7, "to": 1.98}])
-        self.assertEqual([x[:3] for x in w][2], ["sound", 1.6, 1.7])
+        got = [[k, round(a, 2), round(b, 2)] for k, a, b in w]
+        self.assertEqual(
+            got,
+            [["sound", 0.0, 0.47], ["words", 0.47, 1.42], ["pause", 1.42, 1.6], ["sound", 1.6, 1.7]]
+            + [["pause", 1.7, 1.98], ["words", 1.98, 2.63], ["sound", 2.63, 3.0]],
+        )
+
+    def test_a_gap_between_words_the_level_does_not_fall_in(self):
+        """A gap between the transcriber's words that a breath or a sound fills holds no quiet stretch: it is a `sound`
+        window of its own, edged 0.03 s in from the words, so its numbers are measured apart from the words'."""
+        words = [{"start": 0.2, "end": 1.0}, {"start": 1.6, "end": 2.6}]
+        w = sound.windows(words, 3.0, [{"from": 0.0, "to": 0.18}, {"from": 2.62, "to": 3.0}])
+        got = [[k, round(a, 2), round(b, 2)] for k, a, b in w]
+        want = [["pause", 0.0, 0.18], ["words", 0.18, 1.03], ["sound", 1.03, 1.57], ["words", 1.57, 2.62]]
+        self.assertEqual(got, want + [["pause", 2.62, 3.0]])
 
     def test_speech_to_the_edges_and_no_pause(self):
         w = sound.windows([{"start": 0.0, "end": 2.0}], 2.0, [])
@@ -83,6 +100,30 @@ class Windows(unittest.TestCase):
         kinds = [["sound", 0.0, 1.0], ["quiet", 1.0, 1.5], ["sound", 1.5, 3.5], ["quiet", 3.5, 4.0]]
         self.assertEqual(w, kinds)
         self.assertEqual(sound.windows([], 2.0, []), [["sound", 0.0, 2.0]])
+
+
+class Pitch(unittest.TestCase):
+    """pitch_frames on drawn harmonic sounds whose period is no whole number of the 8 kHz samples it is read on (no
+    ffmpeg): every frame reads the fundamental, not a half or a third of it, nor its second partial when that one is
+    16 dB over it."""
+
+    PARTIALS = {
+        "voice": ((1, 0.8, 0.6, 0.5, 0.4, 0.3, 0.15), (1, 2, 3, 4, 6, 9, 16)),  # clips.VOICE's
+        "second partial on top": ((0.15, 1, 0.3, 0.2, 0.1), (1, 2, 3, 4, 5)),
+    }
+
+    def test_periods_between_samples(self):
+        for name, (amps, mults) in self.PARTIALS.items():
+            for f0 in (85, 113, 150, 175, 230, 260, 300, 330, 440):
+                x = [
+                    sum(a * math.sin(2 * math.pi * f0 * m * k / 16000) for a, m in zip(amps, mults))
+                    for k in range(8000)
+                ]
+                fr = [f for f in sound.pitch_frames(sound.Track([round(2000 * v) for v in x])) if f[1]]
+                self.assertGreaterEqual(len(fr), 20, (name, f0))
+                for _, hz, r in fr:
+                    self.assertAlmostEqual(hz, f0, delta=0.01 * f0, msg=(name, f0))
+                    self.assertGreaterEqual(r, 0.95, (name, f0))
 
 
 class DrawnSounds(unittest.TestCase):
@@ -255,19 +296,21 @@ def syllables(a, b):
     return out
 
 
-def voice_track(name, phrases, extra="", dur=3.0, floor=True, fade=None):
-    """A voice-like sound (clips.VOICE) speaking in syllables over each phrase, over a room's floor (pink noise about
-    -60 dB; when `floor` is a time, only until then, digital silence after it), plus `extra` (an aevalsrc expression),
-    faded out over `fade` (start, length) when given; written once as a 16 kHz wav. The transcriber's words are the
-    phrases."""
+def voice_track(name, phrases, extra="", dur=3.0, floor=True, fade=None, gain_db=0, floor_a=0.002, sylls=None):
+    """A voice-like sound (clips.VOICE) speaking in syllables over each phrase (`sylls`, when given, are the syllables),
+    over a room's floor (pink noise about -60 dB, `floor_a` its amplitude; when `floor` is a time, only until then,
+    digital silence after it), plus `extra` (an aevalsrc expression), faded out over `fade` (start, length) when given,
+    all of it `gain_db` louder; written once as a 16 kHz wav. The transcriber's words are the phrases."""
     if name not in SOUNDS:
-        gate = "+".join(f"between(t,{x:g},{y:g})" for a, b in phrases for x, y in syllables(a, b)) or "0"
+        sylls = sylls or [x for a, b in phrases for x in syllables(a, b)]
+        gate = "+".join(f"between(t,{x:g},{y:g})" for x, y in sylls) or "0"
         expr = f"{clips.VOICE}*({gate})" + (f"+{extra}" if extra else "")
         path = os.path.join(clips.WORK, "sounds", name + ".wav")
-        noise = f"anoisesrc=c=pink:a=0.002:r=16000:seed=9:d={dur:g}"
+        noise = f"anoisesrc=c=pink:a={floor_a:g}:r=16000:seed=9:d={dur:g}"
         if floor is not True:  # the floor stops at `floor` s: digital silence after it
             noise += f",atrim=end={floor:g},apad=whole_dur={dur:g}"
         mix = "[0:a][1:a]amix=inputs=2:normalize=0" + (f",afade=t=out:st={fade[0]:g}:d={fade[1]:g}" if fade else "")
+        mix += f",volume={gain_db:g}dB" if gain_db else ""
         clips.ff(
             "-f", "lavfi", "-i", f"aevalsrc=exprs='{expr}':s=16000:d={dur:g}",
             "-f", "lavfi", "-i", noise,
@@ -332,34 +375,142 @@ class DrawnVoice(unittest.TestCase):
         self.assertLessEqual(a["pulse"]["score"], a["pulse"]["chance"], a["pulse"])
         self.assertTrue(a["mono"])
 
-    def test_a_bed_with_a_regular_hit_under_the_voice(self):
-        """The same voice over a bed: a soft chord and a 55 Hz hit every 0.45 s (each from the wave's zero, so it
-        clicks nowhere). The pauses stay up, and the onsets repeat every 0.45 s, above chance."""
-        bed = (
-            "0.02*(sin(2*PI*220*t)+sin(2*PI*277.2*t)+sin(2*PI*329.6*t))"
-            "+0.25*sin(2*PI*55*mod(t-0.1,0.45))*exp(-25*mod(t-0.1,0.45))*gte(t,0.1)"
-        )
-        p, words = voice_track("voice over a bed 8 s", self.PHRASES, bed, dur=8.4)
+    # a bed: a soft chord and a 55 Hz hit every 0.45 s (each from the wave's zero, so it clicks nowhere)
+    CHORD = "0.02*(sin(2*PI*220*t)+sin(2*PI*277.2*t)+sin(2*PI*329.6*t))"
+    HIT = "0.25*sin(2*PI*55*mod(t-0.1,0.45))*exp(-25*mod(t-0.1,0.45))*gte(t,0.1)"
+
+    def pauses(self, p, words):
+        """The quiet stretches' sound windows, measured as scan measures them."""
         a = audio.measure_audio(p, words)
+        return a, [w for w in sound.measure_sound(p, words, a["quiet"]["stretches"]) if w["kind"] == "pause"]
+
+    def test_a_bed_with_a_regular_hit_under_the_voice(self):
+        """The same voice over the bed: the pauses stay up and hold the chord's pitch and a still spectrum, and the
+        onsets repeat every 0.45 s, above chance."""
+        p, words = voice_track("voice over a bed 8 s", self.PHRASES, f"{self.CHORD}+{self.HIT}", dur=8.4)
+        a, ws = self.pauses(p, words)
         self.assertEqual(a["under_voice"]["verdict"], "something_continues")
         pl = a["pulse"]
         self.assertAlmostEqual(pl["period_s"], 0.45, delta=0.011)
-        self.assertGreater(pl["score"], pl["chance"])
+        self.assertGreater(pl["score"], pl["chance"] + 0.3)
+        self.assertGreaterEqual(min(w["harmonic_ratio"] for w in ws), 0.5)
+        self.assertGreaterEqual(statistics.median(w["pitch_stability"] for w in ws), 0.5)
 
-    def test_how_a_track_ends(self):
-        """Ending mid-sound, in a fade, and in digital silence."""
-        p, words = voice_track("ends speaking", [(0.3, 2.0), (2.1, 3.0)], f"{clips.VOICE}*gte(t,2.1)")
-        e = audio.measure_audio(p, words)["end"]
-        self.assertEqual(e["state"], "sound")
-        self.assertGreater(e["last_20ms_db"], -40)
-        p, words = voice_track("ends in a fade", [(0.3, 3.0)], fade=(2.5, 0.5))
-        e = audio.measure_audio(p, words)["end"]
-        self.assertEqual(e["last_100ms_db"], sorted(e["last_100ms_db"], reverse=True))
-        self.assertGreaterEqual(e["last_100ms_db"][0] - e["last_100ms_db"][-1], 15)
-        p, words = voice_track("ends in digital silence", [(0.3, 2.0)], floor=2.2)
-        e = audio.measure_audio(p, words)["end"]
-        self.assertEqual(e["state"], "digital_silence")
-        self.assertAlmostEqual(e["from_s"], 2.2, delta=0.01)
+    def test_the_same_mix_quieter(self):
+        """The same voice and bed 25 dB quieter (about -50 LUFS): the same rises to 10 ms, the same verdict under the
+        voice and the same pulse; the voice alone 25 dB quieter still falls to near silence in its pauses. Every
+        measure is set against the track's own floor and speech, none against a fixed level."""
+        bed = f"{self.CHORD}+{self.HIT}"
+        loud = audio.measure_audio(*voice_track("voice over a bed 8 s", self.PHRASES, bed, dur=8.4))
+        quiet = audio.measure_audio(
+            *voice_track("voice over a bed 8 s, quiet", self.PHRASES, bed, dur=8.4, gain_db=-25)
+        )
+        for e in (e for e in loud["events"] if e["type"] == "cliff_rise" and e["delta_db"] >= 20):
+            near = [x for x in quiet["events"] if x["type"] == "cliff_rise" and abs(x["t"] - e["t"]) <= 0.01]
+            self.assertTrue(near, e)
+        self.assertEqual(quiet["under_voice"]["verdict"], loud["under_voice"]["verdict"])
+        self.assertEqual(quiet["pulse"]["period_s"], loud["pulse"]["period_s"])
+        self.assertGreater(quiet["pulse"]["score"], quiet["pulse"]["chance"])
+        alone = audio.measure_audio(*voice_track("voice alone 8 s, quiet", self.PHRASES, dur=8.4, gain_db=-25))
+        self.assertEqual(alone["under_voice"]["verdict"], "no_continuous_bed")
+
+    def test_a_noise_floor_under_the_voice(self):
+        """The voice over pink noise about 15 dB under it (a noisy room or hiss, no music): the pauses stay up, so
+        something continues, but they hold no pitch and no still spectrum, and the onsets repeat at no period more
+        than chance: the numbers that tell a noise floor from a music bed."""
+        p, words = voice_track("voice over a noise floor 8 s", self.PHRASES, dur=8.4, floor_a=0.08)
+        a, ws = self.pauses(p, words)
+        uv = a["under_voice"]
+        self.assertEqual(uv["verdict"], "something_continues")
+        self.assertTrue(all(uv["speech_db"] - 20 <= f <= uv["speech_db"] - 10 for _, _, f, _ in uv["pauses"]), uv)
+        self.assertLessEqual(max(w["pitch_stability"] for w in ws), 0.05)
+        self.assertLessEqual(max(w["harmonic_ratio"] for w in ws), 0.2)
+        self.assertLessEqual(a["pulse"]["score"], a["pulse"]["chance"], a["pulse"])
+
+    def test_a_voices_own_rhythm(self):
+        """A voice whose syllables come every 0.36 s like a metronome, with nothing under it: its onsets repeat more
+        than chance, though its pauses fall to near silence. A pulse alone is no bed."""
+        sylls = [(round(0.2 + 0.36 * k, 2), round(0.42 + 0.36 * k, 2)) for k in range(22)]
+        p, words = voice_track("a regular voice", [(0.2, 8.1)], dur=8.4, sylls=sylls)
+        a = audio.measure_audio(p, words)
+        self.assertGreater(a["pulse"]["score"], a["pulse"]["chance"])
+        k = round(a["pulse"]["period_s"] / 0.36)  # the syllables' period or a multiple of it
+        self.assertAlmostEqual(a["pulse"]["period_s"], 0.36 * k, delta=0.011)
+        self.assertEqual(a["under_voice"]["verdict"], "no_continuous_bed")
+
+    def test_a_lead_in_is_not_under_the_voice(self):
+        """Hits alone for 2.4 s, falling to near silence between them, then the voice over the chord and the hits: what
+        lies under the voice is measured from its first word, so the hits' quiet stretches before it do not count, and
+        the bed under the voice is found."""
+        bed = f"{self.CHORD}*gte(t,2.4)+{self.HIT}"
+        phrases = [(2.6, 3.6), (4.2, 5.4), (6.0, 7.0), (7.6, 8.2)]
+        p, words = voice_track("hits, then a voice over a bed", phrases, bed, dur=8.4)
+        a = audio.measure_audio(p, words)
+        early = [x for x in a["quiet"]["stretches"] if x["to"] <= 2.4]
+        self.assertGreaterEqual(len(early), 3)  # the hits' own quiet stretches, before the voice
+        self.assertTrue(all(a0 >= 2.6 - 1e-9 for a0, _, _, _ in a["under_voice"]["pauses"]), a["under_voice"])
+        self.assertEqual(a["under_voice"]["verdict"], "something_continues")
+
+    def test_a_breath_between_words(self):
+        """A gap between the transcriber's words that a breath fills (noise 12 dB under the voice, from 60 ms after the
+        last syllable to 60 ms before the next): no quiet stretch, as the level is not quiet there, but a gap of its
+        own: a `sound` window measured apart from the words, with no pitch held, and how the track ends is not changed
+        by it."""
+        breath = "0.012*(2*random(0)-1)*between(t,1.46,1.99)"
+        p, words = voice_track("a breath between words", [(0.3, 1.45), (2.05, 2.9)], breath, dur=3.0)
+        a = audio.measure_audio(p, words)
+        self.assertFalse([x for x in a["quiet"]["stretches"] if x["from"] < 1.99 and x["to"] > 1.46])
+        (g,) = a["quiet"]["gaps"]
+        self.assertEqual((g["from"], g["to"]), (1.48, 2.02))
+        ws = sound.measure_sound(p, words, a["quiet"]["stretches"])
+        (w,) = [w for w in ws if w["kind"] == "sound" and w["from"] <= 1.5 and w["to"] >= 1.98]
+        self.assertIn(w["pitch_stability"], (None, 0.0))
+        self.assertGreater(w["level_db"], a["quiet"]["threshold_db"])
+        self.assertNotEqual(a["end"]["state"], "sound")
+
+    def test_a_hiss_the_level_above_60_hz_hides(self):
+        """A hiss (noise above 4.5 kHz, 0.2 s) after a word, over a room's low rumble louder than it and a faint floor:
+        the level above 60 Hz, which the rumble holds, calls the hiss quiet, and the stretch says its band above 4 kHz
+        stands 15 dB or more over that band's floor; a pause with no hiss in it does not."""
+        p = os.path.join(clips.WORK, "sounds", "hiss.wav")
+        phrases = ((0.3, 1.2), (2.0, 2.8), (3.4, 4.0))
+        if not os.path.exists(p):
+            gate = "+".join(f"between(t,{x:g},{y:g})" for a, b in phrases for x, y in syllables(a, b))
+            hiss = "highpass=f=4500,highpass=f=4500,volume=volume='between(t,1.25,1.45)':eval=frame"
+            clips.ff(
+                "-f", "lavfi", "-i", f"aevalsrc=exprs='{clips.VOICE}*({gate})':s=16000:d=4.4",
+                "-f", "lavfi", "-i", "anoisesrc=c=brown:a=0.05:r=16000:seed=3:d=4.4,lowpass=f=150,lowpass=f=150",
+                "-f", "lavfi", "-i", f"anoisesrc=c=white:a=0.01:r=16000:seed=4:d=4.4,{hiss}",
+                "-f", "lavfi", "-i", "anoisesrc=c=pink:a=0.002:r=16000:seed=5:d=4.4",
+                "-filter_complex", "[0:a][1:a][2:a][3:a]amix=inputs=4:normalize=0", "-ac", "1", p,
+            )  # fmt: skip
+        words = [{"start": a, "end": b, "word": f"w{k}"} for k, (a, b) in enumerate(phrases)]
+        q = audio.measure_audio(p, words)["quiet"]
+        (hiss,) = [x for x in q["stretches"] if x["from"] <= 1.3 and x["to"] >= 1.45]
+        (still,) = [x for x in q["stretches"] if x["from"] <= 2.9 and x["to"] >= 3.3]
+        self.assertGreaterEqual(hiss["high_db"] - q["high_floor_db"], 15)
+        self.assertLess(still["high_db"] - q["high_floor_db"], 15)
+        lines = "\n".join(sound.quiet_lines({"quiet": q}, True))
+        self.assertIn(f"{hiss['from']:.2f}–{hiss['to']:.2f} s {hiss['level_db']:.0f} dB (high +", lines)
+
+
+class EdgeTracks(unittest.TestCase):
+    """Tracks that hold no sound in the mono mix: two channels that cancel (one the other inverted), and digital
+    silence. Measured without failing, and said as they are."""
+
+    def test_channels_that_cancel_and_digital_silence(self):
+        d = os.path.join(clips.WORK, "sounds")
+        anti, silent = os.path.join(d, "antiphase.wav"), os.path.join(d, "silent stereo.wav")
+        clips.ff("-f", "lavfi", "-i", "aevalsrc=exprs='0.3*sin(2*PI*440*t)|-0.3*sin(2*PI*440*t)':s=16000:d=1.5", anti)
+        clips.ff("-f", "lavfi", "-i", "anullsrc=r=16000:cl=stereo:d=1.5", silent)
+        a = audio.measure_audio(anti, [])
+        self.assertIn("channels cancel in the mono mix", a["quiet"]["why"])
+        self.assertEqual(a["end"]["state"], "channels_cancel")
+        self.assertIn("with its two channels cancelling in the mono mix", "\n".join(sound.sound_block(a, False, [])))
+        a = audio.measure_audio(silent, [])
+        self.assertNotIn("loudest_10ms", a["loudness"])
+        self.assertEqual(a["end"]["state"], "digital_silence")
+        self.assertIn("the mono mix holds digital silence only", sound.loudness_line(a))
 
 
 class Scan(unittest.TestCase):

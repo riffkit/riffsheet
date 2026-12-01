@@ -19,13 +19,12 @@ from itertools import accumulate
 
 from . import ledger
 from .audio import (
+    ATTACK_WITHIN,
     BAND_PEAK_GAP_S,
     BAND_PEAKS,
     BAND_RANGES,
     BED_SILENT_DB,
-    BED_SILENT_FLOOR_DB,
     BED_UP_DB,
-    BED_UP_FLOOR_DB,
     CLIFF_DB,
     END_LEVELS,
     FLOOR_PCT,
@@ -41,7 +40,9 @@ from .audio import (
     band_power,
     bed_kind,
     blocks_inside,
+    median_level,
     mono_16k,
+    open_gaps,
     speech_level,
     track_end,
     under_voice_stretches,
@@ -57,6 +58,7 @@ SOUNDING_DB = -60  # a frame quieter than this holds too little to measure a pit
 # pitch: normalized autocorrelation of 40 ms frames every 20 ms, on the track halved to 8 kHz and
 # pre-emphasized (so low-frequency rumble, whose samples follow one another closely, does not read as a period)
 PITCH_SR = SR // 2
+PITCH_SMOOTH = 3  # samples at 8 kHz averaged (pitch_frames): half power at about 1.2 kHz, nothing at 2.67 kHz
 PITCH_FRAME_S = 0.04
 PITCH_HOP_S = 0.02
 PITCH_MIN_HZ, PITCH_MAX_HZ = 50, 1000  # the fundamentals looked for: voices and most instruments' notes
@@ -138,21 +140,27 @@ def high_band(video, end):
 # ----------------------------------------------------------------------------- windows
 def windows(words, dur, quiet):
     """The windows measured: [kind, from, to], in order: each quiet stretch (`pause` when the transcriber's words
-    are known, `quiet` when they are not) and each stretch between them (`words` when a transcriber's word overlaps
-    it, else `sound`); one window when there is no quiet stretch. Each is measured whole: a quiet stretch's edges
-    are where the level crosses, to 10 ms."""
+    are known, `quiet` when they are not); each gap between the transcriber's words (audio.word_gaps) that holds no
+    quiet stretch, a `sound` window of its own (no word is found there, and the level is not quiet: a breath, another
+    sound, or words the recognizer missed fill it, and its numbers tell which); and each stretch between them
+    (`words` when a transcriber's word overlaps it, else `sound`); one window when there is neither. Each is measured
+    whole: a quiet stretch's edges are where the level crosses, to 10 ms; a gap's are the words', WORD_EDGE_S in."""
 
     def between(a, b):
         return "words" if any(w["start"] < b and w["end"] > a for w in words) else "sound"
 
+    gaps = open_gaps(words, dur, quiet)
+    marks = sorted(
+        [(q["from"], q["to"], "pause" if words else "quiet") for q in quiet] + [g + ("sound",) for g in gaps]
+    )
     out, t = [], 0.0
-    for q in quiet:
-        a, b = max(t, q["from"]), min(dur, q["to"])
+    for a0, b0, kind in marks:
+        a, b = max(t, a0), min(dur, b0)
         if b - a <= 1e-9:
             continue
         if a - t > 1e-9:
             out.append([between(t, a), t, a])
-        out.append(["pause" if words else "quiet", a, b])
+        out.append([kind, a, b])
         t = b
     if dur - t > 1e-9 or not out:
         out.append([between(t, dur), t, dur])
@@ -169,10 +177,39 @@ def _nacf(f, sq, i, lag):
     return sum(map(operator.mul, f, f[lag:])) / math.sqrt(e0 * e1) if e0 > 0 and e1 > 0 else 0.0
 
 
+def _peak(f, sq, i, r, lag):
+    """The autocorrelation peak of frame f near an even `lag` that is higher than the even lags beside it (r holds the
+    values read so far, and takes the odd lags read here): (where it lies, how high), from the whole lag it is
+    highest at and a parabola through that lag and the two beside it."""
+
+    def at(k):
+        if k not in r:
+            r[k] = _nacf(f, sq, i, k)
+        return r[k]
+
+    k = max((lag - 1, lag, lag + 1), key=at)
+    rl, rc, rr = at(k - 1), at(k), at(k + 1)
+    den = rl - 2 * rc + rr
+    frac = 0.5 * (rl - rr) / den if den < 0 else 0.0  # the parabola's top: where the peak lies ...
+    return k + frac, rc - 0.25 * (rl - rr) * frac  # ... and how high
+
+
 def pitch_frames(tr):
     """Every 40 ms frame every 20 ms: (start time, its period in Hz or None, the autocorrelation at that period,
-    or its highest when it has none; None when the frame is quieter than SOUNDING_DB)."""
+    or its highest when it has none; None when the frame is quieter than SOUNDING_DB).
+
+    The autocorrelation is read at whole lags of the 8 kHz track, 0.125 ms apart, and its peak at a period lies
+    between two of them. A partial whose cycle is a few samples long (a voice's partials near 2-3 kHz, which the
+    pre-emphasis lifts) makes that peak narrower than a sample: read at the nearest lag it falls well below the
+    peak at twice or three times the period, which can lie on a whole lag, and the period was read an octave or a
+    twelfth low (a 150 Hz voice as 50 Hz). So the track is smoothed over PITCH_SMOOTH samples first (which keeps
+    the fundamentals looked for and their first partials, to about 1.2 kHz, and takes out what lies above), and each
+    peak is placed and its height read from a parabola through its lag and the two beside it before the peaks are
+    compared."""
     h = [(a + b) * 0.5 for a, b in zip(tr.s[0::2], tr.s[1::2])]  # 8 kHz (averaging pairs low-passes it)
+    c = list(accumulate(h, initial=0))
+    h = [(c[i + PITCH_SMOOTH] - c[i]) / PITCH_SMOOTH for i in range(len(h) - PITCH_SMOOTH + 1)]
+    del c
     x = [h[0]] + [b - PRE_EMPHASIS * a for a, b in zip(h, h[1:])] if h else []
     del h
     sq = _prefix(x)
@@ -188,23 +225,16 @@ def pitch_frames(tr):
             continue
         f = x[i : i + N]
         r = {lag: _nacf(f, sq, i, lag) for lag in range(lo - 2, hi + 3, 2)}  # every other lag first
-        peaks = [lag for lag in range(lo, hi + 1, 2) if r[lag] > r[lag - 2] and r[lag] >= r[lag + 2]]
-        peaks = [lag for lag in peaks if r[lag] >= PERIODIC_MIN]
+        peaks = [
+            _peak(f, sq, i, r, lag) for lag in range(lo, hi + 1, 2) if r[lag] > r[lag - 2] and r[lag] >= r[lag + 2]
+        ]
+        peaks = [p for p in peaks if p[1] >= PERIODIC_MIN and lo <= p[0] <= hi]  # placed inside the range looked for
         if not peaks:
             out.append((t, None, max(r[lag] for lag in range(lo, hi + 1, 2))))
             continue
-        best = max(r[lag] for lag in peaks)
-        lag = min(lag for lag in peaks if r[lag] >= best - OCTAVE_SLACK)
-        for k in (lag - 1, lag + 1):
-            r[k] = _nacf(f, sq, i, k)
-        if max(r[lag - 1], r[lag + 1]) > r[lag]:  # the peak sits on the odd lag beside it
-            lag = lag - 1 if r[lag - 1] > r[lag + 1] else lag + 1
-            for k in (lag - 1, lag + 1):
-                r.setdefault(k, _nacf(f, sq, i, k))
-        rl, rc, rr = r[lag - 1], r[lag], r[lag + 1]
-        den = rl - 2 * rc + rr
-        frac = 0.5 * (rl - rr) / den if den < 0 else 0.0  # parabolic interpolation of the peak
-        out.append((t, PITCH_SR / (lag + frac), rc))
+        best = max(top for _, top in peaks)
+        lag, top = min(p for p in peaks if p[1] >= best - OCTAVE_SLACK)
+        out.append((t, PITCH_SR / lag, min(1.0, top)))
     return out
 
 
@@ -320,6 +350,7 @@ def measure_sound(video, words, quiet):
     sp = speech_level(db, words) if words else None
     if words and sp is None:  # words, but no 20 ms block inside one: measured as a track without words
         words = []
+    ref = sp if sp is not None else median_level(db)  # a bed is set against the speech, or with no words the median
     bands = band_power(video, end)
     frames = pitch_frames(tr)
     spec, spec_why = spectrum_frames(video, end)
@@ -337,14 +368,14 @@ def measure_sound(video, words, quiet):
             un["bed_db"] = "the window holds no whole 20 ms block"
             un["continuous"] = un["bed_db"]
         else:
-            state = bed_kind(bed, sp) if sp is not None else absolute_kind(bed)
+            state = "silent" if ref is None else bed_kind(bed, ref)  # no reference: the track is digital silence
             cont = {"silent": False, "continues": True}.get(state)
             if cont is None:
-                silent_at = BED_SILENT_FLOOR_DB if sp is None else max(sp - BED_SILENT_DB, BED_SILENT_FLOOR_DB)
-                up_at = f"above {BED_UP_FLOOR_DB} dB" + ("" if sp is None else f" and {sp - BED_UP_DB:.0f} dB or more")
                 un["continuous"] = (
-                    f"its quietest 20 ms ({bed:.0f} dB) lies between near silence ({silent_at:.0f} dB or lower) and "
-                    f"a sound that stays up ({up_at})"
+                    f"its quietest 20 ms ({bed:.0f} dB) lies between near silence ({ref - BED_SILENT_DB:.0f} dB or "
+                    f"lower) and a sound that stays up ({ref - BED_UP_DB:.0f} dB or more), "
+                    + ("the speech level" if sp is not None else "the median level")
+                    + f" less {BED_SILENT_DB} and {BED_UP_DB} dB"
                 )
         level = round(tr.level(round(a * SR), round(b * SR)), 1) if b - a >= 0.001 else None
         bl = None
@@ -381,7 +412,9 @@ def measure_sound(video, words, quiet):
             "continuous": cont,
             "bands": bl,
             "pitch_stability": None if held is None else round(held, 2),
-            "pitch_hz": [round(hz[len(hz) // 2]), len(hz)] if hz else None,
+            "pitch_hz": [round(hz[len(hz) // 2]), len(hz), round(hz[len(hz) // 4]), round(hz[3 * len(hz) // 4])]
+            if hz
+            else None,
             "harmonic_ratio": None if hr is None else round(hr, 2),
             "transient": hs,
             "unresolved": un,
@@ -391,15 +424,6 @@ def measure_sound(video, words, quiet):
             rec["in_word"] = q.get("in_word")
         out.append(rec)
     return out
-
-
-def absolute_kind(floor):
-    """bed_kind with no speech to measure against: the floors alone."""
-    if floor <= BED_SILENT_FLOOR_DB:
-        return "silent"
-    if floor > BED_UP_FLOOR_DB:
-        return "continues"
-    return "between"
 
 
 # ----------------------------------------------------------------------------- record, ledger, summary
@@ -424,7 +448,9 @@ def window_text(w, mono=False):
     bed = "bed –" if w["bed_db"] is None else f"bed {w['bed_db']:.0f} dB, {CONTINUOUS_WORDS[w['continuous']]}"
     ps = "–" if w["pitch_stability"] is None else f"{w['pitch_stability']:.2f}"
     if w.get("pitch_hz"):
-        ps += f" (median period {w['pitch_hz'][0]} Hz over {w['pitch_hz'][1]} frames)"
+        p = w["pitch_hz"]
+        mid = f", middle half {p[2]}-{p[3]} Hz" if len(p) > 3 else ""
+        ps += f" (median period {p[0]} Hz{mid}, over {p[1]} frames)"
     hr = "–" if w["harmonic_ratio"] is None else f"{w['harmonic_ratio']:.2f}"
     hs = w["transient"]
     hit = "sharp hits –" if hs is None else "no sharp hits"
@@ -437,13 +463,19 @@ def window_text(w, mono=False):
 
 def window_values(w):
     """The numbers of one window as (kind, name, value), for a statement that cites it as measured: the level, the
-    bed level, each band's level, pitch stability, harmonic ratio, how many sharp hits and each one's time and rise
-    (a value not measured is left out of the ledger item)."""
+    bed level, each band's level, pitch stability, harmonic ratio, the median period and the middle half of the
+    frames' periods, how many sharp hits and each one's time and rise (a value not measured is left out of the ledger
+    item)."""
     out = [("db", "level_db", w.get("level_db")), ("db", "bed_db", w.get("bed_db"))]
     out += [("db", f"{k} band", v) for k, v in (w.get("bands") or {}).items() if v is not None and v > -120]
     out += [("share", k, w.get(k)) for k in ("pitch_stability", "harmonic_ratio")]
     if w.get("pitch_hz"):
         out.append(("count", "median period Hz", w["pitch_hz"][0]))
+        if len(w["pitch_hz"]) > 3:
+            out += [
+                ("count", "middle half from Hz", w["pitch_hz"][2]),
+                ("count", "middle half to Hz", w["pitch_hz"][3]),
+            ]
     if w.get("transient") is not None:
         out.append(("count", "sharp hits", len(w["transient"])))
         for k, h in enumerate(w["transient"], 1):
@@ -489,16 +521,19 @@ def sound_lines(wins, mono=False):
         "inferred:sound:N; all of it in DIR/sound.json)",
         "  windows: each quiet stretch QUIET STRETCHES lists ("
         + ("`pause`; inside a transcriber's word when it says so" if has_words else "`quiet`: no words are known")
-        + ") and each stretch between them (`words` when a transcriber's word overlaps it, else `sound`), each "
-        "measured whole",
-        "  level: its power over the window; bed: its quietest 20 ms; "
+        + ")"
         + (
-            f"stays up or falls to near silence by the rule of UNDER THE VOICE (within {BED_UP_DB} dB of the "
-            f"speech and above {BED_UP_FLOOR_DB} dB, or {BED_SILENT_DB} dB under it or {BED_SILENT_FLOOR_DB} dB "
-            "or lower)"
+            f", each gap between the transcriber's words ({WORD_EDGE_S:g} s in from each, {WORD_GAP_MIN_S:g} s or "
+            "more) that holds no quiet stretch (`sound`: no word, and the level is not quiet there)"
             if has_words
-            else f"stays up above {BED_UP_FLOOR_DB} dB, falls to near silence at {BED_SILENT_FLOOR_DB} dB or lower"
+            else ""
         )
+        + " and each stretch between them (`words` when a transcriber's word overlaps it, else `sound`), each "
+        "measured whole",
+        "  level: its power over the window; bed: its quietest 20 ms; stays up (within "
+        f"{BED_UP_DB} dB of the {'speech level' if has_words else 'median 20 ms level'}) or falls to near silence "
+        f"({BED_SILENT_DB} dB or more under it)"
+        + (", the rule of UNDER THE VOICE" if has_words else "")
         + "; in between = neither",
         "  bands: each band's level over the window, dB ("
         + ", ".join(f"{k} {v}" for k, v in BAND_RANGES.items())
@@ -507,7 +542,8 @@ def sound_lines(wins, mono=False):
         f"  pitch stability: the share of the window's 40 ms frames (every 20 ms) at {SOUNDING_DB} dB or louder "
         f"that lie in {HOLD_FRAMES} frames in a row (0.1 s) with one period, within {HOLD_SEMITONES} semitone "
         f"({PITCH_MIN_HZ}-{PITCH_MAX_HZ} Hz, normalized autocorrelation {PERIODIC_MIN} or more); with the median "
-        "period of the frames that hold one, in Hz, and how many do",
+        "period of the frames that hold one, in Hz, the middle half of them (from the quarter lowest to the quarter "
+        "highest: a middle half wider than an octave mixes sounds or octaves), and how many do",
         "  harmonic ratio: 1 minus how much the 32 ms spectrum changes from one frame to the next, over how much "
         "noise changes: 0 for noise of any color, 1 for a spectrum that holds still",
         f"  sharp hits: moments where the sound above {HIT_HIGHPASS_HZ // 1000} kHz rises {HIT_RISE_DB} dB or "
@@ -550,6 +586,8 @@ def loudness_line(au):
         if lo.get(key) is not None:
             parts.append(f"{what} {lo[key]:+.1f} {unit}" if "peak" in key else f"{what} {lo[key]:.1f} {unit}")
     lt = lo.get("loudest_10ms")
+    if "loudest_10ms" not in lo and "integrated_lufs" in lo and au.get("end", {}).get("state") == "digital_silence":
+        parts.append("the mono mix holds digital silence only")
     if lt:
         top = max(lt[2], key=lt[2].get)
         per = lt[3] if len(lt) > 3 else None
@@ -564,17 +602,26 @@ def loudness_line(au):
     return "  loudness (ebur128 on the track): " + ("; ".join(parts) if parts else "not measured")
 
 
+def high_mark(x, q):
+    """A quiet stretch's band above 4 kHz, when it stands CLIFF_DB or more over that band's own floor."""
+    if x.get("high_db") is None or q.get("high_floor_db") is None:
+        return ""
+    over = x["high_db"] - q["high_floor_db"]
+    return f" (high +{over:.0f} dB)" if over >= CLIFF_DB else ""
+
+
 def quiet_lines(au, heard):
     q = au.get("quiet") or {}
     st = q.get("stretches") or []
+    high_floor = f", {q['high_floor_db']:.0f} dB" if q.get("high_floor_db") is not None else ""
     head = (
         f"  QUIET STRETCHES ({QUIET_MIN_S:g} s or more where the level above 60 Hz stays nearer the track's floor, the "
         f"{FLOOR_PCT}th percentile of its 10 ms levels without digital silence, than its "
         + ("speech level, the median inside the transcriber's words" if q.get("speech_from") == "words" else "median")
         + "; edges to 10 ms; level = the whole track's power over each; (in a word) = a transcriber's word spans it; "
-        f"(no word) = a gap between the transcriber's words, {WORD_EDGE_S:g} s in from each and {WORD_GAP_MIN_S:g} s "
-        "or more, that holds no quiet stretch but whose 10 ms level falls under the threshold in it; SOUND WINDOWS "
-        "measures each as a `pause`, or `quiet` with no words)"
+        f"(high +N dB) = the band above 4 kHz over it stands N dB, {CLIFF_DB} or more, over that band's own floor "
+        f"(its {FLOOR_PCT}th percentile{high_floor}): a sound there that the level above 60 Hz does not show, as a "
+        "voice's hiss or breath makes; SOUND WINDOWS measures each as a `pause`, or `quiet` with no words)"
     )
     if "threshold_db" in q:
         L = [head + f": floor {q['floor_db']:.0f} dB, speech {q['speech_db']:.0f} dB, below {q['threshold_db']:.0f} dB"]
@@ -595,51 +642,81 @@ def quiet_lines(au, heard):
         + ", ".join(
             f"{x['from']:.2f}–{x['to']:.2f} s {x['level_db']:.0f} dB"
             + (" (in a word)" if heard and x["in_word"] else "")
-            + (" (no word)" if x.get("by") == "words" and "threshold_db" in q else "")
+            + high_mark(x, q)
             for x in st
         )
     )
     return L
 
 
-def under_voice_line(au):
+def under_voice_line(au, wins=None):
     uv = au.get("under_voice") or {}
     if uv.get("pauses") is None or "speech_db" not in uv:
         return []
     n = len(uv["pauses"])
     q = au.get("quiet") or {}
     used = under_voice_stretches(q)
+    gaps = {(x["from"], x["to"]) for x in q.get("gaps") or []}
+    stretches = [x for x in used if not x.get("gap")]
+    between = all(not x.get("in_word") for x in used)
     which = (
-        f"measured on the {len(used)} quiet stretches between the transcriber's words, where the level and the words "
-        "agree the voice pauses"
-        if len(used) < len(q.get("stretches") or [])
-        else "measured on every quiet stretch"
+        f"measured where the voice is absent: the {n} quiet stretches, and gaps between the transcriber's words "
+        "that hold none, marked (gap)"
+        + (", between the transcriber's words" if between else " (fewer than 3 lie between words: each one)")
+        + (
+            ", from the first word's start to the last word's end, not a lead-in or a tail"
+            if q.get("speech_span")
+            else ""
+        )
     )
     head = {
-        "no_continuous_bed": f"NO CONTINUOUS BED: in {uv['silent']} of {n} quiet stretches the level falls to near "
-        f"silence and none stays up",
-        "something_continues": "SOMETHING CONTINUES under the voice (music, room sound, ambience or hiss: the tool "
-        "does not tell which; the quiet stretches' bands, pitch and harmonic ratio are the evidence): "
-        f"in {uv['continues']} of {n} quiet stretches the level stays up",
-        "unclear": f"UNCLEAR: {uv['continues']} of {n} quiet stretches stay up, {uv['silent']} fall to near silence",
-        "too_few_pauses": f"NOT MEASURABLE: only {n} quiet stretch(es) between or inside words",
+        "no_continuous_bed": f"NO CONTINUOUS BED: in {uv['silent']} of {n} the level falls to near silence and none "
+        "stays up",
+        "something_continues": "SOMETHING CONTINUES under the voice (a bed: the recording's own noise, room sound, "
+        "hiss, ambience or music; the tool does not tell which, and the stretches' bands, pitch stability, harmonic "
+        f"ratio and PULSE are the evidence): in {uv['continues']} of {n} the level stays up",
+        "unclear": f"UNCLEAR: {uv['continues']} of {n} stay up, {uv['silent']} fall to near silence",
+        "too_few_pauses": f"NOT MEASURABLE: only {n} quiet stretch(es) or gaps while the voice speaks",
     }[uv["verdict"]]
     bq = au.get("bands_in_quiet")
     together = ""
     if bq:
         mono = au.get("mono")
         together = (
-            f" In those stretches together: {bq['full']:.0f} dB ({uv['speech_db'] - bq['full']:.0f} dB under the "
+            f" In the quiet stretches together: {bq['full']:.0f} dB ({uv['speech_db'] - bq['full']:.0f} dB under the "
             f"speech); " + bands_text(bq, mono) + (" (mono: both channels the same)" if mono else "") + "."
         )
     return [
         f"  UNDER THE VOICE ({which}; quote this): {head}. Speech median {uv['speech_db']:.0f} dB; quietest 20 ms in "
-        f"each quiet stretch (near silence = {BED_SILENT_DB} dB under speech or below {BED_SILENT_FLOOR_DB}; "
-        f"stays up = within {BED_UP_DB} dB and above {BED_UP_FLOOR_DB}): "
-        + (", ".join(f"{a:.2f}-{b:.2f} s {f:.0f} dB" for a, b, f, _ in uv["pauses"]) or "none")
+        f"each (near silence = {BED_SILENT_DB} dB or more under the speech; stays up = within {BED_UP_DB} dB of it): "
+        + (
+            ", ".join(
+                f"{a:.2f}-{b:.2f} s {f:.0f} dB" + (" (gap)" if (a, b) in gaps else "") for a, b, f, _ in uv["pauses"]
+            )
+            or "none"
+        )
         + "."
         + together
+        + held_text(wins, stretches)
     ]
+
+
+def held_text(wins, used):
+    """What the pause windows over these quiet stretches hold, from SOUND WINDOWS: the range of their pitch stability
+    and harmonic ratio, the evidence that tells a tonal bed (music) from noise (the gaps' windows, which can hold a
+    breath or missed words, are left out: SOUND WINDOWS gives each)."""
+    spans = {(x["from"], x["to"]) for x in used}
+    ws = [w for w in wins or [] if (w["from"], w["to"]) in spans]
+    out = []
+    for key, what in (("pitch_stability", "pitch stability"), ("harmonic_ratio", "harmonic ratio")):
+        v = sorted(w[key] for w in ws if w.get(key) is not None)
+        if v:
+            out.append(
+                f"{what} {v[0]:.2f}" + (f" to {v[-1]:.2f}" if v[-1] != v[0] else "") + f" (median {v[len(v) // 2]:.2f})"
+            )
+    if not out:
+        return ""
+    return f" The quiet stretches' windows in SOUND WINDOWS ({len(ws)}): " + "; ".join(out) + "."
 
 
 def band_peak_line(au, heard):
@@ -692,6 +769,8 @@ def end_line(au):
         "quiet": f"in a quiet stretch, from {e.get('from_s', 0):.2f} s",
         "sound": "with sound: its last 20 ms are above the quiet stretches' threshold",
         "low": f"with its last 20 ms under the quiet stretches' threshold but no quiet stretch of {QUIET_MIN_S:g} s",
+        "channels_cancel": "with its two channels cancelling in the mono mix (one is the other inverted): the side "
+        "holds the sound",
     }[e["state"]]
     rise = e.get("last_rise")
     last = f"; the last rise {rise['t']:.2f} s ({rise['delta_db']:+.0f} dB, to {rise['db']:.0f} dB)" if rise else ""
@@ -725,10 +804,12 @@ def sound_block(au, heard, wins):
     ev = [event_text(e) for e in au["events"] if not e["during_speech"]]
     ns = sum(1 for e in au["events"] if e["during_speech"])
     how = (
-        f"(rise or drop: a band's level climbs or falls {CLIFF_DB} dB or more between the {RISE_WITHIN * 10} ms before "
-        f"and the {RISE_WITHIN * 10} ms after a 10 ms step, the band holding a tenth of the power or more, "
-        f"{SHARE_DB} dB of it; timed at the step where it changes most; bands as given, full = the whole track; "
-        "loudness peak: a loud 100 ms run 6 dB over both sides)"
+        f"(rise or drop: a band's level climbs or falls {CLIFF_DB} dB or more between the {ATTACK_WITHIN * 10} ms "
+        f"before and the {ATTACK_WITHIN * 10} ms from a 10 ms step (an attack) or the {RISE_WITHIN * 10} ms before and "
+        f"from it (a swell), measured from the band's own floor (its median level in the quiet stretches), the band "
+        f"at its loud end holding a tenth of the power or more ({SHARE_DB} dB of it); timed at the step where it "
+        "changes most; bands as given, full = the whole "
+        "track; loudness peak: a loud 100 ms run 6 dB over both sides)"
     )
     if heard:
         L.append(
@@ -779,7 +860,7 @@ def sound_block(au, heard, wins):
         )
     L += band_peak_line(au, heard)
     L += quiet_lines(au, heard)
-    L += under_voice_line(au)
+    L += under_voice_line(au, wins)
     L += pulse_line(au)
     L += end_line(au)
     L.append("  RMS dB per 0.5 s from 0.0: " + " ".join(str(x) for x in au["rms_db_per_0_5s"]))
