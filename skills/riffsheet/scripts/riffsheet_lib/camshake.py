@@ -56,13 +56,6 @@ def _quad_dev(t, v, m, h):
     return v[m] - det(B, S[1:4], S[2:5]) / D
 
 
-def wobble(chans, t, m, h):
-    """How far the path (its channels: across, down, the scale's log) at m strays from its smooth course: the quadratic
-    in time fitted over m-h .. m+h in each. Returns the deviations (across, down, log of the scale), or None."""
-    out = [_quad_dev(t, v, m, h) for v in chans]
-    return None if None in out else out
-
-
 def step_ratios(ch, r0, r1):
     """Each step of a run of fitted steps (path indices r0 .. r1 of the channels ch) against the typical step around
     it (the median of the 9 steps around it, across, down and EDGE times the scale's log, each on its own): {step: the
@@ -94,14 +87,14 @@ def _ranks(vals):
     return rank
 
 
-def _classes(keys, rank, P0, P1, span, top):
+def _classes(keys, rank, P0, P1, span):
     """The phase classes of the steps (path indices `keys`, their ranks `rank`) for each period from P0 to P1, tried so
     close that over `span` frames the steps they pick drift by at most CADENCE_DRIFT frames from one period to the
     next, and each phase: the steps within a frame of the phase in each period, by the rank-sum test against the
-    others (Mann-Whitney's z, the steps taken as independent). Returns the `top` classes that stand apart most, as
-    (z, period, phase), at most one for each period."""
+    others (Mann-Whitney's z, the steps taken as independent). Returns the class that stands apart most, as (z, period,
+    phase), or None."""
     n = len(keys)
-    best = []
+    best = None
     P = P0
     while P <= P1 + 1e-9:
         pos = sorted(((i - keys[0]) % P, r) for i, r in zip(keys, rank))
@@ -109,7 +102,7 @@ def _classes(keys, rank, P0, P1, span, top):
         cum = [0.0]
         for _, r in pos + pos:
             cum.append(cum[-1] + r)
-        hi, here = 0, None
+        hi = 0
         for lo in range(n):
             if lo and xs[lo] - xs[lo - 1] < 1e-9:
                 continue  # the steps at one phase are picked together
@@ -120,10 +113,8 @@ def _classes(keys, rank, P0, P1, span, top):
             if n1 < 2 or n - n1 < 2:
                 continue
             z = (cum[hi] - cum[lo] - n1 * (n1 + 1) / 2 - n1 * (n - n1) / 2) / math.sqrt(n1 * (n - n1) * (n + 1) / 12)
-            if here is None or abs(z) > abs(here[0]):
-                here = (z, P, (keys[0] + xs[lo]) % P)
-        if here:
-            best = sorted(best + [here], key=lambda c: -abs(c[0]))[:top]
+            if best is None or abs(z) > abs(best[0]):
+                best = (z, P, (keys[0] + xs[lo]) % P)
         P += CADENCE_DRIFT * P / span
     return best
 
@@ -270,26 +261,25 @@ def cadence(ch, runs):
     span = keys[-1] - keys[0] + 1
     classes = n * (math.log(P1 / P0) / math.log(1 + CADENCE_DRIFT / span) + 1)
 
-    def best(P, d):  # near the period P (within d), the period and phase whose class stands apart most, with its z
-        found = _classes(keys, rank, max(P0, P - d), min(P1, P + d), span, 1)
-        if not found:
-            return None
-        _, P, ph = found[0]
-        return _z(keys, rank, [(i - ph) % P < 1 - 1e-9 for i in keys], [int((i - ph) % P) for i in keys]), P, ph
+    def best(P):  # near the period P (as closely as all the steps need), the class that stands apart most: its z
+        # with the allowance (_z), its period and phase
+        found = _classes(keys, rank, max(P0, P - P * P / span), min(P1, P + P * P / span), span)
+        if found:
+            _, P, ph = found
+            return _z(keys, rank, [(i - ph) % P < 1 - 1e-9 for i in keys], [int((i - ph) % P) for i in keys]), P, ph
 
-    tried = [c for c in (best(P, P * P / span) for P in _proposals(keys, rank, CADENCE_TOP)) if c]
-    if not tried:
-        return None
-    z, P, phase = max(tried, key=lambda c: abs(c[0]))
-    chance = min(1.0, 2 * classes * _tail(z))
-    if chance > CADENCE_CHANCE:
+    def chance(z):  # twice the normal tail at z for each class a search of every period and phase could try
+        return min(1.0, 2 * classes * _tail(z))
+
+    tried = [c for c in map(best, _proposals(keys, rank, CADENCE_TOP)) if c]
+    z, P, phase = max(tried, key=lambda c: abs(c[0]), default=(0.0, 0, 0))
+    if not tried or chance(z) > CADENCE_CHANCE:
         return None
     other = _period(keys, vals, P, phase)
     if other != P:  # the steps repeat over another period: near it, the class that stands apart most, when found
-        got = best(other, other * other / span)
-        if got and min(1.0, 2 * classes * _tail(got[0])) <= CADENCE_CHANCE:
+        got = best(other)
+        if got and chance(got[0]) <= CADENCE_CHANCE:
             z, P, phase = got
-            chance = min(1.0, 2 * classes * _tail(z))
 
     def pick(i):
         return (i - phase) % P < 1 - 1e-9
@@ -301,7 +291,7 @@ def cadence(ch, runs):
         "ratio": round(max(0.0, statistics.median(odd) / statistics.median(rest)), 2),
         "steps": len(odd),
         "measured": n,
-        "chance": float(f"{chance:.2g}"),
+        "chance": float(f"{chance(z):.2g}"),
         "phase": phase,
         "pick": pick,
     }
@@ -324,8 +314,8 @@ def shake_of(ch, known, dt):
             t.append(t[-1] + (cad["ratio"] if cad and cad["pick"](i) else 1.0))
         chans = [ch[c][r0 : r1 + 1] for c in CHANNELS]
         for m in range(h, r1 - r0 + 1 - h):
-            w = wobble(chans, t, m, h)
-            if w:
+            w = [_quad_dev(t, v, m, h) for v in chans]  # across, down, the scale's log
+            if None not in w:
                 dev_t.append(math.hypot(w[0], w[1]))
                 dev_z.append(abs(w[2]))
     enough = len(dev_t) >= 3

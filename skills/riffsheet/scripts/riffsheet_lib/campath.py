@@ -1,8 +1,8 @@
 """A shot's path: where each frame shows the shot's first picture (a path state: scale, turn, and where the first
 frame's center lies), how the picture moves from one state to another, the path as the frame's own content moves
-(channels(): what moves and shakes are measured on, each step at its point: a zoom's own point, where the zoom holds the
-picture still, or the frame's center), and the picture's evidence along it: which part of the picture's detail holds
-still, which moves with the path, which does neither, and where each lies.
+(channels(): what moves and shakes are measured on, each step at its point: a zoom's own point, where its scale grows
+from, or the frame's center), and the picture's evidence along it: which part of the picture's detail holds still,
+which moves with the path, which does neither, and where each lies.
 """
 
 import cmath
@@ -85,35 +85,33 @@ def steps(path, aspect):
     return out
 
 
-def point(st, aspect, least):
-    """The point a zoom grows about: the one whose motion its steps leave smallest, the sum over them of how far the
-    content there moves (|(a - 1) c + t|; Weiszfeld's iteration: the median, in the plane, of each step's own fixed
-    point, weighed by how much the step zooms or turns, so a step that does neither weighs nothing and steps that also
-    pan, fewer than half the zoom's weight, do not move it). It is placed only as finely as a move is measured: when
-    the zoom over all its steps moves the content at the frame's center less than `least` (along each axis, a share of
-    the frame) from where it moves the content at that point, the center (0); and None when it lies outside the
-    frame, where no content holds still while the picture grows and a pan made during the zoom is not told apart from
-    a point far away. In units of the frame's height from its center, as steps() gives them."""
-    b = [(a - 1, t) for a, t in st if a != 1]
-    W = sum(abs(x) ** 2 for x, _ in b)
+def point(st, aspect, least, scale):
+    """The point a zoom grows about: the median, in the plane, of its steps' own fixed points (where each step's scale
+    and turn leave the content still, -t / (a - 1); Weiszfeld's iteration), each weighed by how much the step changes
+    the scale (|ln |a||): where the zoom grows from, which a turn says nothing about (a step that only turns weighs
+    nothing, and a fit's turn is often not on the frames), while a turn about the zoom's own point keeps it. Said only
+    where the zoom's own scale (`scale`, its change over the zoom) tells it from the frame's center, moving the content
+    there at least `least` (along an axis, a share of the frame) apart from the center's ((scale - 1) times how far it
+    lies from the center), and inside the frame, where content can hold still while the picture grows (a pan made
+    during a zoom is not told apart from a point far away); else None: the zoom is measured at the center, as a turn
+    with no zoom is. In units of the frame's height from its center, as steps() gives them."""
+    f = [(-t / (a - 1), abs(math.log(abs(a)))) for a, t in st if abs(a) != 1]
+    W = sum(w for _, w in f)
     if W <= 0:
         return None
-    c = -sum(x.conjugate() * t for x, t in b) / W  # least squares, to start from
+    c = sum(p * w for p, w in f) / W
     for _ in range(POINT_ITERS):
         num = den = 0.0
-        for x, t in b:
-            e = max(abs(x * c + t), 1e-9)
-            num -= x.conjugate() * t / e
-            den += abs(x) ** 2 / e
+        for p, w in f:
+            e = max(abs(p - c), 1e-9)
+            num += w * p / e
+            den += w / e
         c, before = num / den, c
         if abs(c - before) < 1e-6:
             break
-    A = 1
-    for a, _ in st:
-        A *= a
-    d = (A - 1) * c  # how much farther the zoom moves the content at the point than at the center
+    d = (scale - 1) * c
     if abs(d.real) / aspect < least and abs(d.imag) < least:
-        return 0j
+        return None
     return c if abs(c.real) <= aspect / 2 and abs(c.imag) <= 0.5 else None
 
 
@@ -313,15 +311,12 @@ def picture(checks, m0, m1, w, h):
     return out
 
 
-def _box_words(b):
-    return ",".join(f"{v:.2f}" for v in b)
-
-
 def picture_words(pic):
     """The picture's shares, each with the box of its largest part."""
+    box = {n: " (" + ",".join(f"{v:.2f}" for v in b) + ")" if b else "" for n, b in pic["box"].items()}
     return ", ".join(
-        f"{label} {pic[name]:.2f}" + (f" ({_box_words(pic['box'][name])})" if pic["box"][name] else "")
-        for label, name in (("held", "held"), ("with the fit", "with"), ("neither", "neither"))
+        f"{label} {pic[n]:.2f}{box[n]}"
+        for label, n in (("held", "held"), ("with the fit", "with"), ("neither", "neither"))
     )
 
 

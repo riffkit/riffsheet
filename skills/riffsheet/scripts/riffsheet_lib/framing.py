@@ -1,7 +1,8 @@
 """The framing at each shot change: whether the picture after is the picture before shown larger (a crop of it: the
 same framing pushed in), shown smaller (pulled out) or at its own size, or another picture. Both ways round are
 fitted: the frame after as a crop of the frame before, and the frame before as a crop of the frame after; where the
-whole picture's fit finds another picture, the parts that stay in place are tested on their own.
+whole picture's fit finds another picture, or the same picture in place, the parts that stay in place are tested on
+their own.
 """
 
 import math
@@ -161,8 +162,13 @@ def framing(before, after, sizes, skip=None):
     the before: pushed in), smaller (pulled out) or at its own size, or another picture. `before`, `after`: the
     two frames at the cut sizes (a list by level); `skip`, what the agent leaves out of both (bytes by level, 1 = left
     out: a caption, a mark, another pane), not looked at. The whole picture is fitted (fitted_framing); where that
-    finds another picture, the parts that stay in place are tested on their own (in_place). Returns the record."""
+    finds another picture, or the same picture at its own size and in place (moved less than LINE_REACH pixels: the
+    in-place test by another name), the parts that stay in place decide (in_place), one rule for the same framing at
+    its own size. Returns the record."""
     rec = fitted_framing(before, after, sizes, skip)
+    moved = max(abs(v) * n for v, n in zip(rec.get("offset", (1, 1)), sizes[0]))  # pixels
+    if rec["same_framing"] and rec["change"] == "same size" and moved < LINE_REACH:
+        rec = dict(rec, same_framing=False, why="the whole picture's fit lands at its own size, in place")
     return in_place(before, after, sizes, rec, skip) if rec["same_framing"] is False else rec
 
 
@@ -174,9 +180,9 @@ def _or(a, b):
 
 
 def in_place(before, after, sizes, rec, skip=None):
-    """The same framing at its own size where much of the picture changes (a new outfit on the same person in the
-    same place, the light changed): the whole-picture fit's agreement falls with what changed, so the parts that stay
-    in place are tested alone, on smaller blocks (PLACE_BLOCKS) so most show either what stays or what changed. The
+    """The same framing at its own size, however much of the picture changes (a new outfit on the same person in the
+    same place, the light changed, or nothing but the person's pose): the parts that stay in place are tested alone,
+    on smaller blocks (PLACE_BLOCKS) so most show either what stays or what changed. The
     frame after's blocks with sharp detail are looked for where they were in the frame before (lined_up with no
     motion), and the test is made against the frame turned upside down. The same framing when LINE_MIN or more line
     up, LINE_MARGIN more than by chance, in PLACE_ROWS rows of blocks or more (that share of the rows the picture left
@@ -287,9 +293,7 @@ def fitted_framing(before, after, sizes, skip=None):
     s = st[0]
     if abs(math.log(s)) < SCALE_SAME:
         way = "same"
-    if way == "in":  # the fit placed the frame after (the crop) in the frame before
-        size, cx, cy = s, (st[2] + 0.5) / W0, (st[3] + 0.5) / H0
-    elif way == "out":  # ... the frame before (the crop) in the frame after
+    if way != "same":  # the fit placed the crop (the frame after when pushed in, else the frame before) in the other
         size, cx, cy = s, (st[2] + 0.5) / W0, (st[3] + 0.5) / H0
     else:  # where the frame before's picture lies in the frame after, at its own size
         st_inv = inverse(st, ref.anchor) if ref.imgs is after else st
@@ -332,7 +336,7 @@ def framing_words(rec):
     if not rec["same_framing"]:
         return "another picture" + (f" ({in_place_words(ip)})" if ip else "")
     if ip:
-        return f"same framing, same size, {in_place_words(ip)}, while much of the picture changed"
+        return f"same framing, same size, {in_place_words(ip)}"
     if rec["change"] == "same size":
         return "same framing, same size"
     return f"same framing {rec['change']} {max(rec['scale'], 1 / rec['scale']):.2f}x"
