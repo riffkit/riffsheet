@@ -531,7 +531,7 @@ def setUpModule():
     if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
         raise skip("ffmpeg and ffprobe are needed to make and read the test clips")
     filters = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True).stdout
-    for f in ("drawtext", "life", "testsrc2", "smptehdbars"):
+    for f in ("drawtext", "life", "testsrc2", "smptehdbars", "tmix", "colorkey", "zoompan", "gblur"):
         if not re.search(r"\s%s\s" % f, filters):
             why = ": " + riffsheet_lib.media.drawtext_needs() if f == "drawtext" else ""
             raise skip(f"this ffmpeg lacks the {f} filter needed to draw the test clips{why}")
