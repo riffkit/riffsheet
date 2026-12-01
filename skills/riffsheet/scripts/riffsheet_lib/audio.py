@@ -816,7 +816,10 @@ def band_peaks(bands, speech):
     return out
 
 
-def measure_audio(video, words):
+def measure_audio(video, words, at_onsets=False):
+    """The SOUND block's measures. With `at_onsets` (the words' times measured on the sound, voice.py), a loudness peak
+    is set against the words at its refined onset: such a word can start inside the 100 ms block the peak is listed
+    at (a rise or drop is set against them at its own 10 ms)."""
     end = track_end(video)
     times, db = rms_series(video, end)
     speech = speech_test(words)
@@ -825,6 +828,9 @@ def measure_audio(video, words):
     quiet = quiet_stretches(bands, words) if bands else {"why": "the track did not decode in bands", "stretches": []}
     events = peaks(times, db, speech)
     refine_onsets(events, samples, quiet["stretches"])
+    for e in events if at_onsets else ():
+        if e["onset_t"] is not None:
+            e["during_speech"] = speech(e["onset_t"])
     if bands:
         events += band_events(bands, speech, quiet["stretches"])
     events.sort(key=lambda e: e["t"])
