@@ -44,19 +44,20 @@ trailing s is left out), and a word that starts weakly after a cut can start lat
   recognizer's, which starts a word late only by a weak first sound; an end more than 0.4 s after it, which
   leaves out at most a word's last sound, a long final s) is not the voice's alone: another sound touches it, or
   the track starts or ends in it. The recognizer's time is kept ("runs_on") and the stretch is listed;
-- where a sound stays up under the voice (music or ambience: in a pause between the words, 0.03 s in from each, its
-  quietest 20 ms within 20 dB of the speech level, as UNDER THE VOICE counts a pause that stays up, and also above
-  -50 dBFS), in at least half the pauses between the recognizer's words or between the measured ones (also where
-  there are only one or two pauses), it lies under the words too, and an edge of the sound may be its edge rather
-  than the voice's: no edge is measured, and every word keeps the recognizer's times ("bed"). The -50 dBFS is
-  absolute: a quiet recording's own room noise, 10 to 20 dB under its voice and under -50 dBFS (phone recordings
-  played back as they were made), is no bed here, and the same mix played 20 dB louder is one.
+- where a sound stays up under the voice (music or ambience: in a pause between the words, the first from the
+  track's start and the last to its end, 0.03 s in from the words and the track's edges, its quietest 20 ms within
+  20 dB of the speech level, as UNDER THE VOICE counts a pause that stays up, and also above -50 dBFS), in at least
+  half the pauses between the recognizer's words or between the measured ones (also where there are only one or two
+  pauses), it lies under the words too, and an edge of the sound may be its edge rather than the voice's: no edge is
+  measured, and every word keeps the recognizer's times ("bed"). The -50 dBFS is absolute: a quiet recording's own
+  room noise, 10 to 20 dB under its voice and under -50 dBFS (phone recordings played back as they were made), is no
+  bed here, and the same mix played 20 dB louder is one.
 """
 
 import sys
 from array import array
 
-from .audio import BED_UP_DB, block_levels, mono_16k, pause_verdict, track_end, word_gaps
+from .audio import BED_UP_DB, WORD_EDGE_S, WORD_GAP_MIN_S, block_levels, block_of, mono_16k, speech_level, track_end
 from .media import run
 from .sound import SR, Track
 from .util import fmt_t
@@ -393,14 +394,8 @@ def measure_voice(video, words, tmeta=None, cuts=(), frame_s=0.0):
     # BED_ABOVE_DBFS, in at least half the pauses between the recognizer's words or between the measured ones, also
     # where there are only one or two pauses (a song over a beat leaves few)
     db = block_levels(full, BED_BLOCK)
-    dur = len(db) * BED_BLOCK / SR
     measured = [{**w, "start": a, "end": b} for w, (a, b, _, _) in zip(words, times)]
-    under = []
-    for ws in (words, measured):
-        ps = pause_verdict(db, ws, word_gaps(ws, dur)).get("pauses", [])
-        under.append(
-            {"pauses": len(ps), "stay_up": sum(1 for p in ps if p[3] == "continues" and p[2] > BED_ABOVE_DBFS)}
-        )
+    under = [stays_up(db, ws) for ws in (words, measured)]
     rec["under_voice"] = under
     up = [u for u in under if u["pauses"] and 2 * u["stay_up"] >= u["pauses"]]
     bed = bool(up)
@@ -418,6 +413,27 @@ def measure_voice(video, words, tmeta=None, cuts=(), frame_s=0.0):
             ln["rec"] = [ln["start"], ln["end"]]
             ln["start"], ln["end"] = ws[0]["start"], ws[-1]["end"]
     return rec
+
+
+def stays_up(db, words):
+    """The pauses between `words` (the first from the track's start, the last to its end), each WORD_EDGE_S in from the
+    words and the track's edges and kept when WORD_GAP_MIN_S or more remain, and how many a sound stays up in: the
+    quietest of the 20 ms blocks `db` from the one starting nearest the pause's start to the one nearest its end
+    within BED_UP_DB of the speech level (the median block inside the words) and above BED_ABOVE_DBFS.
+    {"pauses", "stay_up"}."""
+    sp = speech_level(db, words)
+    dur = len(db) * BED_BLOCK / SR
+    spans = [(-1.0, 0.0)] + sorted((w["start"], w["end"]) for w in words) + [(dur, dur + 1)]
+    n = up = 0
+    end = 0.0
+    for (_, a1), (b0, _) in zip(spans, spans[1:]):
+        end = max(end, a1)
+        g0, g1 = end + WORD_EDGE_S, b0 - WORD_EDGE_S
+        v = db[block_of(db, g0) : block_of(db, g1)]
+        if sp is not None and g1 - g0 >= WORD_GAP_MIN_S and v:
+            n += 1
+            up += min(v) >= sp - BED_UP_DB and min(v) > BED_ABOVE_DBFS
+    return {"pauses": n, "stay_up": up}
 
 
 def edge_counts(words, lines):

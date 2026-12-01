@@ -491,8 +491,14 @@ def cmd_scan(a):
     voice = measure_voice(video, words, tmeta, hard, fi) if words and info["has_audio"] else None
     voice = voice or ({"state": "not_measured", "why": "the clip has no audio track"} if words else None)
     measured = bool(voice) and voice.get("state") == "measured" and not voice.get("bed_under_voice")
-    audio = measure_audio(video, words, measured) if info["has_audio"] else None
-    sound = measure_sound(video, words, audio["quiet"]["stretches"]) if audio else None
+    # the sound measures set what they find against the words: a moment lies under a word where the recognizer's span
+    # of it or the measured one holds it, and between words only where neither does
+    held = [
+        {**w, "start": min(w["start"], w["rec"][0]), "end": max(w["end"], w["rec"][1])} if "rec" in w else w
+        for w in words
+    ]
+    audio = measure_audio(video, held, measured) if info["has_audio"] else None
+    sound = measure_sound(video, held, audio["quiet"]["stretches"]) if audio else None
     # ---- split layouts and drawn elements, measured (offered to the agent as ready regions)
     panes = find_panes(video, info, pts, events, shots, tmp)
     elements = element_candidates(video, info, pts, shots, events, fixed, tmp, regions=regions, panes=panes)

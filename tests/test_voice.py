@@ -191,6 +191,17 @@ class DrawnSpeech(unittest.TestCase):
             self.assertAlmostEqual(x, a, delta=TOL)
             self.assertAlmostEqual(y, b, delta=TOL)
 
+    def test_a_sound_lies_between_words_only_where_neither_span_holds_it(self):
+        # Yes.'s s (2.11-2.30) lies past the recognizer's end of the word (2.06) and inside the measured one: its drop
+        # at 2.30 is under a word. The hum at 3.46-3.52 lies outside the measured words and inside the recognizer's
+        # span of now. (3.50-4.06, within 0.05 s): under a word by that account, so not said to lie between words. The
+        # breath at 2.40-2.55 lies outside both: its rise and drop have no word under them
+        ev = {(e["type"], round(e["t"], 2)): e["during_speech"] for e in self.ix["audio"]["events"]}
+        self.assertTrue(ev[("cliff_drop", 2.3)], ev)
+        self.assertTrue(ev[("cliff_rise", 3.46)], ev)
+        self.assertFalse(ev[("cliff_rise", 2.4)], ev)
+        self.assertFalse(ev[("cliff_drop", 2.55)], ev)
+
     def test_the_summary_and_the_build_sheet_say_so(self):
         summary = read(os.path.join(SCANNED["speech"], "summary.txt"))
         self.assertIn("speech times measured on the sound", summary)
