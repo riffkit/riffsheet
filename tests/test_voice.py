@@ -116,6 +116,28 @@ WIDE_WORDS = [
     ("Yes.", [("Yes.", 7.65, 7.96)]),
     ("Bag.", [("Bag.", 8.45, 8.68)]),
 ]
+# a music bed whose level changes at the voice's edges, under TALK: the voice's own spans (TALK_SPANS)
+TALK_SPANS = [(0.50, 1.30), (1.80, 2.30), (2.90, 3.40), (3.70, 4.10)]
+
+
+def ducked(t):
+    """A chord at -30 in the pauses, ducked to -42 from 20 ms before the voice to 50 ms after it (as a voice-over's
+    sidechain does)."""
+    return -42 if any(a - 0.02 <= t < b + 0.05 for a, b in TALK_SPANS) else -30
+
+
+def cut_after(t):
+    """A chord 14 dB under the voice, cut 0.06 s after the last word's voice stops (faded out over its last 5 ms, as an
+    edit's cut is, so it does not click)."""
+    return -34 if t < 4.155 else -34 - 60 * (t - 4.155) / 0.005 if t < 4.16 else None
+
+
+def swells(t):
+    """A chord at -36 that swells to -26 from 0.38 s (0.12 s before Hello) to 0.70 s, and from 3.90 s to 4.25 s (0.15 s
+    past now.'s end)."""
+    return -26 if 0.38 <= t < 0.70 or 3.90 <= t < 4.25 else -36
+
+
 SCANNED = {}
 NAMES = (
     "speech",
@@ -129,6 +151,9 @@ NAMES = (
     "hiss15",
     "pulse",
     "loud_bed",
+    "ducked",
+    "bed_cut",
+    "swells",
 )
 
 
@@ -147,6 +172,9 @@ def setUpModule():
     clips.speech_clip("hiss15", TALK, DUR, SEGMENTS, floor_db=-35)  # white: it fills the band above 4 kHz too
     clips.speech_clip("pulse", PULSE, 5.2, PULSE_WORDS, bed_db=-36)
     clips.speech_clip("loud_bed", TALK, DUR, SEGMENTS, room_db=-17)  # as loud as the voice between 100 Hz and 4 kHz
+    clips.speech_clip("ducked", TALK, DUR, SEGMENTS, bed_db=ducked)
+    clips.speech_clip("bed_cut", TALK, DUR, SEGMENTS, bed_db=cut_after)
+    clips.speech_clip("swells", TALK, DUR, SEGMENTS, bed_db=swells)
     for name in NAMES:
         SCANNED[name] = clips.scan(name, "--transcript", CLIPS[name + "_transcript"])
 
@@ -379,6 +407,45 @@ class LoudBed(unittest.TestCase):
         self.assertIn(" L1 ~1.400–~2.060 s  2:Yes.@~1.40", r.stdout)
 
 
+class BedChangesAtTheEdge(unittest.TestCase):
+    """Music whose level changes right at the voice's edge: inside the edge the sound under the voice is not what lies
+    beyond it. Where the bed falls beyond the edge (ducked under the voice and back up in the pause, or cut after the
+    voice), the sound inside the edge is the bed at the level it holds in the pauses, and the voice does not stand out
+    of that: the edge keeps the recognizer's time, marked, and no edge is left unmarked off the drawn one. Where the
+    bed swells right at the edge, over its level in the pauses and over the pause beyond, level cannot tell it from the
+    voice, and the swell is taken as the edge (a limit the docs state)."""
+
+    def assert_no_unmarked_edge_off(self, ix):
+        drawn = {(w, "start"): a for w, a, _ in DRAWN} | {(w, "end"): b for w, _, b in DRAWN}
+        for w in ix["_words"]:
+            for i, side in enumerate(("start", "end")):
+                t = drawn.get((w["word"], side))
+                if t is not None and w["by"][i] == "sound":
+                    self.assertAlmostEqual(w[side], t, delta=TOL, msg=(w["word"], side))
+
+    def test_a_bed_ducked_under_the_voice(self):
+        ix = index("ducked")
+        self.assertTrue(ix["voice"]["bed_under_voice"])
+        self.assert_no_unmarked_edge_off(ix)
+        w = {x["word"]: x for x in ix["_words"]}
+        for word in ("Yes.", "now."):  # the bed's rise in the pause before them would start them 0.24-0.45 s early
+            self.assertEqual((w[word]["start"], w[word]["by"][0]), (w[word]["rec"][0], "bed"), word)
+        self.assertAlmostEqual(ix["voice"]["bed_level_db"]["voice"], -30, delta=1)
+
+    def test_a_bed_cut_after_the_voice(self):
+        ix = index("bed_cut")
+        self.assertTrue(ix["voice"]["bed_under_voice"])
+        self.assert_no_unmarked_edge_off(ix)
+        now = ix["_words"][-1]
+        self.assertEqual((now["end"], now["by"][1]), (4.06, "bed"))  # the cut, at 4.16, would end it
+
+    def test_a_swell_right_at_an_edge_is_taken_for_the_voice(self):
+        w = {x["word"]: x for x in index("swells")["_words"]}
+        self.assertEqual((w["Hello"]["by"][0], w["now."]["by"][1]), ("sound", "sound"))
+        self.assertAlmostEqual(w["Hello"]["start"], 0.38, delta=TOL)
+        self.assertAlmostEqual(w["now."]["end"], 4.25, delta=TOL)
+
+
 class NoAudio(unittest.TestCase):
     def test_a_transcript_for_a_clip_with_no_audio_keeps_the_recognizer_times_and_says_why(self):
         tr = os.path.join(clips.WORK, "split transcript.json")
@@ -609,17 +676,16 @@ class Stretches(unittest.TestCase):
         S = [[k(2.0), k(2.28), (k(2.0), k(2.28))], [k(2.4), k(2.7), (k(2.4), k(2.7))]]
         self.assertEqual(voice.owners(S, spans), {0: [0], 1: [1]})
 
-    def test_an_edge_stands_where_the_voice_stands_out_of_the_pause_beyond_it(self):
-        # two words' stretches, windows 100-299 and 600-699, thresholds -40; the pause between them is what lies beyond
-        # each edge, from the first window clear of the edge's own (10 windows) out to the last clear of the other word
+    def test_an_edge_stands_where_the_voice_stands_out_on_both_sides_of_it(self):
+        # two words' stretches, windows 100-299 and 600-699, thresholds -40, the sound under the voice at -60 in the
+        # pauses it stays up in; the pause between them is what lies beyond each edge, from the first window clear of
+        # the edge's own (10 windows) out to the last clear of the other word
         st = [[100, 299, (100, 299)], [600, 699, (600, 699)]]
-        own, thr = {0: [0], 1: [1]}, {"voice": -40, "high": -40}
-        H = levels((700, -90))
+        own, thr, bed = {0: [0], 1: [1]}, {"voice": -40, "high": -40}, {"voice": -60, "high": -90}
+        quiet_high = levels((700, -90))
 
-        def edges(V, s=st):
-            return [
-                voice.stands_out(V, H, thr, s, own, k, side, 700) for k, side in ((s[0][1], "end"), (s[1][0], "start"))
-            ]
+        def edges(V, s=st, H=quiet_high, bed=bed):
+            return [voice.stands_out(V, H, thr, bed, s, own, q, side, 700) for q, side in ((0, "end"), (1, "start"))]
 
         self.assertEqual(voice.pause_beyond(st, own, 299, "end", 700), (309, 590))
         self.assertEqual(voice.pause_beyond(st, own, 600, "start", 700), (309, 590))
@@ -632,12 +698,25 @@ class Stretches(unittest.TestCase):
         self.assertEqual(
             edges(levels((100, -50), (200, -20), (100, -50), (30, -25), (170, -50), (100, -20))), [True] * 2
         )
-        # with less than a window of pause beyond an edge, there is nothing to measure that sound on: the edge stands
+        # with less than a window of pause beyond an edge, the edge is set against the sound under the voice alone
         near = [[100, 299, (100, 299)], [315, 699, (315, 699)]]
         self.assertEqual(edges(levels((100, -50), (200, -20), (15, -21), (385, -20)), near), [True, True])
+        self.assertEqual(
+            edges(levels((100, -50), (200, -20), (15, -21), (385, -20)), near, bed={"voice": -22, "high": -90}),
+            [False, False],
+        )
+        # inside the edge, the sound under the voice where it stays up in the pauses: a bed at -30 there, ducked to -50
+        # in the pause beyond, rises at the edge; the voice inside does not stand out of it, though it does of the pause
+        ducked = {"voice": -30, "high": -90}
+        self.assertEqual(edges(quiet, bed=ducked), [True, True])  # the voice at -20 stands 10 dB out of the bed
+        self.assertEqual(edges(levels((100, -50), (200, -29), (300, -50), (100, -29)), bed=ducked), [False, False])
         # the edge's own window holds the voice under its threshold (a band that does not carry the edge does not
         # vouch for it), so a voice band 10 dB over the pause but under -40 does not make the edge stand out
         self.assertEqual(edges(levels((100, -60), (200, -41), (300, -60), (100, -41))), [False, False])
+        # either band may vouch: a fricative ending the first word, 30 dB over the high band's sound under the voice
+        fric = levels((295, -90), (10, -30), (395, -90))
+        voice_under = levels((100, -60), (200, -41), (400, -60))
+        self.assertEqual(edges(voice_under, H=fric, bed={"voice": -60, "high": -90}), [True, False])
 
 
 if __name__ == "__main__":

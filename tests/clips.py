@@ -612,8 +612,9 @@ def speech_samples(parts, dur, floor_db=-65.0, bed_db=None, seed=7, sr=SPEECH_SR
     period and most of its energy low (white noise summed with a leak), like a breath. A tail (seconds) lets the part
     fall on past its end by 60 dB over the tail, evenly in dB. Under it all: a floor of white noise at floor_db (a
     quiet room), with room_db a room's noise at that level (pink), and with bed_db a held chord at that level (a music
-    bed), from the first sample to the last. Levels are RMS over the part (before its tail). Returns the samples as
-    floats."""
+    bed), from the first sample to the last; bed_db may instead be a function of the time in seconds that gives the
+    chord's level there, or None where it is silent (a bed ducked under the voice, cut, or swelling). Levels are RMS
+    over the part (before its tail). Returns the samples as floats."""
     n = round(dur * sr)
     rnd = random.Random(seed)
     out = [rnd.gauss(0.0, 1.0) * 10 ** (floor_db / 20) for _ in range(n)]
@@ -621,9 +622,12 @@ def speech_samples(parts, dur, floor_db=-65.0, bed_db=None, seed=7, sr=SPEECH_SR
         out = [x + y * 10 ** (room_db / 20) for x, y in zip(out, pink(n, rnd))]
     if bed_db is not None:
         chord = (220.0, 277.18, 329.63)  # A major, held
-        a = 10 ** (bed_db / 20) / math.sqrt(len(chord) / 2)
+        level = bed_db if callable(bed_db) else (lambda t: bed_db)
         for i in range(n):
-            out[i] += a * sum(math.sin(2 * math.pi * f * i / sr) for f in chord)
+            db = level(i / sr)
+            if db is not None:
+                a = 10 ** (db / 20) / math.sqrt(len(chord) / 2)
+                out[i] += a * sum(math.sin(2 * math.pi * f * i / sr) for f in chord)
     ramp = round(0.002 * sr)
 
     def noise(m, kind):

@@ -53,16 +53,20 @@ trailing s is left out), and a word that starts weakly after a cut can start lat
   20 dB of the speech level, as UNDER THE VOICE counts a pause that stays up, and also above -50 dBFS), in at least
   half the pauses between the recognizer's words or between the measured ones (also where there are only one or two
   pauses), it lies under the words too, and an edge of the sound may be its edge rather than the voice's (a beat
-  touching a word, music running on after it, a bed cut 0.06 s after the voice stopped). Each edge measured on the
-  sound is set against that sound where the voice is absent: the pause beyond the edge, from the first window clear
-  of the edge's own out to the last clear of the next sound a word holds, or to the track's edge (a sound no word
-  holds lies in it). The edge stands where the voice stands out of it: within one window inside the edge, the voice
-  band or the high band is at or above both its threshold and 3 dB over the loudest window of the same band in the
-  pause (the voice holds at least as much power as that sound at its loudest). An edge with less than a window of
-  pause beyond it has nothing to measure that sound on, and stands. Any other edge keeps the recognizer's time
-  ("bed"), so a loud bed unsettles only the edges it is as loud as. The -50 dBFS is absolute: a quiet recording's own
-  room noise, 10 to 20 dB under its voice and under -50 dBFS (phone recordings played back as they were made), is no
-  bed here, and the same mix played 20 dB louder is one.
+  touching a word, music running on after it, a bed ducked under the voice and back up in the pause, or cut 0.06 s
+  after the voice stopped). So each edge measured on the sound is set against that sound on both sides of it. Beyond
+  the edge, where the voice is absent, it is measured: the pause beyond the edge, from the first window clear of the
+  edge's own out to the last clear of the next sound a word holds, or to the track's edge (a sound no word holds lies
+  in it). Inside the edge, under the voice, it cannot be, and is taken at the level it holds in the pauses it stays up
+  in (the median of their windows, in each band): a bed that falls beyond the edge, ducked or cut, still lies under
+  the voice at that level. The edge stands where the voice stands out of both: within one window inside the edge, the
+  voice band or the high band is at or above its threshold and 3 dB over both that level and the loudest window of
+  the same band in the pause beyond (the voice holds at least as much power as that sound at its loudest); with less
+  than a window of pause beyond, over that level alone. Any other edge keeps the recognizer's time ("bed"), so a loud
+  bed unsettles only the edges it is as loud as. What rises right at an edge over both (music swelling into a word or
+  out of it, a beat, a click or an effect on a cut) level cannot tell from the voice: it is taken as the edge. The
+  -50 dBFS is absolute: a quiet recording's own room noise, 10 to 20 dB under its voice and under -50 dBFS (phone
+  recordings played back as they were made), is no bed here, and the same mix played 20 dB louder is one.
 """
 
 import sys
@@ -319,18 +323,20 @@ def pause_beyond(st, own, k, side, n):
     return k + w, (min(after) - w if after else n - 1)
 
 
-def stands_out(V, H, thr, st, own, k, side, n):
-    """Whether the voice stands out of the sound under it at its edge at window k: within one window inside the edge,
-    the voice band or the high band is at or above both its threshold and STAND_OUT_DB over the loudest window of the
-    same band in the pause beyond the edge (pause_beyond), where the voice is absent. With less than a window of pause
-    beyond it there is nothing to measure that sound on, and the edge stands."""
+def stands_out(V, H, thr, bed, st, own, q, side, n):
+    """Whether the voice stands out of the sound under it on both sides of the edge of stretch q on `side` ("start" or
+    "end"): within one window inside the edge, the voice band or the high band is at or above its threshold,
+    STAND_OUT_DB over the level that sound holds in the pauses it stays up in (`bed`, per band: what lies under the
+    voice inside the edge, where it cannot be measured), and STAND_OUT_DB over the loudest window of the same band in
+    the pause beyond the edge (pause_beyond), where the voice is absent, when that pause holds a window."""
+    k = st[q][0 if side == "start" else 1]
     w = WIN // STEP
     lo, hi = pause_beyond(st, own, k, side, n)
-    if hi - lo + 1 < w:
-        return True
     inner = range(k, min(n, k + w + 1)) if side == "start" else range(max(0, k - w), k + 1)
-    for X, t in ((V, thr["voice"]), (H, thr["high"])):
-        need = max(t, max(X[lo : hi + 1]) + STAND_OUT_DB)
+    for X, name in ((V, "voice"), (H, "high")):
+        need = max(thr[name], bed[name] + STAND_OUT_DB)
+        if hi - lo + 1 >= w:
+            need = max(need, max(X[lo : hi + 1]) + STAND_OUT_DB)
         if any(X[j] >= need for j in inner):
             return True
     return False
@@ -380,12 +386,12 @@ def settle(tv, th, words, cuts=(), db=None):
     for q in sorted(own):
         for i in own[q]:
             held.setdefault(i, []).append(q)
-    out, runs_on, edge_k = [], [], []
+    out, runs_on, edge_q = [], [], []
     for i, (s, e) in enumerate(spans):
         qs = held.get(i)
         if not qs:
             out.append((s, e, NO_SOUND, NO_SOUND))
-            edge_k.append((None, None))
+            edge_q.append((None, None))
             continue
         q0, q1 = qs[0], qs[-1]
         a, sa = s, JOINED
@@ -403,25 +409,32 @@ def settle(tv, th, words, cuts=(), db=None):
         if b < a:  # a measured edge past the recognizer's other one: neither is trusted
             a, b, sa, sb = s, e, JOINED, JOINED
         out.append((a, b, sa, sb))
-        edge_k.append((st[q0][0], st[q1][1]))
+        edge_q.append((q0, q1))
     # a sound that stays up under the voice (music or ambience) lies under the words too: where it does, each edge
-    # measured on the sound stands only where the voice stands out of what lies beyond it (stands_out), and the others
-    # keep the recognizer's times. It stays up in a pause by UNDER THE VOICE's count (within 20 dB of the speech) and
-    # above BED_ABOVE_DBFS, in at least half the pauses between the recognizer's words or between the measured ones,
-    # also where there are only one or two pauses (a song over a beat leaves few)
-    under = []
+    # measured on the sound stands only where the voice stands out of it on both sides of the edge (stands_out), and the
+    # others keep the recognizer's times. It stays up in a pause by UNDER THE VOICE's count (within 20 dB of the speech)
+    # and above BED_ABOVE_DBFS, in at least half the pauses between the recognizer's words or between the measured ones,
+    # also where there are only one or two pauses (a song over a beat leaves few); under the words it is taken at the
+    # level it holds in the pauses it stays up in, per band (the median of their windows)
+    under, up, bed = [], [], None
     if db is not None:
         measured = [{**w, "start": a, "end": b} for w, (a, b, _, _) in zip(words, out)]
-        under = [stays_up(db, ws) for ws in (words, measured)]
-    up = [u for u in under if u["pauses"] and 2 * u["stay_up"] >= u["pauses"]]
-    for i, ((a, b, sa, sb), (ka, kb)) in enumerate(zip(out, edge_k) if up else ()):
+        found = [bed_pauses(db, ws) for ws in (words, measured)]
+        under = [{"pauses": m, "stay_up": len(p)} for m, p in found]
+        up = [(u, p) for u, (m, p) in zip(under, found) if m and 2 * len(p) >= m]
+    if up:
+        held_up = inside_words(n, up[0][1])
+        bed = {name: quantile([x for x, u in zip(X, held_up) if u], 0.5) for name, X in (("voice", V), ("high", H))}
+    for i, ((a, b, sa, sb), (q0, q1)) in enumerate(zip(out, edge_q) if up else ()):
         s, e = spans[i]
-        if sa == SOUND and ka > 0 and not stands_out(V, H, th_db, st, own, ka, "start", n):
+        if sa == SOUND and st[q0][0] > 0 and not stands_out(V, H, th_db, bed, st, own, q0, "start", n):
             a, sa = s, BED
-        if sb == SOUND and kb < n - 1 and not stands_out(V, H, th_db, st, own, kb, "end", n):
+        if sb == SOUND and st[q1][1] < n - 1 and not stands_out(V, H, th_db, bed, st, own, q1, "end", n):
             b, sb = e, BED
-        if b < a:  # a measured edge past the recognizer's other one, kept under the sound: neither is trusted
-            a, b, sa, sb = s, e, BED, BED
+        # a measured edge past the other one, kept: neither is trusted, the measured one for the sound under it
+        if b < a:
+            a, b = s, e
+            sa, sb = (BED if sa == SOUND else sa), (BED if sb == SOUND else sb)
         out[i] = (a, b, sa, sb)
     rec.update(
         {
@@ -443,7 +456,8 @@ def settle(tv, th, words, cuts=(), db=None):
         rec["under_voice"] = under
         rec["bed_under_voice"] = bool(up)
     if up:
-        rec["bed_in"] = [up[0]["stay_up"], up[0]["pauses"]]
+        rec["bed_in"] = [up[0][0]["stay_up"], up[0][0]["pauses"]]
+        rec["bed_level_db"] = {k: round(v, 1) for k, v in bed.items()}
     return out, rec
 
 
@@ -473,16 +487,16 @@ def measure_voice(video, words, tmeta=None, cuts=(), frame_s=0.0):
     return rec
 
 
-def stays_up(db, words):
+def bed_pauses(db, words):
     """The pauses between `words` (the first from the track's start, the last to its end), each WORD_EDGE_S in from the
-    words and the track's edges and kept when WORD_GAP_MIN_S or more remain, and how many a sound stays up in: the
-    quietest of the 20 ms blocks `db` from the one starting nearest the pause's start to the one nearest its end
-    within BED_UP_DB of the speech level (the median block inside the words) and above BED_ABOVE_DBFS.
-    {"pauses", "stay_up"}."""
+    words and the track's edges and kept when WORD_GAP_MIN_S or more remain, and those a sound stays up in: the
+    quietest of the 20 ms blocks `db` from the one starting nearest the pause's start to the one nearest its end lies
+    within BED_UP_DB of the speech level (the median block inside the words) and above BED_ABOVE_DBFS. (how many pauses,
+    [(start, end) of each a sound stays up in])."""
     sp = speech_level(db, words)
     dur = len(db) * BED_BLOCK / SR
     spans = [(-1.0, 0.0)] + sorted((w["start"], w["end"]) for w in words) + [(dur, dur + 1)]
-    n = up = 0
+    n, up = 0, []
     end = 0.0
     for (_, a1), (b0, _) in zip(spans, spans[1:]):
         end = max(end, a1)
@@ -490,8 +504,9 @@ def stays_up(db, words):
         v = db[block_of(db, g0) : block_of(db, g1)]
         if sp is not None and g1 - g0 >= WORD_GAP_MIN_S and v:
             n += 1
-            up += min(v) >= sp - BED_UP_DB and min(v) > BED_ABOVE_DBFS
-    return {"pauses": n, "stay_up": up}
+            if min(v) >= sp - BED_UP_DB and min(v) > BED_ABOVE_DBFS:
+                up.append((g0, g1))
+    return n, up
 
 
 def edge_counts(words, lines):
@@ -530,20 +545,24 @@ def voice_lines(ix):
         f"{VOICE_HZ[1] // 1000} kHz and of the band {HIGH_HZ // 1000}-{HIGH_SR // 2000} kHz, each at the level "
         f"halfway in dB between its floor and the speech's loud level, the high band's at least "
         f"{STEADY_REACH_DB + STAND_OUT_DB} dB over its floor, {vr['threshold_db']['voice']:.0f} and "
-        f"{vr['threshold_db']['high']:.0f} dB); the recognizer's own times are kept in index.json. A breath or a beat "
-        f"just before a word, inside the span the recognizer gives the word, reads as the word's start. Edges of the "
-        f"lines' first and last words: {n.get(SOUND, 0)} of {sum(n.values())} measured"
-        + (f"; {', '.join(kept)}" if kept else "")
+        f"{vr['threshold_db']['high']:.0f} dB); the recognizer's own times are kept in index.json. A breath, a beat "
+        f"or a click just before or after a word's voice, inside the span the recognizer gives the word or touching "
+        f"the voice, reads as the word's start or end. Edges of the lines' first and last words: {n.get(SOUND, 0)} of "
+        f"{sum(n.values())} measured" + (f"; {', '.join(kept)}" if kept else "")
     ]
     if vr.get("bed_under_voice"):
         k, m = vr.get("bed_in") or [0, 0]
+        lv = vr.get("bed_level_db") or {}
         L.append(
             f"  a sound stays up under the voice (its quietest 20 ms within {BED_UP_DB} dB of the speech and above "
             f"{BED_ABOVE_DBFS} dBFS) in {k} of {m} pause(s) between the words, so it lies under the words too: an edge "
-            f"measured on the sound stands only where the voice stands out of it, within one 10 ms window inside the "
-            f"edge {STAND_OUT_DB} dB (twice the power) over the loudest window of the pause beyond the edge, in a band "
-            f"at or above its threshold; every other edge is the recognizer's, marked ~ (where one matters, measure it "
-            f"yourself)"
+            f"measured on the sound stands only where the voice stands out of it on both sides of the edge, within one "
+            f"10 ms window inside the edge {STAND_OUT_DB} dB (twice the power) over the loudest window of the pause "
+            f"beyond it and over the level that sound holds in the pauses it stays up in ({lv.get('voice', 0):.0f} and "
+            f"{lv.get('high', 0):.0f} dB in the two bands), in a band at or above its threshold; every other edge is "
+            f"the recognizer's, marked ~ (where one matters, measure it yourself). What rises right at an edge over "
+            f"both (music swelling into or out of a word, a beat, a click or an effect on a cut) is taken as the "
+            f"voice's edge, unmarked"
         )
     if vr.get("runs_on"):
         shown = ", ".join(

@@ -1464,8 +1464,9 @@ def build_sheet(d, idx, words, cuts):
                 "there, the sound runs on past the edge further than a recognizer errs, or no stretch of the voice "
                 "holds the word): measure it yourself where it matters. '[no word A–B]' = sound the measure gives no "
                 "word to (a breath, a hum, a click, a beat, an effect, or words the transcript lacks: look before "
-                "naming it). A breath or a beat just before a word, inside the span the recognizer gives the word, "
-                "reads as the word's start"
+                "naming it). A breath, a beat or a click just before or after a word's voice, inside the span the "
+                "recognizer gives the word or touching the voice, reads as the word's start or end, and so does music "
+                "swelling into or out of a word, or an effect on a cut, where a sound stays up under the voice"
             )
         loose = list((idx.get("voice") or {}).get("no_word", []))
         for ln in tm.get("lines", []):
