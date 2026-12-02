@@ -592,7 +592,7 @@ def quiet_lines(au, heard):
     if "threshold_db" in q:
         L = [
             head + f": floor {q['floor_db']:.0f} dB, speech {q['speech_db']:.0f} dB "
-            f"({q['speech_db'] - q['floor_db']:.0f} dB apart), below {q['threshold_db']:.0f} dB"
+            f"({round(q['speech_db']) - round(q['floor_db'])} dB apart), below {q['threshold_db']:.0f} dB"
         ]
     else:
         L = [head + f": {q.get('why', 'not measured')}"]

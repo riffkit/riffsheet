@@ -262,6 +262,32 @@ class QuietStretches(unittest.TestCase):
         self.assertEqual((e["state"], e["from_s"]), ("digital_silence", 1.0))
 
 
+class QuietWhereTheLevelsSplit(unittest.TestCase):
+    """The floor and the speech level are a percentile and a median: where the track's levels split into two groups,
+    one holding about that share, either lies in one group or the other, and moves between them on a hair (a limit
+    TOOL.md states). Drawn: 16 words at -20 dB (jittered 3 dB) with pauses of 0.2 s at -40 dB between and after them
+    (jittered 1 dB), then a tail at -70 dB. The pauses then leave the stretches together, and stay listed as gaps
+    between words with their level."""
+
+    def measure(self, tail_steps):
+        rng = random.Random(3)
+        lv, words, t = [], [], 0
+        for _ in range(16):
+            words.append({"start": t / 100, "end": (t + 60) / 100, "word": "w"})
+            lv += [-20.0 + rng.uniform(-3, 3) for _ in range(60)] + [-40.0 + rng.uniform(-1, 1) for _ in range(20)]
+            t += 80
+        lv += [-70.0 + rng.uniform(-1, 1) for _ in range(tail_steps)]
+        return audio.quiet_stretches(bands_of({"full": lv, "mid": lv}), words)
+
+    def test_a_quiet_tail_about_a_tenth_of_the_track(self):
+        q = self.measure(138)  # 1.38 s, 9.7% of the track
+        self.assertEqual((q["floor_db"], len(q["stretches"]), len(q["gaps"])), (-41.0, 16, 0))
+        q = self.measure(146)  # 1.46 s, 10.2%
+        self.assertEqual((q["floor_db"], len(q["stretches"]), len(q["gaps"])), (-69.0, 1, 15))
+        for g in q["gaps"]:
+            self.assertAlmostEqual(g["level_db"], -40.0, delta=1.0)
+
+
 class QuietAsTheLevelsMove(unittest.TestCase):
     """A transcriber's words over a beat, the speech level swept toward the track's floor across what was once a
     switch (with floor and speech level under 6 dB apart the quiet stretches were the gaps between the transcriber's

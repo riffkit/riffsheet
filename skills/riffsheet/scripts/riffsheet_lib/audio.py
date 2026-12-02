@@ -526,9 +526,13 @@ def quiet_stretches(bands, words):
     does not hide the voice's absence) stays nearer its floor than its speech level: below their midpoint. Floor: the
     FLOOR_PCT percentile of the 10 ms levels, digital silence left out (a silent lead-in or tail does not pull it
     down); speech level: the median inside the transcriber's words, or with no words the median of all. However near
-    the two lie, the threshold lies midway between them, so the stretches move a step at a time as the levels do; the
-    nearer they lie, the less a stretch says that the voice is absent (a dip in a bed or between notes is as quiet),
-    which the two levels, given, let the agent judge. Only a track of digital silence alone has no threshold: its
+    the two lie, the threshold lies midway between them: there is no other way of finding the stretches to switch to.
+    The nearer they lie, the less a stretch says that the voice is absent (a dip in a bed or between notes is as quiet),
+    which the two levels, given, let the agent judge. A 10 ms step is quiet as its level lies under the threshold, so
+    as the threshold moves the steps it passes join or leave the stretches, and pauses at one level do so together. The
+    floor and the speech level are a percentile and a median: where the levels split into two groups, one holding
+    about that share (a quiet tail about a tenth of the track; notes and the rests after them about half each word),
+    either moves from one group to the other on a hair. Only a track of digital silence alone has no threshold: its
     stretches are that silence (`why` says so).
     A gap between words that a breath or a sound fills is no quiet stretch: the level says it is not quiet there; it is
     listed under `gaps` (open_gaps), with the same numbers.

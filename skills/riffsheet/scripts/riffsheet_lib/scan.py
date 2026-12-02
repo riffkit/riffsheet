@@ -44,7 +44,7 @@ from .sheets import cell_dims, compose, fit_cell, label_fs, wrap
 from .sound import load_sound, measure_sound, record_sound, sound_block
 from .transcript import join_words, load_words, speech_doubt, words_in
 from .util import InThread, die, even, fmt_t, warn, write_json, write_text
-from .voice import measure_voice, voice_lines
+from .voice import held_spans, measure_voice, voice_lines
 
 # ----------------------------------------------------------------------------- scan
 OVERVIEW_STEP_S = 0.5  # the overview shows a frame every half second ...
@@ -489,12 +489,8 @@ def cmd_scan(a):
     voice = measure_voice(video, words, tmeta, hard, fi) if words and info["has_audio"] else None
     voice = voice or ({"state": "not_measured", "why": "the clip has no audio track"} if words else None)
     measured = bool(voice) and voice.get("state") == "measured"
-    # the sound measures set what they find against the words: a moment lies under a word where the recognizer's span
-    # of it or the measured one holds it, and between words only where neither does
-    held = [
-        {**w, "start": min(w["start"], w["rec"][0]), "end": max(w["end"], w["rec"][1])} if "rec" in w else w
-        for w in words
-    ]
+    # the sound measures set what they find against the words (voice.held_spans)
+    held = held_spans(words, voice)
     audio = measure_audio(video, held, measured) if info["has_audio"] else None
     sound = measure_sound(video, held, audio["quiet"]["stretches"]) if audio else None
     # ---- split layouts and drawn elements, measured (offered to the agent as ready regions)
