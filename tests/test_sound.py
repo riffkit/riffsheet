@@ -548,7 +548,9 @@ class Scan(unittest.TestCase):
         ok(self, r)
         ws = json.loads(read(os.path.join(d, "sound.json")))
         self.assertEqual([w["id"] for w in ws], [f"sound:{n}" for n in range(1, len(ws) + 1)])
-        self.assertEqual([w["kind"] for w in ws], ["pause", "words", "pause", "words", "pause"])
+        # the clip's tone holds the level everywhere, so no stretch is quiet: the gaps between the two words are
+        # `sound` windows (no word, and the level is not quiet there)
+        self.assertEqual([w["kind"] for w in ws], ["sound", "words", "sound", "words", "sound"])
         for w in ws:
             self.assertEqual(
                 set(w),

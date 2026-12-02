@@ -2,6 +2,7 @@
 
 import math
 import os
+import random
 import sys
 import unittest
 
@@ -240,10 +241,12 @@ class QuietStretches(unittest.TestCase):
         self.assertAlmostEqual(q["stretches"][0]["high_db"], -90.0, places=1)
         self.assertAlmostEqual(q["stretches"][1]["high_db"], -60.0 - 10 * math.log10(30 / 20), places=1)
 
-    def test_no_contrast_no_stretch(self):
+    def test_a_few_db_of_contrast_still_finds_the_dips(self):
+        """Floor and speech level 3 dB apart: the threshold lies midway, and the dips under it are the stretches."""
         q = audio.quiet_stretches(self.track(floor=-23.0), [])
-        self.assertEqual(q["stretches"], [])
-        self.assertIn("holds within 6 dB", q["why"])
+        self.assertEqual((q["floor_db"], q["speech_db"], q["threshold_db"]), (-23.0, -20.0, -21.5))
+        self.assertEqual([(x["from"], x["to"]) for x in q["stretches"]], [(1.0, 1.3), (2.5, 3.0)])
+        self.assertNotIn("why", q)
 
     def test_the_end_of_the_track(self):
         bands = self.track()
@@ -257,6 +260,84 @@ class QuietStretches(unittest.TestCase):
         cut = bands_of({"full": [-20.0] * 100 + [-120.0] * 30, "mid": [-20.0] * 100 + [-120.0] * 30})
         e = audio.ending(cut, audio.quiet_stretches(cut, []), [])
         self.assertEqual((e["state"], e["from_s"]), ("digital_silence", 1.0))
+
+
+class QuietAsTheLevelsMove(unittest.TestCase):
+    """A transcriber's words over a beat, the speech level swept toward the track's floor across what was once a
+    switch (with floor and speech level under 6 dB apart the quiet stretches were the gaps between the transcriber's
+    words): what the quiet stretches set (each band's floor, so the rises and drops, the chance figure and the pulse)
+    moves only where a level crosses the threshold, never all at once.
+
+    The track, in 10 ms steps: a quiet intro at -40 dB for 1.5 s (the floor), then a beat every 0.5 s: a hit 13 dB over
+    the beat's level for 30 ms, the beat's level for 0.3 s, and a dip at -38 dB for 0.17 s, every level jittered by up
+    to 0.2 dB. Each hit climbs 15 dB or more from the dip before it, and less than that from the beat's level. One
+    transcriber's word spans the intro (a recognizer stretches a word over a pause), and ten more lie over the beat,
+    so the speech level is the beat's level and the floor-to-speech contrast is set by it."""
+
+    HITS = [round(k / 100, 2) for k in range(150, 1000, 50)]
+    WORDS = [{"start": 0.0, "end": 1.6, "word": "a"}] + [
+        {"start": round(1.8 + 0.8 * i, 2), "end": round(2.4 + 0.8 * i, 2), "word": "b"} for i in range(10)
+    ]
+    CHANGES = [{"id": "E1", "kind": "cut", "span": [2.5, 2.5]}, {"id": "E2", "kind": "cut", "span": [5.0, 5.0]}]
+
+    def measure(self, contrast, words=WORDS):
+        rng = random.Random(1)
+        beat = -40.0 + contrast
+        lv = [-40.0] * 150
+        while len(lv) < 1000:
+            lv += [beat + 13] * 3 + [beat] * 30 + [-38.0] * 17
+        lv = [x + rng.uniform(-0.2, 0.2) for x in lv[:1000]]
+        bands = bands_of({"full": lv, "mid": lv})
+        q = audio.quiet_stretches(bands, words)
+        events = audio.band_events(bands, audio.speech_test(words), q["stretches"])
+        return {
+            "threshold": q["threshold_db"],
+            "stretches": [(x["from"], x["to"]) for x in q["stretches"]],
+            "rises": [e["t"] for e in events if e["type"] == "cliff_rise"],
+            "drops": [e["t"] for e in events if e["type"] == "cliff_drop"],
+            "by_chance": audio.sound_at_picture(self.CHANGES, events, 0.043, 10.0)["by_chance"],
+            "pulse": audio.pulse(bands, q["stretches"])["period_s"],
+        }
+
+    def test_across_6_db_nothing_jumps(self):
+        """From 7 to 5 dB of contrast in steps of 0.1 dB the threshold moves 0.05 dB a step, and the stretches, every
+        drawn hit's rise (and no drop), the chance figure and the pulse stay as they are: the intro and each dip under
+        the threshold. Taking the gaps between the words as the stretches below 6 dB, as before, would have floored
+        each band at the beat's own level inside them, and every rise would have gone."""
+        runs = [self.measure(round(7.0 - 0.1 * i, 1)) for i in range(21)]
+        first = runs[0]
+        self.assertEqual(first["stretches"][0], (0.0, 1.5))
+        self.assertEqual(len(first["stretches"]), 1 + len(self.HITS))  # the intro and each dip
+        self.assertEqual(first["rises"], self.HITS)
+        self.assertEqual(first["drops"], [])
+        self.assertEqual(first["pulse"], 0.5)
+        for a, b in zip(runs, runs[1:]):
+            self.assertLessEqual(abs(a["threshold"] - b["threshold"]), 0.1 + 1e-9)  # 0.05 dB, rounded to 0.1
+            self.assertEqual(
+                {k: v for k, v in a.items() if k != "threshold"}, {k: v for k, v in b.items() if k != "threshold"}
+            )
+        floor_in_gaps = [{"from": a, "to": b} for a, b in audio.word_gaps(self.WORDS, 10.0)]
+        rng = random.Random(1)
+        lv = [-40.0] * 150
+        while len(lv) < 1000:
+            lv += [-35.0 + 13] * 3 + [-35.0] * 30 + [-38.0] * 17
+        bands = bands_of({"full": [x + rng.uniform(-0.2, 0.2) for x in lv[:1000]]})
+        self.assertEqual(audio.band_events(bands, audio.speech_test(self.WORDS), floor_in_gaps), [])
+
+    def test_the_dips_leave_the_stretches_as_the_threshold_falls_past_them(self):
+        """Below 4.6 dB of contrast the threshold falls past the dips' level, and they leave the stretches as each one's
+        jittered levels cross it, the count never growing; the intro stays, and so do the rises."""
+        runs = [self.measure(round(4.6 - 0.1 * i, 1)) for i in range(5)]
+        counts = [len(r["stretches"]) for r in runs]
+        self.assertEqual((counts[0], counts[-1]), (1 + len(self.HITS), 1))
+        self.assertEqual(counts, sorted(counts, reverse=True))
+        self.assertTrue(all(r["stretches"][0] == (0.0, 1.5) and r["rises"] == self.HITS for r in runs))
+
+    def test_the_transcript_moves_only_the_speech_level(self):
+        """With no words the speech level is the median of all, here the beat's level as well: the same stretches and
+        rises."""
+        with_words, without = self.measure(6.0), self.measure(6.0, words=[])
+        self.assertEqual((with_words["stretches"], with_words["rises"]), (without["stretches"], without["rises"]))
 
 
 class Pulse(unittest.TestCase):

@@ -585,14 +585,14 @@ def quiet_lines(au, heard):
         + "; edges to 10 ms; level = the whole track's power over each; (in a word) = a transcriber's word spans it; "
         f"(high +N dB) = the band above 4 kHz over it stands N dB, {CLIFF_DB} or more, over that band's own floor "
         f"(its {FLOOR_PCT}th percentile{high_floor}): a sound there that the level above 60 Hz does not show, as a "
-        "voice's hiss or breath makes; SOUND WINDOWS measures each as a `pause`, or `quiet` with no words)"
+        "voice's hiss or breath makes; SOUND WINDOWS measures each as a `pause`, or `quiet` with no words; the nearer "
+        "the floor and the speech level lie, the less a stretch says the voice is absent: a dip in a bed or between "
+        "notes is as quiet)"
     )
     if "threshold_db" in q:
-        L = [head + f": floor {q['floor_db']:.0f} dB, speech {q['speech_db']:.0f} dB, below {q['threshold_db']:.0f} dB"]
-    elif q.get("by") == "words":
         L = [
-            head + f": {q['why']}, so the pauses do not show in it: these are the gaps between the "
-            f"transcriber's words instead ({WORD_EDGE_S:g} s in from each word, {WORD_GAP_MIN_S:g} s or more)"
+            head + f": floor {q['floor_db']:.0f} dB, speech {q['speech_db']:.0f} dB "
+            f"({q['speech_db'] - q['floor_db']:.0f} dB apart), below {q['threshold_db']:.0f} dB"
         ]
     else:
         L = [head + f": {q.get('why', 'not measured')}"]
