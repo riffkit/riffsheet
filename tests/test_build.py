@@ -152,7 +152,8 @@ class Build(MainClipCase):
         self.assertEqual((late["state"], late["frames"], late["measured"], late["read"]), ("differs", 3, 3.0, 3.1))
         self.assertEqual(got[("red_box", "on")]["state"], "agrees")
         self.assertEqual(got[("red_box", "off")]["state"], "not measured")
-        # the line's edges are the recognizer's here (a tone stays up under the voice): nothing measured to set against
+        # the line's edges are the recognizer's here (the voice is not measured: the drawn tone holds nothing above
+        # 4 kHz): nothing measured to set against
         self.assertEqual(got[("vs1", "start")]["state"], "not measured")
         self.assertEqual(A["_local"]["check_counts"], {"agrees": 4, "differs": 1, "not measured": 3})
         self.assertIn("  - caption_vs1 “WORLD” on 3.100 s: the tool's cap T", r.stdout)
