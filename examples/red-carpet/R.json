@@ -1,0 +1,18 @@
+{
+  "video_format": "single_shot",
+  "language": "en",
+  "lines": [],
+  "music_words": [
+    {"words": "0-8", "why": "A voice in the soundtrack, not a person on screen: flagged POSSIBLY NOT SPEECH (no-speech probability 0.41); the only face in view keeps its lips closed on every word cell (mouth over words 0-8, 0.417-3.083 s); the bed under the voice holds a steady pitch in its pauses (0.28-0.45 s pitch stability 1.00 at 635 Hz, 1.54-1.70 s 1.00 at 116 Hz) and runs straight into a produced beat drop at 4.36 s: the opening vocal of the borrowed track (inferred)."},
+    {"words": "9-24", "why": "Not settled as words at all: the same recognizer, given only the audio from 4.30 s on, returned other words ('I'm gonna dance. I'm gonna dance. Dancing I can't believe. I'm gonna dance.'), so these four identical repeats are likely the recognizer looping over the music; 'I'm' 3.40-4.10 s spans quiet stretches 3.42-3.76 s and 3.80-4.14 s; flagged POSSIBLY NOT SPEECH (0.41); every face in view has its lips closed (mouth 4.500-6.292 s), and the bed under them is a steady 0.49 s beat (PULSE 0.37 against chance 0.09)."}
+  ],
+  "captions": [
+    {"id": "c1", "region": "cap",
+     "read": [["T1", "can't tonight, way too much going on"]],
+     "color": "#FFFFFF",
+     "approximate_size": "very_small",
+     "position_y_ratio": 0.155,
+     "position_x_ratio": 0.5,
+     "why": "No style measured (the picture moves behind it and the sneaker sole crosses it). Read on zoom at 1.000 s: white lowercase sans-serif with a soft dark drop shadow, one line centered from x 0.17 to 0.83, middle of the text at y 0.155; ascenders about 18-19 px on the 720 px frame, about 28 px at 1080 wide."}
+  ]
+}

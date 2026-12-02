@@ -7,6 +7,7 @@ drawn GRAIN times larger and then reduced, which gives shapes and letters smooth
 
 import json
 import os
+import re
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
@@ -14,6 +15,9 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 sys.path.insert(0, os.path.join(ROOT, "skills", "riffsheet", "scripts"))
 from riffsheet_lib.audio import RISES, onsets  # noqa: E402  (the peaks and rises the summaries count)
+
+# A beat as the agent's account heads it: "**1. The excuse (0.000-2.750 s).**" or "1. **Hook, 0.000–0.80 s.**"
+BEAT = re.compile(r"^(?:\*\*)?(\d+)\.\s+(?:\*\*)?(.+?)(?:,\s*|\s*\()(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?) s\b")
 
 FONT = "/System/Library/Fonts/HelveticaNeue.ttc"  # part of macOS; its faces, by number:
 REGULAR, BOLD, ITALIC, MEDIUM = 0, 1, 2, 10
@@ -32,23 +36,41 @@ WHITE = (255, 255, 255)
 GRAIN = 3
 
 
+def section(text, heading):
+    """The lines of a Markdown section, from its heading to the next one."""
+    lines = text.splitlines()
+    start = lines.index(heading) + 1
+    end = next((k for k in range(start, len(lines)) if lines[k].startswith("## ")), len(lines))
+    return lines[start:end]
+
+
 class Example:
-    """One example: what its committed riffsheet says, and from a scan of its video only what the riffsheet
-    does not hold: the loudness curve, its peaks and rises, and each shot's times and how it comes in."""
+    """One example: what its committed riffsheet says (`format_version` 3), and from a scan of its video only
+    what the riffsheet does not hold: the loudness curve, its peaks and rises, and each shot's times."""
 
     def __init__(self, folder, scan):
         with open(os.path.join(folder, "riffsheet.json"), encoding="utf-8") as f:
             sheet = json.load(f)
         with open(os.path.join(folder, "riffsheet.md"), encoding="utf-8") as f:
-            self.facts = f.read().splitlines()[2].split(" · ")
+            md = f.read()
         with open(os.path.join(scan, "index.json"), encoding="utf-8") as f:
             index = json.load(f)
         self.name = os.path.basename(folder)
+        if sheet["format_version"] != 3:
+            raise SystemExit(f"{self.name}: riffsheet.json is format {sheet['format_version']}; these scripts read 3")
+        self.facts = md.splitlines()[2].split(" · ")
+        # how each shot comes in, as the riffsheet's Shots table gives it: "fade 4.250–4.375 s; another picture"
+        rows = [row.split(" | ") for row in section(md, "## Shots") if row.startswith("| S")]
+        self.comes_in = {row[0].strip("| "): row[2] for row in rows}
         sound = sheet["_local"]["sound_at_picture"]
         measured = index["sound_at_cuts"]
-        if (measured["changes"], measured["flashes"]["changes"]) != (
-            sound["cuts"]["changes"],
-            sound["flashes"]["changes"],
+
+        def spans(changes):
+            return [(c["kind"], c["span"]) for c in changes]
+
+        if (spans(measured["changes"]), spans(measured["flashes"]["changes"])) != (
+            spans(sound["cuts"]["changes"]),
+            spans(sound["flashes"]["changes"]),
         ):
             raise SystemExit(
                 f"{self.name}: this scan's shot changes and flashes are not the ones in its riffsheet.json. "
@@ -61,13 +83,38 @@ class Example:
         self.summary = {k: sound[k]["summary"].split(", with ")[0] for k in ("cuts", "flashes", "captions")}
         self.captions = [e for e in sheet["scene_entities"] if e["kind"] == "subtitle"]
         self.lines = sheet["audio"]["voice_segments"]
-        self.beats = [(*s["time_range"], s["formula"]["funnel_stage"].upper()) for s in sheet["slots"]]
-        self.keep = [s["formula"]["constraint"] for s in sheet["slots"]]
+        # the beats as the agent's account heads them, and the tests it lists for a remake
+        self.account = sheet["account"]
+        self.beats = []
+        for line in section(self.account, "## Beats and why it holds"):
+            beat = BEAT.match(line)
+            if beat:
+                self.beats.append((float(beat.group(3)), float(beat.group(4)), beat.group(2).upper()))
+        if not self.beats:
+            raise SystemExit(f"{self.name}: no beat with its times under the account's Beats and why it holds")
+        keep = section(self.account, "## What your version has to keep")
+        self.tests = [line[2:] for line in keep if line.startswith("- ")]
         self.shots = index["shots"]
-        self.still_share = sheet["_local"]["camera_still_share"]
         rms = index["audio"]["rms_100ms"]
         self.levels = [(t, db) for t, db in zip(rms["t"], rms["db"]) if t <= self.duration]
         self.rises = [e["onset_t"] for e in onsets(index["audio"]["events"]) if e["type"] in RISES]
+
+
+def said_by(item, key):
+    """TEAL where the tool measured an item's value, INK where the agent gave it: its time read on frames, or a
+    spoken line's words where it fixed the transcript's spelling."""
+    if key == "text" and any(note.startswith("transcript '") for note in item.get("_notes", [])):
+        return INK
+    return TEAL if item["_src"].get(key) == "measured" else INK
+
+
+def rise(events):
+    """The first loudness peak or rise among a change's sound events, which the summaries count: or None."""
+    return next((e for e in events if e["type"] in RISES), None)
+
+
+def sound_word(event):
+    return {"peak": "peak", "cliff_rise": "rise", "cliff_drop": "drop"}[event["type"]]
 
 
 class Picture:
@@ -233,32 +280,44 @@ def change_lanes(ex, shots, flashes):
     return lanes, drops
 
 
-# One line for each stretch of red-carpet, shortened from what the agent wrote about it
+# One line for each stretch of red-carpet, shortened from what the agent's account says about it
 RED_CARPET = [
     (
         0.0,
-        "A young woman slumps on a fire escape at dusk in an oversized gray sweatshirt with a phone tucked "
-        "against her ear.",
+        "A young woman sits on a fire escape at dusk in an oversized gray sweatshirt, a phone tucked between "
+        "her ear and her shoulder.",
     ),
     (
-        3.0,
-        "She kicks her foot at the camera until the sole of her sneaker fills the frame, and the picture washes white.",
+        2.75,
+        "She looks into the lens and kicks a sneaker up at it until the sole fills the frame and the picture "
+        "washes white.",
     ),
     (
         4.25,
-        "The back seat of a car at night: she now wears a gold satin dress and long cream gloves and turns to "
-        "smile at the camera.",
+        "Out of the white, the back seat of a car at night: she now wears a champagne satin gown and ivory "
+        "opera gloves and turns to smile at the camera.",
     ),
-    (6.375, "She steps out of a black car into a chandeliered hotel entrance."),
+    (
+        6.375,
+        "A red carpet in a hotel entrance with chandeliers: she sits in the open door of a black car, rises and "
+        "walks toward the camera.",
+    ),
     (
         7.292,
-        "A one-frame flash: a bright point of light bursts at the left while the framing and her place carry on "
-        "unchanged.",
+        "The whole picture flashes lighter for one frame as bursts like press camera flashes pop beside the car.",
     ),
-    (
-        7.792,
-        "With camera-like flashes she walks down a red carpet toward the lens in a long cream coat while petals fall.",
-    ),
+    (7.792, "A second flash, two frames long, as she walks down the carpet in an ivory coat over the satin gown."),
+    (8.083, "Pale pink petals drift in from the top and fill the frame as she walks toward the lens."),
+]
+# For each of red-carpet's beats, one of the tests the agent's account lists for a remake, word for word
+RED_CARPET_KEEP = [
+    'Does the sound or the caption claim "busy" while the picture shows idleness, so the opening is a visible '
+    "contradiction?",
+    "Does the person look into the lens just before the transition (within about 0.5 s)?",
+    "Does the music's drop land within about 0.1 s of the new look's first frame, after a quieter stretch of "
+    "about 0.9 s?",
+    "Does the last shot escalate with event cues timed near the beat (flashes, falling things) rather than with "
+    "more cuts?",
 ]
 
 
@@ -278,14 +337,14 @@ def hero(ex, t, frame, scale=1.0):
 
     k = current(ex.shots, t, lambda s: s["start"])
     shot = ex.shots[k]
-    how = "start"
+    how = ex.comes_in[shot["id"]]  # "the video's start", or as the change came in; then the framing against it
     if k:
         a, b = next(c["span"] for c in ex.changes if c["span"][0] == shot["start"])
         kind = {"cut": "hard cut"}.get(shot["in_by"], shot["in_by"])
-        how = f"{kind} at {clock(a, 3)}" if a == b else f"{kind} {clock(a, 3)}–{clock(b, 3)}"
+        framing = how.split("; ", 1)[1:]
+        how = "  ·  ".join([f"{kind} at {clock(a, 3)}" if a == b else f"{kind} {clock(a, 3)}–{clock(b, 3)}", *framing])
     p.text(440, 342, f"SHOT {k + 1}  ·  {clock(shot['start'])}–{clock(shot['end'])}", 13.5, GRAY, BOLD)
-    still = ex.still_share[f"S{k + 1}"]
-    p.text(440, 368, f"{how}  ·  still share {still:.2f}", 19, TEAL)
+    p.text(440, 368, how, 19, TEAL)
     words = RED_CARPET[current(RED_CARPET, t, lambda s: s[0])][1]
     for k, row in enumerate(p.rows(words, 19, REGULAR, 800)):  # room for two rows, so nothing under them moves
         p.text(440, 397 + 25 * k, row, 19, INK)
@@ -298,9 +357,11 @@ def hero(ex, t, frame, scale=1.0):
     changes = sorted(ex.changes + ex.flashes, key=lambda c: c["span"])
     for k, c in enumerate(changes):
         if c["span"][0] <= t:
-            sound = c["on"][0]
+            sound = rise(c["on"])
             p.text(440 + 200 * k, 533, f"{c['kind']} {clock(c['span'][0], 3)}", 17.5, TEAL)
-            p.text(440 + 200 * k, 556, f"{sound['type']} {sound['t']:.2f} s ({signed(sound['dt'])})", 17.5, TEAL)
+            if sound:
+                said = f"{sound_word(sound)} {sound['t']:.2f} s ({signed(sound['dt'])})"
+                p.text(440 + 200 * k, 556, said, 17.5, TEAL)
     size = 17.0
     while max(p.width(ex.summary[k], size) for k in ("cuts", "flashes")) > 796:
         size -= 0.1
@@ -309,8 +370,10 @@ def hero(ex, t, frame, scale=1.0):
             p.text(440, y, ex.summary[name], size, TEAL)
 
     k = current(ex.beats, t, lambda b: b[0])
+    if len(RED_CARPET_KEEP) != len(ex.beats) or any(test not in ex.tests for test in RED_CARPET_KEEP):
+        raise SystemExit(f"{ex.name}: RED_CARPET_KEEP is not one test of its account for each beat; choose again")
     p.text(440, 630, f"BEAT {k + 1}  ·  {ex.beats[k][2]}  ·  KEEP WHEN REMAKING", 13.5, GRAY, BOLD)
-    for n, row in enumerate(p.rows(ex.keep[k], 18.5, BOLD, 800)):
+    for n, row in enumerate(p.rows(RED_CARPET_KEEP[k], 18.5, BOLD, 800)):
         p.text(440, 655 + 25 * n, row, 18.5, INK, BOLD)
     return p.finish()
 
@@ -353,7 +416,7 @@ def outfit_rules(ex, t, frame):
     header, labels = ex.captions[0], ex.captions[1:]
     lanes = [
         ("cuts", 127, [(118, 137, [(*c["span"], TEAL) for c in ex.changes])]),
-        ("spoken", 153, [(146, 161, [(*v["time_range"], TEAL) for v in ex.lines])]),
+        ("spoken", 153, [(146, 161, [(*v["time_range"], said_by(v, "time_range")) for v in ex.lines])]),
         (
             "on screen",
             185,
@@ -386,20 +449,20 @@ def outfit_rules(ex, t, frame):
         a, b = line["time_range"]
         if a <= t < b:
             p.box(426, y - 17, 430, y + 26, RED)
-        p.text(440, y, f"said {a:.2f}–{b:.2f} s", 19, TEAL)
-        p.text(630, y, f"“{line['text']}”", 20, TEAL, ITALIC)
+        p.text(440, y, f"said {a:.2f}–{b:.2f} s", 19, said_by(line, "time_range"))
+        p.text(630, y, f"“{line['text']}”", 20, said_by(line, "text"), ITALIC)
         caption = captions[line["id"]]
         on, off = caption["time_range"]
-        p.text(440, y + 23, f"caption on {on:.2f} · off {off:.2f} s", 17, TEAL)
+        p.text(440, y + 23, f"caption on {on:.2f} · off {off:.2f} s", 17, said_by(caption, "time_range"))
         p.text(690, y + 23, f"“{caption['params']['text']}”", 17, INK)
         appearance = ex.appearances[caption["id"]]
-        for event in appearance["on"][:1]:
-            kind = event["type"].replace("cliff_", "")
-            p.text(910, y + 23, f"comes on with a {kind} at {event['t']:.2f} s ({signed(event['dt'])})", 17, TEAL)
-        if not appearance["on"]:
-            near = appearance["nearest"]
-            kind = near["type"].replace("cliff_", "")
-            p.text(910, y + 23, f"no peak or rise (nearest: {kind} {near['t']:.2f} s)", 17, GRAY)
+        event = rise(appearance["on"])
+        if event:
+            said = f"comes on with a {sound_word(event)} at {event['t']:.2f} s ({signed(event['dt'])})"
+            p.text(910, y + 23, said, 17, TEAL)
+        else:
+            near = appearance["nearest"] or appearance["on"][0]  # a drop it lands on, when no peak or rise
+            p.text(910, y + 23, f"no peak or rise (nearest: {sound_word(near)} {near['t']:.2f} s)", 17, GRAY)
     p.text(440, 665, ex.summary["captions"], 17, TEAL)
     return p.finish()
 

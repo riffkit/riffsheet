@@ -4,15 +4,15 @@
 
 | file | where it is shown |
 |---|---|
-| `hero.gif`, `hero_still.png` (red-carpet at 9.5 s) | the README |
-| `example2_still.png` (outfit-rules at 1.92 s) | the README |
-| `swap_anime.jpg`, `swap_background.jpg`, `more_swaps.jpg` (videos made with Riffkit next to their originals) | the README, and the first two in the examples' READMEs |
-| `social_preview.png` (red-carpet at 5.8 s) | links to this repository |
+| [hero.gif](../hero.gif), [hero_still.png](../hero_still.png) (red-carpet at 9.5 s) | the README |
+| [example2_still.png](../example2_still.png) (outfit-rules at 1.92 s) | the README |
+| [swap_anime.jpg](../swap_anime.jpg), [swap_background.jpg](../swap_background.jpg), [more_swaps.jpg](../more_swaps.jpg) (videos made with Riffkit next to their originals) | the README, and the first two in the examples' READMEs |
+| [social_preview.png](../social_preview.png) (red-carpet at 5.8 s) | links to this repository |
 | `riffsheet-red-carpet-VERSION.mp4`: every frame, 1280x720 at 24 frames a second, no sound | [riffkit.ai/riffsheet](https://riffkit.ai/riffsheet) and blog posts |
-| `riffsheet-red-carpet-VERSION.webp`: the video's poster, `hero_still.png` as WebP (`cwebp -q 85`) | the same pages |
-| `riffsheet-red-carpet-share-VERSION.png`: `social_preview.png` under this name | links to that page |
+| `riffsheet-red-carpet-VERSION.webp`: the video's poster, the README's still as WebP (`cwebp -q 85`) | the same pages |
+| `riffsheet-red-carpet-share-VERSION.png`: the social preview under this name | links to that page |
 
-The times, words, still shares and summaries come from the committed `examples/*/riffsheet.json`, and the line of facts beside the name from `riffsheet.md`, so the pictures say what the examples say. Only what those files do not hold comes from a new scan of the example's video: the loudness curve, its peaks and rises, and each shot's times and how it comes in. The script stops if that scan finds other shot changes or flashes than the example has: then rebuild the example first. The one line about each stretch of red-carpet is written out in `draw.py` (`RED_CARPET`); check those lines when the example's shots or times change.
+The times, words and summaries come from the committed `examples/*/riffsheet.json` (`format_version` 3), the line of facts beside the name and how each shot comes in from `riffsheet.md`, and the beats, their names and times, from the headings of the agent's account under Beats and why it holds, so the pictures say what the examples say. A spoken line's time and a caption's are drawn in teal where the tool measured them and in black where the agent gave them, as `riffsheet.json` records, and a spoken line's words in black where the agent fixed their spelling. Only what those files do not hold comes from a new scan of the example's video: the loudness curve, its peaks and rises, and each shot's times. The script stops if that scan finds other shot changes or flashes than the example has: then rebuild the example first. Two things are written out in `draw.py`: the one line about each stretch of red-carpet (`RED_CARPET`), shortened from the agent's account, and, for each of its beats, one of the tests its account lists under What your version has to keep (`RED_CARPET_KEEP`), word for word; the script stops if one of those tests is not in the account or the beats are not as many. Check both when the example's shots, times or account change.
 
 The pictures of videos made with Riffkit are frames of its comparison videos on riffkit.ai, chosen by number in `make.py` (`SWAPS`), with the tags "original" and "new version". They show nothing riffsheet measured, so a release does not change them; they change only when those videos or the frames chosen do.
 
@@ -30,12 +30,12 @@ It downloads the two examples' videos and four comparison videos from riffkit.ai
 
 1. Look at each picture, and at the video around each change: the caption's off time, the shot changes and the flashes.
 2. Put the new files in place (`cp /tmp/riffsheet-media/work/out/media/* docs/media/`), commit and push.
-3. Upload `social_preview.png` by hand in the repository's Settings, under Social preview: GitHub does not read it from the repository.
+3. Upload [social_preview.png](../social_preview.png) by hand in the repository's Settings, under Social preview: GitHub does not read it from the repository.
 4. On riffkit.ai, add the files from `out/site` to its `/showcase` folder and point the pages to them. Browsers keep a `/showcase` file for 30 days without asking again, so a changed picture always needs a new name, which is why the version is in it. Leave the older files there: pages people already have open still load them.
 
 ## Checking them on another computer
 
-The files for 0.3.1 were drawn on macOS 27.2.1 (Apple silicon) with Python 3.14, Pillow 12.3.0, ffmpeg 8.1 (x264 core 165) and cwebp 1.6.0. Two runs give the same files byte for byte (`cmp A B`), and so does Homebrew's Python 3.11 with the other versions the same. With other versions the bytes can differ while the pictures are the same. To compare two PNG or GIF files picture by picture (two JPEG files from different versions are seldom exactly the same, but should come close):
+The files for 0.4.0 were drawn on macOS 27.2.1 (Apple silicon) with Python 3.14, Pillow 12.3.0, ffmpeg 8.1 (x264 core 165) and cwebp 1.6.0. Two runs give the same files byte for byte (`cmp A B`); for 0.3.1, so did Homebrew's Python 3.11 with the other versions the same. With other versions the bytes can differ while the pictures are the same. To compare two PNG or GIF files picture by picture (two JPEG files from different versions are seldom exactly the same, but should come close):
 
 ```
 ffmpeg -hide_banner -i A -i B -lavfi psnr -f null -

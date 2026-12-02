@@ -62,24 +62,30 @@ Codex 把 `~/.claude/skills` 换成 `~/.agents/skills`。如果两边都放过�
 分析这条 Reel，把每条字幕和它出现的时间列出来。
 ```
 
-几分钟后，你会得到供人阅读的 `riffsheet.md`，以及包含数据的 `riffsheet.json`；agent 还会用你的语言告诉你它看到了什么：每个镜头一行大白话、这条视频为什么能留住观众、你的版本必须保留什么。下面节选自示例里的一份 riffsheet，一条 8 秒、用西班牙语说话的视频（英文原文，以下原样引用，“…”处有省略）。它是用 0.3.2 版写的，那一版按节拍讲述视频；本版写的是 agent 自己的说明，工具测得的表格放在其中（见[你会得到什么](#你会得到什么)）。看完整的 [`riffsheet.md`](examples/outfit-rules/riffsheet.md) 和它的 [`riffsheet.json`](examples/outfit-rules/riffsheet.json)。
+几分钟后，你会得到供人阅读的 `riffsheet.md`，以及包含数据的 `riffsheet.json`；agent 还会用你的语言告诉你它看到了什么：每个镜头一行大白话、这条视频为什么能留住观众、你的版本必须保留什么。下面节选自示例里的一份 riffsheet，一条 8 秒、用西班牙语说话的视频：agent 自己写的说明，工具测得的表格放在其中（英文原文，以下原样引用，“…”处有省略）。看完整的 [`riffsheet.md`](examples/outfit-rules/riffsheet.md) 和它的 [`riffsheet.json`](examples/outfit-rules/riffsheet.json)。
 
 > **8.042 s · 4 shots · one picture at a time · spoken on camera (es) · 5 spoken lines**
 >
-> Sound and picture (measured times, not what the sound is): 0 of 3 cuts land on a loudness peak or rise (within 0.052 s); about 0.4 would by chance, with 11 peaks and rises in 8.0 s; 4 of 5 caption appearances land on a loudness peak or rise (within 0.052 s); about 0.7 would by chance, with 11 peaks and rises in 8.0 s.
+> | Shot | Time | How it comes in | Sound at the change |
+> |---|---|---|---|
+> | S2 | 2.375–4.125 s | cut; same framing, same size (the background in place) | none on it; nearest drop 2.24 s (-0.13 s) |
 >
-> **00:02.4–00:04.1** At 00:02.375 a hard cut (checked on frames: no motion blur, nothing covering the lens, no blended, faded or white frame between) changes her clothes while the static, locked eye-level medium-wide framing and the place hold … She now wears an oversized white crew-neck sweatshirt printed with one large photographic red apple across the front over mid-blue skinny jeans. … The main person says on camera at a measured pace, frowning with the finger raised, “holgado con ajustado, no,”. …
+> **S2, 2.375–4.125 s.** Hard cut to the same framing at the same size …: the woman now wears an oversized cream crewneck sweatshirt … with a large photo-real red apple printed over the chest and belly … over slim mid-blue jeans … that hug her legs. From the first frame she holds her right index finger up beside her right shoulder (frame left), brows drawn together and lips pushed forward in a doubtful frown, while she says "holgado con ajustado"; between about 3.33 s and 3.79 s the raised finger swings in across her chest to the middle (3.625 s) and back out to her shoulder, a single finger wag that lands as she says "no" (voice 3.77–4.02 s). …
 >
-> **Keep when remaking.** Does each outfit change at a cut together with its rule label, and does at least one verdict break the run of approvals with a visibly different reaction?
+> | Caption | Words | On | Off | Times from |
+> |---|---|---|---|---|
+> | c3 | “holgado con ajustado” | 2.542 s | 4.125 s | measured (T8-T10) |
+>
+> - Does the mirror of the first pairing come second, in the reversed word order, with the opposite verdict?
 
 ## 示例
 
-两次首跑：完全没见过这个项目的编程 agent，分析我们自己的视频。每个示例都附有 agent 用到的图片、它执行过的命令，以及它没有把握的地方。agent 写下的内容一字未改，只有 red-carpet 的判断文件里有一处时间除外：它指向的那个镜头，工具已经不再算作镜头（见该示例的 README）。这两个示例是用 0.3.2 版做的：它们的 `judgment.json` 是那一版的格式，在本版的说明文件和读数文件出现之前。
+两次用本版跑的结果：全新的编程 agent 分析我们自己的视频。每个示例都附有 agent 写的说明和读数文件、它执行过的命令，以及它用到的其中四张图片。agent 写下的内容一字未改；按它们的命令重放一遍，每份 riffsheet 逐字节相同。每个示例的 README 写明先看什么，以及这次运行在哪里做了流程本意之外的事。
 
 | | |
 |---|---|
 | <a href="examples/red-carpet/"><img src="docs/media/hero_still.png" width="400" alt="red-carpet 示例中的一帧"></a> | <a href="examples/outfit-rules/"><img src="docs/media/example2_still.png" width="400" alt="outfit-rules 示例中的一帧"></a> |
-| **[red-carpet](examples/red-carpet/)**：12 秒，按音乐剪辑，没有人说话。语音识别返回了一句话，后来用两个更大的模型识别，都没有这句；agent 逐帧检查了她的嘴，没有写任何台词。工具找到 3 个镜头，由一处淡入和一处硬切相接；同一机位上的两处闪白帧不开始新镜头。两处镜头切换都落在响度峰值或上升处，而随机情况下约为 0.5 个；两处闪白也都落在上面。 | **[outfit-rules](examples/outfit-rules/)**：8 秒，对着镜头说西班牙语，带字幕。4 个镜头，5 句台词。3 个剪辑点中有 0 个落在响度峰值或上升处，但 5 次字幕出现中有 4 次落在上面。 |
+| **[red-carpet](examples/red-carpet/)**：12 秒，按音乐剪辑，没有人对着镜头说话。语音识别自己选语言时，返回了一句韩语的套话；指定英语重跑，返回的是“Sorry, I cannot hear you. I'm kind of busy”。agent 在每个词上检查了她的嘴（闭着），把这些词作为配乐里的人声放到一边。工具找到 3 个镜头，由一处淡入和一处硬切相接；同一机位上的两处闪白不开始新镜头。两处镜头切换和两处闪白都落在响度峰值或上升处，而随机情况下约为 0.7 个。 | **[outfit-rules](examples/outfit-rules/)**：8 秒，对着镜头说西班牙语，带字幕。4 个镜头，5 句台词，每个“行”配一个对勾表情。3 个剪辑点中有 0 个落在响度峰值或上升处（随机约 1.1 个），5 次字幕出现中有 2 次落在上面（随机约 1.8 次）。 |
 
 ## 你会得到什么
 
@@ -103,29 +109,33 @@ agent 遵循的流程见 [`references/METHOD.md`](skills/riffsheet/references/ME
 
 ## 准确度
 
-本版的流程（agent 自己的说明加上测得的表格）还没有逐条给陈述打分；[EVAL.md](EVAL.md#04-what-the-bench-showed) 写了基准测试对它所取代的流程、以及对 agent 单独工作的打分结果。两项测试，于 2026-11-27 在 0.1.0 发布之前的开发版本上进行（细节和方法见 [EVAL.md](EVAL.md)）：
+在 0.4.0 上测得，用十条短视频（8 到 45 秒；八条英语，一条中文，一条韩语）。每条视频由五个编程 agent 各拆解一次，用的都是 Claude 模型：用本版的 Opus 和 Sonnet、不用任何工具的 Opus 和 Sonnet，以及用 0.3.2 版的 Opus。每份拆解都盲评、逐条对照这条视频的标准答案打分；五份用同一份答案，答案由逐帧和逐采样点的测量做成：一共 1,048 条事实，涉及剪辑点、画面上的文字、图形、台词、声音、画面内容和镜头运动。方法、全部表格和局限见 [EVAL.md](EVAL.md#measured-on-040)。
 
-| 测量项 | 结果 |
-|---|---|
-| 十条视频（8 到 45 秒；英语、中文、韩语）里的陈述，由另一个 agent 逐条对照画面帧核查 | 649 条正确，23 条错误，17 处遗漏 |
-| 硬切，检查剪辑点的六条视频 | 25 个中找到 24 个，没有误报 |
-| 字幕出现与消失时间，两条有逐帧标准答案的视频 | 精确到帧 |
-| 一条 10.6 秒、从未参与开发的视频，对照事先从画面帧列出的 137 条事实打分 | 64 条完全说对，36 条部分说对，没有一条说反 |
+| 拆解者 | 正确 | 错误 | 错误在所作陈述中的占比 |
+|---|---|---|---|
+| Opus 用 0.4.0 | 855 | 18 | 1.9% |
+| Opus 单独 | 788 | 23 | 2.5% |
+| Opus 用 0.3.2 | 687 | 20 | 2.2% |
+| Sonnet 用 0.4.0 | 574 | 55 | 6.7% |
+| Sonnet 单独 | 252 | 122 | 18.5% |
 
-在 0.1.0 上重新测量：剪辑点检测在这六条视频上仍然找到 25 个硬切中的 24 个，没有误报；在一条 45 秒、同一机位内有 9 处跳切的口播视频上，找到 7 处。做本次发布时这些视频不在手边，所以剪辑点的数字没有在本次发布上重新测量；在测试自己生成的每个片段上，它找到的硬切和跳切与 0.2.0 完全相同，并且不再把同一机位上的闪白算作剪辑点。陈述的统计没有重新测量。在 0.3.2 上，我们用更多视频测了字幕时间：视频是我们自己的，字幕也是自己烧进去的，所以首尾帧都是已知的。框贴近字幕时，245 次出现和消失里有 243 次找到的时间相差不超过一帧；框比字幕高很多时是 225 次。工具还会报出很多并不是新字幕的状态（用这些贴近的框时，有 255 个在字幕一直显示时开始，495 个在没有字幕时开始），所以 agent 仍然要逐个看画面。渐显的字幕找到得更少，哪怕框里没有别的东西（111 次出现找到 70 次）；框里还有一行像水印那样一直显示的文字时，找到得更少，字幕消失也会漏得更多（[EVAL.md](EVAL.md#measured-on-032)）。核查用的 agent 与写作的 agent 是同一类模型，声音没有打分，十条视频是很小的样本。
+在没有参与 0.4 开发的六条视频上（638 条事实）：Opus 用 0.4.0 正确 523、错误 11，Opus 单独 479 和 14，Opus 用 0.3.2 464 和 11，Sonnet 用 0.4.0 375 和 29，Sonnet 单独 170 和 66。用 0.4.0 时，Opus 在台词以外的每一类里说对的事实都不少于它单独时；台词是 63 对 67：在一条人声下面垫着音乐的视频上，它沿用了语音识别给的台词起止时间，差了 0.2 到 0.4 s，而 Opus 单独时自己测了出来。在十条视频中的两条上，它说对的事实也比 Opus 单独时少。每个 agent 每条视频只跑了一次，而同一个 agent 跑两次，在四条视频上曾相差 4 条正确陈述。打分者和做答案的也是 Claude 模型，可能和被评的 agent 有同样的盲点；事实不加权：一个颜色和一个剪辑时间各算一条。
+
+更早对工具本身的测量，包括剪辑点（在 0.1.0 上测得，六条视频的 25 个硬切中找到 24 个）和字幕时间（在 0.3.2 上测得，框贴近字幕时，245 次出现和消失里有 243 次相差不超过一帧），见 [EVAL.md](EVAL.md)；它们没有在 0.4.0 上重新测量。
 
 ## 它做不到什么
 
 - **自己听。** 工具测量响度、词的时间、声音的各频段和停顿，以及声音事件落在镜头切换、闪白和字幕出现处的情况，但说不出那是什么声音。agent 根据测量推断，并注明是推断。模型能接收声音的 agent 可能会说它听到了什么，工具不检查这一点：它说听到了什么，只是它的说法，不是测量结果；这类说法有多准确，还没有打分。应我们邀请，有人用模型能接收声音的编程 agent，在 red-carpet 视频上跑过一次之前版本的听力流程（[#11](https://github.com/riffkit/riffsheet/issues/11)）：它对着闪光画面写下了相机快门声；只把声音给它的模型听时，它没有再提。另外，我们自己用两个更大的语音识别模型核对，不给任何提示，两个都一字不差地识别出了 agent 听到的较长那句唱词。没人说话时语音识别也可能返回文字：识别器自己估计可能不是说话的文字，工具会标出来，agent 检查嘴型后把它们放到一边（见 red-carpet 示例）。没被标出的文字也可能是音乐。没有语音识别时，就完全没有台词。
+- **给音乐下的每个词定时。** 工具在声音上测每个词从哪里开始到哪里结束，但词与词之间没有安静的地方、或者人声下面一直有别的声音时除外：那里它沿用语音识别给的时间，并标上 `~`。在 0.4.0 基准测试的一条人声下面垫着音乐的视频上，六句台词里有四句的开始或结束差了 0.2 到 0.4 s，agent 沿用了这些时间。
 - **自己读文字。** 工具找出字幕以及字幕何时变化；文字由 agent 从图片上读出。画面基本不动时，工具常常分不清字幕和它后面的画面：这时它会说明找常驻字幕的检测没有覆盖哪几秒、字幕样式为什么测不出来，agent 给出自己的判断并注明。
-- **抓到每一处剪辑。** 同一机位内的跳切，要在一帧之内有十分之一以上的画面变化、且颜色保持一致才会被找到：在一条 45 秒的口播视频上找到 9 处中的 7 处（在 0.1.0 上测得）。更小的跳切会提示 agent 判断，或者找不到，藏在闪白下面的跳切也是这样；在同一背景上淡入另一套衣服、另一个人或另一个物体检测不到；缓慢的叠化可能漏掉。闪白只有在整个变化持续两到三帧时，才能和换画面区分开；更长的会算作镜头切换。全部已知局限见 [`references/TOOL.md`](skills/riffsheet/references/TOOL.md)。
+- **抓到每一处剪辑。** 同一机位内的跳切，要在一帧之内有十分之一以上的画面变化、其余画面不动、且颜色保持一致才会被找到：在一条 45 秒、固定机位的口播视频上，11 处跳切（其中一处不确定）找到 10 处（本版之前是 7 处）。更小的跳切会提示 agent 判断，或者找不到，藏在闪白下面的跳切也是这样；在同一背景上淡入另一套衣服、另一个人或另一个物体检测不到；缓慢的叠化可能漏掉。闪白只有在整个变化持续两到三帧时，才能和换画面区分开；更长的会算作镜头切换。全部已知局限见 [`references/TOOL.md`](skills/riffsheet/references/TOOL.md)。
 - **处理好长视频。** 它为一分钟以内的片段设计，在 8 到 45 秒的片段上测试过。更长的视频照样能跑，但总览图的间隔会拉大；超过三分钟时，工具会提示哪些步骤会慢。
 - **从链接下载视频。** 请给它视频文件。
 - **检查 agent 写的内容。** 工具只拿 agent 读出的时间和自己的测量对照。`riffsheet.md` 里的说明是 agent 自己写的，不管你用什么语言提要求都是英文；它用你的语言给你的汇报，以及你要的译本，也是它自己写的；和 `riffsheet.md` 不一致时，以 `riffsheet.md` 为准。视频本身可以是任何语言：台词和画面上的字照原样保留。
 
 ## 时间和成本
 
-工具本身处理一条短片只要几秒钟，大部分时间花在 agent 上：在 0.1.0 上做的五次首跑（8 到 45 秒，包括这两个示例），每次都在没有人帮助的情况下用大约 4 到 8 分钟完成；两个示例各用了大约 40 条命令、打开大约 20 张图片。这几次没有逐条给陈述打分。在本版开发期间的四条片段上，它所取代的流程每次用了 11 到 26 分钟，agent 用工具自己写说明的每次用了 9 到 18 分钟。agent 的用量主要来自它打开的图片和步骤数，所以流程会把命令和图片合并成尽量少的步骤；工具还会打印每张图片的尺寸和估计的 token 数。
+大部分时间花在 agent 上。在十条基准测试视频上（8 到 45 秒），Opus 用本版每条视频用时的中位数是 8.25 分钟（6 到 16），和不用工具的 Opus 差不多（中位数 8，5 到 11），比用 0.3.2 版少（中位数 13.25，9 到 15）；Sonnet 用本版的中位数是 11 分钟（3 到 15）。这些是各次运行自己报的时间：Opus 大多用 shell 时钟计时，Sonnet 大多是估计。两个示例分别用了大约 9.5 和 10 分钟，执行了 33 和 34 条工具命令，打开了 24 和 23 张图片。agent 的用量主要来自它打开的图片和步骤数，所以流程会把命令和图片合并成尽量少的步骤；工具还会打印每张图片的尺寸和估计的 token 数；基准测试没有测 token 用量。
 
 ## 从 riffsheet 到你自己的版本
 

@@ -1,0 +1,49 @@
+{
+  "video_format": "single_shot",
+  "language": "es",
+  "lines": [
+    {"words": "0-0", "speaker": "the woman trying on the outfits", "mode": "on_camera_dialogue",
+     "time": [0.24, 0.80]},
+    {"words": "1-4", "speaker": "the woman trying on the outfits", "mode": "on_camera_dialogue",
+     "fix": {"olado,": "holgado,"}, "time": [0.90, 2.23]},
+    {"words": "5-8", "speaker": "the woman trying on the outfits", "mode": "on_camera_dialogue",
+     "fix": {"olvado": "holgado"}, "time": [2.56, 4.02]},
+    {"words": "9-12", "speaker": "the woman trying on the outfits", "mode": "on_camera_dialogue",
+     "time": [4.25, 5.82]},
+    {"words": "13-16", "speaker": "the woman trying on the outfits", "mode": "on_camera_dialogue",
+     "fix": {"olvado con olado,": "holgado con holgado,"}, "time": [6.38, 7.83]}
+  ],
+  "captions": [
+    {"id": "c1", "region": "remember", "voice_anchor": "vs1",
+     "read": [["T1-T16", "acuérdate..."]],
+     "color": "#FFFFFF", "approximate_size": "very_small", "position_y_ratio": 0.354, "position_x_ratio": 0.50,
+     "why": "No style measured (the picture behind held still). Read on the zoom at 1.000 s and the shot frames: plain white lowercase bold sans with a soft dark drop shadow and no box; the ascender of the d is about 20 px on the 720 px frame (about 30 px at 1080 wide, the cap height a little less, at the very_small/small boundary); ink from y 0.347 to 0.362, centered at x 0.50 (0.392 to 0.607)."},
+    {"id": "c2", "region": "cap", "voice_anchor": "vs2",
+     "read": [["T1-T5", "ajustado con holgado"]],
+     "color": "#FFFFFF", "approximate_size": "small", "position_y_ratio": 0.455, "position_x_ratio": 0.50,
+     "why": "No style measured (the picture behind held still). Read on the zoom at 2.250 s: plain white lowercase bold sans with a soft dark drop shadow and no box; the ascender of the l is about 26 px on the 720 px frame (about 38 px at 1080 wide); ascender top 0.444 to baseline 0.464 of the frame height, centered at x 0.50 (0.215 to 0.785)."},
+    {"id": "c3", "region": "cap", "voice_anchor": "vs3",
+     "read": [["T8-T10", "holgado con ajustado"]],
+     "color": "#FFFFFF", "approximate_size": "small", "position_y_ratio": 0.455, "position_x_ratio": 0.50,
+     "why": "Same style and place as c2 on the shot frame at 3.083 s (white bold sans, soft dark shadow, no box)."},
+    {"id": "c4", "region": "cap", "voice_anchor": "vs4",
+     "read": [["T12-T13", "ajustado con ajustado"]],
+     "color": "#FFFFFF", "approximate_size": "small", "position_y_ratio": 0.455, "position_x_ratio": 0.50,
+     "why": "Same style and place as c2 on the shot frame at 4.792 s (white bold sans, soft dark shadow, no box)."},
+    {"id": "c5", "region": "cap", "voice_anchor": "vs5",
+     "read": [["T15-T18", "holgado con holgado"]],
+     "color": "#FFFFFF", "approximate_size": "small", "position_y_ratio": 0.455, "position_x_ratio": 0.50,
+     "why": "Same style and place as c2 on the shot frame at 6.792 s (white bold sans, soft dark shadow, no box)."}
+  ],
+  "graphics": [
+    {"id": "g1", "what": "green check-mark emoji", "region": "check1",
+     "description": "The check-mark emoji drawn as a glossy green rounded square with a thick white check, centered under the caption over her chest. Pops in on frames: absent at 1.667 s, about two-thirds of its size at 1.708 s, full size from 1.750 s; holds still while she moves; leaves with the hard cut at 2.375 s (one frame after the caption left at 2.333 s). The track over its entrance is unresolved (a one-frame pop), so no entrance numbers are given.",
+     "inline_text": {}},
+    {"id": "g2", "what": "green check-mark emoji", "region": "check2",
+     "description": "The same glossy green rounded-square check emoji in the same place, under the caption over her chest. Pops in on frames: absent at 5.250 s, tiny at 5.292 s (0.35x of its held size, measured by track on that frame), about full size at 5.333 s, slightly larger than its held size at 5.375 s, settled by 5.500 s. Stays alone over her chest after the caption leaves at 5.917 s and goes with the hard cut at 6.167 s. Where it begins was not measured (it grows from nothing).",
+     "inline_text": {}},
+    {"id": "g3", "what": "green check-mark emoji", "region": "check3", "time": [7.083, "end"],
+     "description": "The same glossy green rounded-square check emoji in the same place, under the caption over her chest. Pops in on frames: absent at 7.000 and 7.042 s, at about two-thirds size at 7.083 s (0.677x by track on that frame), about 0.85x at 7.125 s, about full size at 7.167 s, a little over full size at 7.208 s, settled by 7.292 s; stays to the last frame. The track lost it at 7.125 s and read the rest as no change, so no entrance numbers are given.",
+     "inline_text": {}}
+  ]
+}

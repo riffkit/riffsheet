@@ -1,41 +1,37 @@
 # Example: outfit rules (8 seconds, Spanish, spoken to camera)
 
-A video of ours: a young woman faces the camera in a sunny white room and, in four quick shots, one outfit per shot, says in Spanish which combinations of fitted and loose pieces work, with each rule written as a caption. Watch it at https://riffkit.ai/showcase/riff-3-v2.mp4 (not included here). It was made, and last rebuilt, with riffsheet 0.3.2 and earlier releases: its `judgment.json` and its `riffsheet.json` (`format_version` 2) are in the form of those releases, not in the account and readings of 0.4.
+A video of ours: a young woman faces the camera in a sunny white room and, in four quick shots, one outfit per shot, says in Spanish which pairings of fitted and loose pieces work, with each pairing written as a caption and a check-mark emoji for each "yes". Watch it at https://riffkit.ai/showcase/riff-3-v2.mp4 (not included here). It was made with riffsheet 0.4.0: `riffsheet.json` is `format_version` 3.
 
 ## How this result was made
 
-A coding agent that had never seen the project followed `SKILL.md` with the code in this repository, starting from the video file alone. It took about 6 minutes, 41 commands and 20 images opened. Nothing it wrote was edited.
+On 2026-12-02 a fresh coding agent followed `SKILL.md` with the 0.4.0 skill, starting from the video file. By the shell clock it took about 10 minutes, from its first command to its last build. It ran 34 of the tool's commands, in `commands.txt` in order, and opened 23 images. It wrote the account (`A.md`) and the readings file (`R.json`), and `build` put the tool's measured tables into the account to make `riffsheet.md` and `riffsheet.json`. Nothing it wrote was edited. Besides the tool, it used a few lines of Python of its own to read the scan's sound events from `index.json` and to change wording in its account.
 
-The agent ran on a file called `video.mp4`, and the report's heading is taken from the file name. The result here was rebuilt from the same video named `outfit-rules.mp4`, by replaying its commands in order (`commands.txt`) with its judgment file unchanged (`judgment.json`). The rebuilt `riffsheet.md` and `riffsheet.json` were identical to the agent's except for the heading. With riffsheet 0.2.0, `riffsheet.md` also says near its top that the sound was not judged (no hearing check was taken in that run) and lists, in a section of its own, what the agent recorded as missing from the tool; `riffsheet.json` records how each optional stage ran and that no hearing check was taken. In `commands.txt`, `rs` is short for `python3 -I <skill folder>/scripts/riffsheet.py`, the tool's full path written out, and the commands run in the video's folder, so the folders they name are relative to it.
-
-With riffsheet 0.3.0 the result was rebuilt the same way, with a fresh transcript and the judgment file unchanged. No line of `riffsheet.md` changed. In `riffsheet.json`, `format_version` is 2; the header caption (`caption_hook`) no longer carries the fill #3C2011, the place (0.462, 0.369) and the size `very_small` that `text` had measured from the woman's hair, which the tool now withdraws, and its `_measured_style` gives the reason for each state; the reasons the rule captions `caption_vs2`, `caption_vs3` and `caption_vs5` give for their unmeasured style now say what was measured; the captions' notes give the states whose measured style the tool withdrew under `style withdrawn:` and those nothing could measure under `style not measured:`, where one `style not measured:` note held both; and `_local.sound_at_picture` gains a `flashes` group with nothing in it ("no flashes or dips to compare"). The pictures in `pictures/` are the ones the agent saw.
-
-With riffsheet 0.3.1 the result was rebuilt the same way. One line of `riffsheet.md` changed: the caption “ajustado con holgado” reads `00:00.0–00:02.3` instead of `00:00.0–00:02.4`, since the frames show it gone at 2.333 s, one frame before the first cut, where 0.3.0 gave 2.375 s (#12). In `riffsheet.json` its time range ends at 2.333, and the withdrawn fill #77C682 of the state that now ends a frame earlier is no longer among its notes, which say instead that nothing could measure that state.
+To check that the result rebuilds, we replayed `commands.txt` in order, in a fresh folder, with the same video and the same readings and account files, using the 0.4.0 skill. Both transcripts, `riffsheet.md` and `riffsheet.json` came out byte for byte the same as the agent's. In `commands.txt`, `rs` is short for `python3 -I <skill folder>/scripts/riffsheet.py`, and the commands run in the video's folder, so the folders they name are relative to it. The agent built into `result/`; its two files are here at the top.
 
 | file | what it is |
 |---|---|
-| `riffsheet.md` | the account a person reads, beat by beat |
-| `riffsheet.json` | the complete data, with where each value came from |
-| `judgment.json` | what the agent wrote: its reading of the pictures |
-| `commands.txt` | every command the agent ran, in order |
+| `riffsheet.md` | the account a person reads, with the tool's measured tables in it |
+| `riffsheet.json` | the data, with where each value came from |
+| `A.md` | the account as the agent wrote it, with the placeholders `build` fills |
+| `R.json` | the agent's readings: the spoken lines with their speaker and spelling fixes, the captions and the three check marks |
+| `commands.txt` | every command of the tool the agent ran, in order |
 | `pictures/` | four of the pictures it worked from (below) |
 
 Look first at:
 
-1. `riffsheet.md`.
+1. `riffsheet.md`: the Shots table and the paragraph for each shot, then On-screen text and Graphics, whose times are measured but for one.
 2. [pictures/overview_01.jpg](pictures/overview_01.jpg): the first overview sheet, one cell every half second, with the words spoken in each.
-3. [pictures/cap.jpg](pictures/cap.jpg): each state of the rule caption, with measured on and off times.
-4. [pictures/zoom_3.21_10-05-90-75.jpg](pictures/zoom_3.21_10-05-90-75.jpg) and [pictures/zoom_7.00_10-05-90-75.jpg](pictures/zoom_7.00_10-05-90-75.jpg): close views the clothing was checked on.
-5. [pictures/mouth_-0.15_7.93_38-17-66-30.jpg](pictures/mouth_-0.15_7.93_38-17-66-30.jpg): her mouth at each word, the check that she is the one speaking.
+3. [pictures/cap.jpg](pictures/cap.jpg): each state of the rule caption's region, with its measured on and off times and the words spoken over it.
+4. [pictures/frames_5.24_5.55_36-42-64-60.jpg](pictures/frames_5.24_5.55_36-42-64-60.jpg): the second check mark popping in, frame by frame.
+5. [pictures/mouth_-0.15_7.93_38-25-62-36.jpg](pictures/mouth_-0.15_7.93_38-25-62-36.jpg): her mouth at each word and pause, the check that she is the one speaking.
 
-## What the agent was unsure of, and what went wrong on the way
+## What the run shows, and one thing it did that the procedure does not intend
 
-- Its first `build` failed: it had read `"to": "S1"` in the judgment file as "through shot 1", where it means the start of shot 1. It corrected the file and built again.
-- The tool warned that the jeans were called both blue and red. That was a false alarm: the red was the apple printed on the sweatshirt, measured in the same shot as the blue jeans. Since 0.3.0 the tool ties a color word only to the garment of its own noun phrase and no longer gives this warning; it still warns that the sweatshirt is called white in one segment and gray in another.
-- The caption's style (color, size, position) was not measured: no state of the caption kept a measured style. The agent read it off close views and says so in each caption's `why`. Since 0.3.0 `text` says so itself for both caption regions (NO STYLE MEASURED), with the reason for each state: over this still room, the picture behind held still in most states.
-- The lettering on the last sweatshirt is marked uncertain: it is only partly legible.
-- Speech recognition heard "holgado" (loose) as "olado" and "olvado"; the agent corrected the words from the captions. Since 0.3.0 the procedure first has the agent run `transcribe` again with the words of the captions as one hint: on this video that corrects two of the four misheard words (the measured case in the [tool reference](../../skills/riffsheet/references/TOOL.md)), and the captions settle the other two.
-- Sound and picture, as measured: 0 of 3 cuts land on a loudness peak or rise, but 4 of 5 caption appearances do, against about 0.7 expected by chance. The tool measures when sound events happen, not what they are.
+- **The spoken lines' times are marked "(read)", but were not read on frames.** In the readings file a line's `time` is for a start and end the agent read on frames (`references/METHOD.md`, section 6). On this video the tool kept the speech recognizer's time for every word (marked `~`), and the agent gave each line's start and end from the edges of the tool's quiet stretches instead. The account says so under Spoken lines and Limits, but the Spoken lines table marks those times "(read)", and Checks lists the ten as not measured, since the tool has no measured edge for them.
+- **Spelling from the captions.** The recognizer heard "holgado" as "olado" or "olvado" four times. A second run hinted with the captions' words heard two of them right; the agent gave all four in the captions' spelling as fixes.
+- **Captions and check marks.** The five captions' times are measured. The tool measured no caption style (the picture behind holds still), so their color, size and place are the agent's reading, said so in each caption's `why`. The first two check marks' times are measured; the third's on time is read on frames, 7.083 s, two frames after the `element` run's 7.000 s, and Checks lists that difference. The `track` runs gave no entrance numbers for the check marks (a one-frame pop, a grow from nothing, a check lost partway), so the account describes the entrances from frames.
+- **Colors.** The agent measured colors against the ceiling as a neutral reference, then marked two of them uncertain: against the ceiling the cream sweatshirt measured light gray and the off-white top a bluish white, where the picture shows both warm off-white.
+- **Sound and picture, as measured.** 0 of 3 cuts land on a loudness peak or rise, against about 1.1 by chance; 2 of 5 caption appearances do, against about 1.8. The agent infers from the measurements that the sound is her voice alone over the room's own noise, and says it did not hear the audio.
 
 ## From the sheet to your own version
 
@@ -43,7 +39,7 @@ A version of this video on a beach boardwalk was made with [Riffkit](https://rif
 
 ![The original in a sunny white room and the Swap version on a beach boardwalk, frame by frame](../../docs/media/swap_background.jpg)
 
-We ran riffsheet's measuring commands on that version (`scan`, then `text` with the agent's two caption boxes) and set its times next to the original's, both measured with 0.3.1 (on the Swap version 0.3.0 gave the same times). Both are 8.042 s at 24 frames per second; one frame is 0.042 s. The version we measured is at half resolution and has no sound.
+We ran riffsheet's measuring commands on that version (`scan`, then `text` with the agent's two caption boxes) and set its times next to the original's. We measured them first with 0.3.1 and again with 0.4.0, which gives the same times for both versions. Both are 8.042 s at 24 frames per second; one frame is 0.042 s. The version we measured is at half resolution and has no sound.
 
 | measured | original | Swap version |
 |---|---|---|
