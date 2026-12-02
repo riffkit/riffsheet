@@ -323,6 +323,22 @@ class Compare(unittest.TestCase):
         self.assertIn("MISSING in the remake", r.stdout)
         self.assertIn("EXTRA in the remake: the original changes shot inside it at 1.000", r.stdout)
 
+    def test_a_withdrawn_change_is_no_change_of_the_original(self):
+        # the riffsheet withdraws the original's first shot change (1.000 s, judged false on frames): read without it,
+        # the remake that lacks it misses nothing, and the original's first two shots are one
+        res = riffsheet_for(self.o, "withdrawn")
+        p = os.path.join(res, "riffsheet.json")
+        with open(p, encoding="utf-8") as f:
+            doc = json.load(f)
+        doc["_local"]["withdrawn"] = [{"id": "S2", "event": "E1", "t": 1.0, "kind": "cut", "shot": "S2", "why": "x"}]
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+        r, c = run(self, res, self.missing, "--read", reading(self.missing, MISSING, "missing"), name="withdrawn")
+        self.assertEqual([it["status"] for it in c["cuts"]["items"]], ["paired", "paired"])
+        self.assertEqual([it["status"] for it in c["shots"]["items"]], ["paired"] * 3)
+        self.assertEqual(c["shots"]["items"][0]["original"]["end"], c["cuts"]["items"][0]["original"]["t"])
+        self.assertEqual(c["cuts"]["totals"]["missing"] + c["cuts"]["totals"]["extra"], 0)
+
     def test_other_words_are_said_not_judged(self):
         read = reading(self.moved, MOVED, "words", words=("HI", "THERE"))
         r, c = run(self, self.result, self.moved, "--read", read, name="words")

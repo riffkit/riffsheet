@@ -317,14 +317,14 @@ class Build:
         self.ents.append(e)
 
     # -- the one number check: a read time against the same item's measured edge
-    def check_time(self, item, what, t, side, edges):
+    def check_time(self, item, what, t, side, edges, why="no measured edge of this item"):
         """Set a time the agent read (`side`: on or off) against the nearest of `edges`, [(t, name)], the same item's
         measured edges of that side: agrees within a frame interval, differs by N frames up to EDGE_NEAR_S, else not
-        measured. Recorded with both values; the agent's time stands."""
+        measured (with `why` where there is no edge at all). Recorded with both values; the agent's time stands."""
         near = min(edges, key=lambda x: abs(x[0] - t), default=None)
         rec = {"item": item, "what": what, "side": side, "read": round(t, 3)}
         if near is None:
-            rec.update(state="not measured", why="no measured edge of this item")
+            rec.update(state="not measured", why=why)
         elif abs(near[0] - t) > EDGE_NEAR_S:
             rec.update(state="not measured", why=f"no measured edge within {EDGE_NEAR_S:g} s (nearest {near[1]})")
         else:
@@ -339,12 +339,19 @@ class Build:
         return rec
 
 
-def region_edges(reg, side, name):
-    """The measured edges of a `text` or `element` record on one side, [(t, name)]: each state's arrival (where it
-    begins to come in) and on, or its off; an element's own in-place and leaving moments too. An edge cut by the
-    `text` window, or an element edge left unresolved, is no measured edge."""
+def region_edges(reg, side, name, span):
+    """The measured edges of a `text` or `element` record on one side that are the edges of the item the agent read
+    over `span` ([on, off]), [(t, name)]: each state's arrival (where it begins to come in) and on, or its off; an
+    element's own in-place and leaving moments too. An `element` run follows one element, so all its edges are the
+    item's; a `text` region shows one display after another, and only the states that lie mostly within the span (more
+    than half of each one's own time, from its arrival) are the item's: one that lies mostly outside it is another
+    display (the word before or after in a caption shown word by word, whose edges can lie within a few frames of this
+    one's). An edge cut by the `text` window, or an element edge left unresolved, is no measured edge."""
     out = []
     for st in reg.get("states") or []:
+        a = st.get("appearing_from", st["on"])
+        if reg.get("cmd") == "text" and min(span[1], st["off"]) - max(span[0], a) <= 0.5 * (st["off"] - a):
+            continue
         if side == "on" and not st.get("on_clipped"):
             out.append((st["on"], f"{name} {st['id']} on"))
             if "appearing_from" in st:
@@ -583,10 +590,13 @@ def caption_chunks(b, c, reg, what):
             if not tr:
                 continue
             chunks.append([x[2], tr[0], tr[1], "read"])
-            if reg is not None:
+            if reg is None:
+                for side, t in zip(("on", "off"), tr):
+                    b.check_time(c["id"], f"“{x[2]}” {side}", t, side, [], "no region: nothing measured it")
+            else:
                 name = c["region"]
-                b.check_time(c["id"], f"“{x[2]}” on", tr[0], "on", region_edges(reg, "on", name))
-                b.check_time(c["id"], f"“{x[2]}” off", tr[1], "off", region_edges(reg, "off", name))
+                b.check_time(c["id"], f"“{x[2]}” on", tr[0], "on", region_edges(reg, "on", name, tr))
+                b.check_time(c["id"], f"“{x[2]}” off", tr[1], "off", region_edges(reg, "off", name, tr))
                 styles += [
                     (state_layer(st), st["frames"])
                     for st in reg["states"]
@@ -975,9 +985,9 @@ def build_graphics(b):
             if not tr:
                 continue
             src["time_range"] = "seen"
-            if reg is not None:
-                b.check_time(gid, "on", tr[0], "on", region_edges(reg, "on", g["region"]))
-                b.check_time(gid, "off", tr[1], "off", region_edges(reg, "off", g["region"]))
+            for side, t in zip(("on", "off"), tr):
+                edges = region_edges(reg, side, g["region"], tr) if reg is not None else []
+                b.check_time(gid, side, t, side, edges, "no region: nothing measured it")
         elif sts:
             tr = [round(sts[0].get("appearing_from", sts[0]["on"]), 3), round(sts[-1]["off"], 3)]
             src["time_range"] = "measured"
@@ -1093,7 +1103,9 @@ def check_video_format(b):
 
 
 def unread_todo(b):
-    """`text` states that show a layer no caption or graphic takes, and `element` runs no graphic names."""
+    """`text` states that show a layer no caption or graphic reads (the times read on them, together, cover no more than
+    half of the state: a state read word by word is read), and `element` runs, the agent's or the scan's drawn
+    elements, that no graphic names."""
     taken = {}
     for e in b.ents:
         name = e.get("_region")
@@ -1102,27 +1114,36 @@ def unread_todo(b):
         spans = taken.setdefault(name, [])
         for c in e.get("_cues") or [{"time_range": e["time_range"]}]:
             spans.append(c["time_range"])
+    runs = []
     for f in b.idx.get("followups", []):
         name = os.path.splitext(os.path.basename(f.get("json") or ""))[0]
-        if f.get("cmd") not in ("text", "element") or not name:
-            continue
+        if f.get("cmd") in ("text", "element") and name:
+            runs.append((f["cmd"], name, "element run"))
+    runs += [("element", m["id"], "drawn element") for m in b.idx.get("elements") or [] if m.get("id")]
+    for cmd, name, kind in dict(((n, (c, n, k)) for c, n, k in runs)).values():
         p = os.path.join(b.d, "look", name + ".json")
         rec = b.records.get(name) or (read_json(p, "record") if os.path.exists(p) else {})
         sts = [s for s in rec.get("states") or [] if not s.get("empty")]
-        if f["cmd"] == "element":
+        if cmd == "element":
             if sts and name not in taken:
-                b.todo.append(f"element run {name}: no graphic names it as its region")
+                b.todo.append(f"{kind} {name}: no graphic names it as its region")
             continue
-        left = [
-            s["id"]
-            for s in sts
-            if not any(min(z, s["off"]) - max(a, s["on"]) > 0.5 * (s["off"] - s["on"]) for a, z in taken.get(name, []))
-        ]
+        left = [s["id"] for s in sts if 2 * covered(taken.get(name, []), s["on"], s["off"]) <= s["off"] - s["on"]]
         if left:
             b.todo.append(
                 f"text region {name}: {len(left)} state(s) no caption or graphic reads ({', '.join(left)}): read each "
                 "that shows a caption; leave those that show only the picture behind"
             )
+
+
+def covered(spans, a, z):
+    """How much of a to z the spans ([on, off]) cover together."""
+    out, end = 0.0, a
+    for s0, s1 in sorted(spans):
+        s0, s1 = max(s0, end), min(s1, z)
+        if s1 > s0:
+            out, end = out + s1 - s0, s1
+    return out
 
 
 def build_metadata(b):
@@ -1310,7 +1331,8 @@ def check_line(c):
 def print_report(b):
     n = check_counts(b)
     print(
-        f"  {b.dur} s, {len(b.idx['shots'])} shot(s), speaking {b.meta['speaking_mode']}"
+        f"  {b.dur} s, {len(b.idx['shots']) - sum(1 for w in b.withdrawn if w['shot'])} shot(s), speaking "
+        f"{b.meta['speaking_mode']}"
         + (" (speech not transcribed)" if speech_unknown(b) else "")
         + f", {len(b.vsegs)} line(s), {sum(e['kind'] == 'subtitle' for e in b.ents)} caption(s), "
         f"{sum(e['kind'] == 'graphic' for e in b.ents)} graphic(s), {len(b.withdrawn)} row(s) withdrawn"
@@ -1437,10 +1459,10 @@ def build_sheet(d, idx, words, cuts):
         if measured:
             print(
                 "  Times and pauses are measured on the sound where the voice rises out of a quiet stretch or falls "
-                "back into one; between two words with no quiet between them they are the recognizer's. '~' = the "
-                "recognizer's where the sound could not settle the edge (a sound stays up under the voice there, the "
-                "sound runs on past the edge further than a recognizer errs, or no stretch of the voice holds the "
-                "word): measure it yourself. '[no word A–B]' = sound the measure gives no word to (a breath, a hum, a "
+                "back into one. '~' = the recognizer's, where the sound did not settle the edge (no quiet between two "
+                "words, a sound stays up under the voice there, the sound runs on past the edge further than a "
+                "recognizer errs, or no stretch of the voice holds the word): measure it yourself where it matters. "
+                "'[no word A–B]' = sound the measure gives no word to (a breath, a hum, a "
                 "click, an effect, or words the transcript lacks: look before naming it). A breath just before a "
                 "word, inside the span the recognizer gives the word, reads as the word's start"
             )

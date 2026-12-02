@@ -328,17 +328,22 @@ def measure(path, known, dt, aspect):
     A median pulled past half by a pan reads the zoom's own steps as pieces drifting before and after it: where the
     reading holds two pieces or more of one axis, each one's stretch places the point along that axis (campath.still()),
     taken when there, in the frame along that axis, the reading holds fewer pieces of the axis and none of them goes on
-    during that stretch (the piece explained away, not merged into another). Where that reading and the median's both
-    explain the zoom's frames within the least move (nothing of its stretch lies outside the reading's moves, on either
-    axis, by MOVE_MIN or more), the frames do not tell the two apart, and neither is picked: the zoom has no point and
-    is measured at the center, as below. Otherwise, while it has pans, its own
+    during that stretch (the piece explained away, not merged into another). Then, while it has pans, its own
     stretches (outside its pans by half a smoothing window, where the cutting does not tell) give the point and the
     pans are read there again, till they come back to pans read before (where its point and its pans agree); where the
-    rounds leave it no stretch of its own before that, the first round's point stands. The point is said only where
+    rounds leave it no stretch of its own before that, the first round's point stands. Where the median's reading and
+    the other both explain the zoom's frames within the least move (nothing of its stretch lies outside the reading's
+    moves, on either axis, by MOVE_MIN or more), each is taken through those rounds; where both readings they reach
+    still explain the frames so and their points are told apart by the zoom's scale (it moves the content at the one
+    MOVE_MIN apart from the content at the other), the frames do not tell the two readings apart and neither is picked:
+    the zoom has no point, and the pans during it are not measured either (read at the center they would hold the
+    zoom's own drift toward its point, which is not a pan): no place piece that makes more than half of its change
+    during it is given, and both readings are returned, each its point and its pans there. Where only one still
+    explains the frames, that one is taken. The point is said only where
     the zoom's own scale tells it from the center (moving the content there MOVE_MIN apart from the center's) and it
     lies in the frame (a pan during a zoom is not told apart from a point far away); else the zoom is measured at the
     center, as a turn with no zoom is. Returns (channels, place pieces, zoom pieces as (first, last) path indices, their
-    points)."""
+    points, {zoom piece: the two readings that explain it, [(point, its pans: place pieces)]})."""
     k = max(3, int(round(SMOOTH_S / dt)) | 1)
     hold = max(1, int(round(HOLD_S / dt)))
     z = [math.log(p[0]) for p in path]
@@ -355,11 +360,27 @@ def measure(path, known, dt, aspect):
         return [m for m in range(max(i, q[0]), min(j, q[1]))
                 if known[m] == "step" and not any(p[1] - h <= m < p[2] + h for p in skip)]  # fmt: skip
 
+    def apart(q, a, b):  # whether the zoom q's scale moves the content at a and at b MOVE_MIN apart
+        d = (math.exp(z[q[1]] - z[q[0]]) - 1) * (a - b)
+        return abs(d.real) / aspect >= MOVE_MIN or abs(d.imag) >= MOVE_MIN
+
     def explains(q, ch, pans):  # nothing of the zoom q's own stretch lies outside its moves by MOVE_MIN or more
         part = [x if q[0] <= m < q[1] else None for m, x in enumerate(known)]
         out = outside(ch, part, pans + [("z",) + q])
         return max(out["x"], out["y"]) < MOVE_MIN
 
+    def settle(q, c, pans):  # its point from its own stretches, its pans read there, till they come back
+        seen, taken = [], []
+        while pans and pans not in seen:
+            seen.append(pans)
+            pt = still(st, own(q, *q, pans, k // 2), k)
+            if pt is None:  # none left before they agree: the first round's point stands
+                return taken[0] if taken else c
+            taken.append(pt)
+            c, pans = pt, read(q, pt)[1]
+        return c
+
+    two = {}  # the zooms two readings explain: their points and pans are not measured
     for q in zooms:
         first = read(q, at[q])
         median_at, (ch, pans) = at[q], first
@@ -373,22 +394,22 @@ def measure(path, known, dt, aspect):
                 if len(mine) < sum(x[0] == c for x in pans) and not any(mostly(chp[c], *x[1:3], *p[1:3]) for x in mine):
                     at[q], ch, pans = pt, chp, got
         if at[q] != median_at and explains(q, *first) and explains(q, ch, pans):
-            at[q] = None  # two readings explain its frames: it has no point, and is measured at the center
+            ends = [settle(q, median_at, first[1]), settle(q, at[q], pans)]
+            fit = [(c, got) for c, got in ((c, read(q, c)) for c in ends) if explains(q, *got)]
+            if len(fit) == 2 and apart(q, fit[0][0], fit[1][0]):  # the frames do not tell them apart: neither picked
+                two[q] = [(c, got[1]) for c, got in fit]
+                at[q] = None
+                continue
+            at[q] = fit[0][0] if len(fit) == 1 else ends[1]  # the one that still explains them, else as below
             continue
-        seen, taken = [], []
-        while pans and pans not in seen:  # its point from its own stretches, its pans read there, till they come back
-            seen.append(pans)
-            pt = still(st, own(q, *q, pans, k // 2), k)
-            if pt is None:  # none left before they agree: the first round's point stands
-                at[q] = taken[0] if taken else at[q]
-                break
-            taken.append(pt)
-            at[q], pans = pt, read(q, pt)[1]
+        at[q] = settle(q, at[q], pans)
     for q, c in at.items():
         d = (math.exp(z[q[1]] - z[q[0]]) - 1) * (c or 0j)
         told = abs(d.real) / aspect >= MOVE_MIN or abs(d.imag) >= MOVE_MIN
         at[q] = c if told and abs(c.real) <= aspect / 2 and abs(c.imag) <= 0.5 else None
-    return place(path, st, known, zooms, at, k, hold, aspect) + (zooms, at)
+    ch, pcs = place(path, st, known, zooms, at, k, hold, aspect)
+    pcs = [p for p in pcs if not any(mostly(ch[p[0]], p[1], p[2], *q) for q in two)]
+    return ch, pcs, zooms, at, two
 
 
 def moves(path, known, pts, a, dt, aspect, measured=None):
@@ -398,8 +419,9 @@ def moves(path, known, pts, a, dt, aspect, measured=None):
     with a size piece is a zoom (its scale, and `about` with `toward` when it has a point), with the shift of the place
     pieces joined to it along their axes ("x", "y" or "xy"); one without is a place move. No move is left out. Each
     move: kind, axes, from and to (its pieces' first start and last end), scale, shift, about and toward, `times` (each
-    piece's own, by channel), and `at`, its first and last path index."""
-    chans, pcs, zooms, points = measured or measure(path, known, dt, aspect)
+    piece's own, by channel), and `at`, its first and last path index; a zoom two readings explain (measure()) has no
+    point and no pans, and `readings`: each reading's point (`about`) and pans ([axis, from, to, shift])."""
+    chans, pcs, zooms, points, two = measured or measure(path, known, dt, aspect)
     found = [("z", i, j) for i, j in zooms] + [p[:3] for p in pcs]  # (channel, first, last path index)
     amount = {p[:3]: p[3] for p in pcs}
 
@@ -435,6 +457,12 @@ def moves(path, known, pts, a, dt, aspect, measured=None):
         if c is not None:  # the zoom's own point, where its scale grows from
             mv["about"] = [round(0.5 + c.real / aspect, 3), round(0.5 + c.imag, 3)]
             mv["toward"] = True
+        if by.get("z") in two:  # two readings explain its frames: each as a point and its pans, neither picked
+            mv["readings"] = [
+                {"about": [round(0.5 + c.real / aspect, 3), round(0.5 + c.imag, 3)],
+                 "pans": [[p[0], round(pts[a + p[1]], 3), round(pts[a + p[2]], 3), round(p[3], 4)] for p in pans]}
+                for c, pans in two[by["z"]]
+            ]  # fmt: skip
         mv["times"] = {c: [round(pts[a + by[c][0]], 3), round(pts[a + by[c][1]], 3)] for c in "zxy" if c in by}
         mv["at"] = [m0, m1]
         if any(known[x] != "step" for x in range(m0, m1)):
@@ -514,12 +542,31 @@ def piece_words(mv, c):
         s = mv["scale"]
         out = f"{'push in' if s > 1 else 'pull out'} {max(s, 1 / s):.2f}x"
         return out + (f" toward {mv['about'][0]:.2f},{mv['about'][1]:.2f}" if mv.get("toward") else "")
-    v = mv["shift"]["xy".index(c)]
+    return place_words(c, mv["shift"]["xy".index(c)])
+
+
+def place_words(c, v):
+    """A place piece in words: the camera's pan (c "x") or tilt ("y"), the picture moving the other way by v."""
     return (
         f"pan {'right' if v < 0 else 'left'} {abs(v):.2f}"
         if c == "x"
         else f"tilt {'up' if v > 0 else 'down'} {abs(v):.2f}"
     )
+
+
+def readings_words(mv):
+    """A zoom's two readings in words, where two explain its frames (moves()): each its point (at the center where the
+    zoom's scale does not tell it from the center; marked where it lies outside the frame) and its pans."""
+    told = []
+    for r in mv["readings"]:
+        x, y = r["about"]
+        if abs(mv["scale"] - 1) * max(abs(x - 0.5), abs(y - 0.5)) < MOVE_MIN:
+            where = "at the center"
+        else:
+            where = f"toward {x:.2f},{y:.2f}" + (" (outside the frame)" if not (0 <= x <= 1 and 0 <= y <= 1) else "")
+        pans = " and ".join(f"{place_words(c, v)} {fmt_t(t0)}-{fmt_t(t1)} s" for c, t0, t1, v in r["pans"])
+        told.append(f"{where} with {pans or 'no pan'}")
+    return "its point and the pans during it not measured: two readings explain its frames, " + ", or ".join(told)
 
 
 def move_words(mv):
@@ -530,6 +577,8 @@ def move_words(mv):
         out = " and ".join(piece_words(mv, c) for c in times) + f" {fmt_t(mv['from'])}-{fmt_t(mv['to'])} s"
     else:
         out = " and ".join(f"{piece_words(mv, c)} {fmt_t(t0)}-{fmt_t(t1)} s" for c, (t0, t1) in times.items())
+    if mv.get("readings"):
+        out += f" ({readings_words(mv)})"
     if mv.get("partly_across"):
         out += " (partly measured end to end across an unresolved stretch)"
     return out

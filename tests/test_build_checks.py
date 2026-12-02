@@ -132,6 +132,21 @@ class Lines(Case):
         self.assertEqual((end["state"], end["why"]), ("not measured", "no measured edge of this item"))
         self.assertIn("3 frames earlier: look again on frames; keep yours if they show it", build.check_line(start))
 
+    def test_an_edge_the_sound_did_not_settle_is_marked(self):
+        # two lines split between two words with no quiet between them: the edge there is the recognizer's (`joined`),
+        # marked as every edge the sound did not settle is; the line's other edges were measured on the voice
+        ws = [word("one", 1.0, 1.3, by=("sound", "joined")), word("two", 1.3, 1.6, by=("joined", "sound")),
+              word("three", 2.0, 2.4, by=("bed", "sound"))]  # fmt: skip
+        R = {"lines": [{"words": "0-0"}, {"words": "1-2"}]}
+        b = self.make(R, words=ws)
+        build.build_lines(b)
+        rows = [r for r in report.lines_table(b.vsegs) if r.startswith("| vs")]
+        self.assertTrue(rows[0].startswith("| vs1 | 00:01.00–~00:01.30 |"), rows[0])
+        self.assertTrue(rows[1].startswith("| vs2 | ~00:01.30–00:02.40 |"), rows[1])
+        words = [r for r in report.lines_table(b.vsegs) if r.startswith("- vs")]
+        self.assertEqual(words, ["- vs1: one 1.00", "- vs2: two ~1.30 · three ~2.00"])
+        self.assertEqual(build.word_mark(ws[0], "start") + build.word_mark({"word": "x"}, "end"), "~")  # not measured
+
     def test_what_a_line_lacks_is_left_to_do(self):
         ws = [word("a", 0.0, 0.2), word("b", 0.3, 0.5), word("c", 0.6, 0.8)]
         b = self.make({"lines": [{"words": "0-0", "mode": "voiceover"}, {"words": "1-1", "speaker": "her"}]}, words=ws)
@@ -213,6 +228,49 @@ class Captions(Case):
         self.assertEqual(e["_src"]["time_range"], "seen")
         self.assertEqual(e["_src"]["params.cue_max_words"], "seen")
 
+    def test_a_read_time_is_set_only_against_the_displays_it_shows(self):
+        # a caption shown word by word, its states as `text` measured them on a real one (c3): "10 times," from 12.0
+        # to 12.533, then "and we can" to 13.2, "can see he's" and "he's hitting". The word "times" read on frames from
+        # 12.300 to 12.733 lies mostly in neither display: no edge of another word's display is set against it (before,
+        # 12.533 was, 7 and 6 frames off). "and we can see", read from 12.733 to 13.567, holds three displays: its on is
+        # set against the first one's (6 frames), its off against the last one's
+        reg = text_record(("T35", 11.9, 12.0, {}), ("T36", 12.0, 12.533, {}), ("T37", 12.533, 13.2, {}),
+                          ("T38", 13.2, 13.467, {}), ("T39", 13.467, 13.567, {}))  # fmt: skip
+        read = [[12.3, 12.733, "times"], [12.733, 13.567, "and we can see"]]
+        b = self.make({"captions": [{"id": "c1", "region": "cap", "read": read}]}, records={"cap": reg}, dur=16.0)
+        build.build_captions(b)
+        self.assertEqual(b.errors, [])
+        got = [(c["what"], c["state"], c.get("frames"), c.get("edge"), c.get("why")) for c in b.checks]
+        self.assertEqual(
+            got,
+            [
+                ("“times” on", "not measured", None, None, "no measured edge of this item"),
+                ("“times” off", "not measured", None, None, "no measured edge of this item"),
+                ("“and we can see” on", "differs", 6, "cap T37 on", None),
+                ("“and we can see” off", "agrees", None, "cap T39 off", None),
+            ],
+        )
+        # a caption read by its times alone, with no region: both times counted, neither measured
+        b = self.make({"captions": [{"id": "c1", "read": [[1.0, 2.0, "x"]]}]})
+        build.build_captions(b)
+        self.assertEqual(b.errors, [])
+        none = ("not measured", "no region: nothing measured it")
+        self.assertEqual([(c["state"], c["why"]) for c in b.checks], [none, none])
+
+    def test_a_state_read_word_by_word_is_read(self):
+        # TO DO lists a state no caption or graphic reads: one whose times read, together, cover no more than half of
+        # it. A state read word by word, in chunks that each cover a part of it, is read
+        reg = text_record(("T1", 1.0, 2.0, {"changes_inside": [0, 0, 1, 1]}), ("T2", 2.0, 3.0, {}))
+        idx = {"followups": [{"cmd": "text", "json": "look/cap.json"}]}
+        for read, left in (([[1.0, 1.3, "a"], [1.3, 1.6, "b"], [1.6, 2.0, "c"]], "T2"),
+                           ([[1.0, 1.25, "a"], [1.25, 1.5, "b"]], "T1, T2")):  # fmt: skip
+            b = self.make({"captions": [{"id": "c1", "region": "cap", "read": read}]}, records={"cap": reg},
+                          idx_extra=idx)  # fmt: skip
+            build.build_captions(b)
+            build.unread_todo(b)
+            self.assertEqual(len(b.todo), 1, b.todo)
+            self.assertIn(f"({left}): read each that shows a caption", b.todo[0])
+
     def test_a_read_time_outside_the_video_or_backwards(self):
         b = self.caption([[7.0, 8.0, "x"], [2.0, 1.0, "y"]])
         self.assertEqual(
@@ -277,7 +335,23 @@ class Graphics(Case):
         build.build_graphics(b)
         self.assertEqual(b.errors, [])
         self.assertEqual(b.todo, ['graphic g1: no box measured: give "box" read on frames'])
-        self.assertEqual(b.checks, [])  # no region: nothing of the item measured to set the time against
+        # no region: nothing of the item measured to set the time against, and both times are counted as read
+        self.assertEqual([(c["side"], c["state"], c["why"]) for c in b.checks],
+                         [("on", "not measured", "no region: nothing measured it"),
+                          ("off", "not measured", "no region: nothing measured it")])  # fmt: skip
+
+
+class DrawnElements(Case):
+    def test_the_scans_drawn_elements_no_graphic_names_are_left_to_do(self):
+        g1 = {**Graphics.ELEMENT, "cmd": "element"}
+        idx = {"elements": [{"id": "G1", "on": 1.0, "off": 3.0}]}
+        b = self.make({}, records={"G1": g1}, idx_extra=idx)
+        build.unread_todo(b)
+        self.assertEqual(b.todo, ["drawn element G1: no graphic names it as its region"])
+        b = self.make({"graphics": [{"what": "a sticker", "region": "G1"}]}, records={"G1": g1}, idx_extra=idx)
+        build.build_graphics(b)
+        build.unread_todo(b)
+        self.assertEqual((b.errors, [t for t in b.todo if "G1" in t]), ([], []))
 
 
 class Withdraw(Case):

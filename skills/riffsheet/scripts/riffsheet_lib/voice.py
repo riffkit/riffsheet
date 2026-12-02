@@ -505,8 +505,8 @@ def voice_lines(ix):
 
 
 def word_mark(w, side):
-    """'~' for an edge kept from the recognizer where there is a pause to measure but the sound could not settle
-    it (a bed, a sound running on past the recognizer's reach, or no stretch of the voice); '' otherwise (measured,
-    or inside a run of speech)."""
+    """'~' for an edge kept from the recognizer, any the sound did not settle (between two words with no quiet between
+    them, under a bed, where a sound runs on past the recognizer's reach, where no stretch of the voice holds the word,
+    or with the voice not measured at all); '' for one measured on the voice."""
     by = (w.get("by") or [None, None])[0 if side == "start" else 1]
-    return "~" if by in (BED, NO_SOUND, RUNS_ON) else ""
+    return "" if by == SOUND else "~"

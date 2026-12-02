@@ -237,8 +237,8 @@ def lines_table(vsegs):
     L = []
     L += [
         "Times to 0.01 s, measured on the voice (~ = the speech recognizer's time, where the sound did not settle the "
-        "edge; read = the analysis's own, read on frames). Rate over each line's words, counted on the line as it "
-        "reads.",
+        "edge: no quiet between two words, or a sound under or touching the voice; read = the analysis's own, read on "
+        "frames). Rate over each line's words, counted on the line as it reads.",
         "",
         "| Line | Time | Speaker | Mode | Rate | Pauses | Words |",
         "|---|---|---|---|---|---|---|",
@@ -519,7 +519,8 @@ def report_md(idx, A):
         return tables[m.group(1)]
 
     body = re.sub(r"\{\{(" + "|".join(PLACEHOLDERS) + r")\}\}", put, body).strip()
-    L = [f"# {title}", "", headline(A["metadata"], len(idx["shots"]), len(A["audio"]["voice_segments"]))]
+    shots = len(idx["shots"]) - sum(1 for w in A["_local"].get("withdrawn") or [] if w.get("shot"))  # as the table
+    L = [f"# {title}", "", headline(A["metadata"], shots, len(A["audio"]["voice_segments"]))]
     if body:
         L += ["", body]
     for k in PLACEHOLDERS:

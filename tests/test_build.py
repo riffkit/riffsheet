@@ -217,8 +217,10 @@ class Build(MainClipCase):
         md = read(os.path.join(out, "riffsheet.md"))
         self.assertIn("| S1 (with S2) | 0.000–4.000 s | the video's start |", md)
         self.assertIn("Withdrawn by the analysis: the cut at 2.000 s into S2 (a test of withdrawing).", md)
+        self.assertIn(" · 2 shots · ", md)  # the headline counts the shots as the table gives them
+        self.assertIn(" 2 shot(s), ", r.stdout)
         A = doc(out)
-        self.assertEqual(A["_local"]["cuts"], [2.0, 4.0])  # compare still pairs against the scan's own changes
+        self.assertEqual(A["_local"]["cuts"], [2.0, 4.0])  # the scan's own changes, which compare checks the scan by
         self.assertEqual(A["_local"]["withdrawn"][0]["shot"], "S2")
 
     def test_without_lines_the_transcribers_are_written(self):

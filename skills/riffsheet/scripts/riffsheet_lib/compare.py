@@ -808,12 +808,29 @@ def not_compared(key, original_has):
     )
 
 
+def drop_withdrawn(o, R):
+    """The original's picture changes as the riffsheet reads them: those the agent withdrew (`_local.withdrawn`) are
+    no changes, and the shots either side of a withdrawn shot change are one."""
+    gone = [w["t"] for w in R["_local"].get("withdrawn") or []]
+    if not gone:
+        return
+    out = lambda x: not any(abs(x["t"] - t) <= SAME_T for t in gone)  # noqa: E731
+    shots = o["shots"][:1]
+    for sh, c in zip(o["shots"][1:], o["cuts"]):
+        if out(c):
+            shots.append(sh)
+        else:
+            shots[-1] = dict(shots[-1], end=sh["end"], frames=shots[-1]["frames"] + sh["frames"])
+    o["shots"], o["cuts"], o["flashes"] = shots, [c for c in o["cuts"] if out(c)], [x for x in o["flashes"] if out(x)]
+
+
 def compare(rpath, R, od, rd, read_path, within):
     """The comparison document: every pairing, with totals."""
     oidx, opts = read_scan(od, "the original")
     ridx, rpts = read_scan(rd, "the remake")
     o, r = measured(oidx, opts), measured(ridx, rpts)
     check_same_scan(R, o, od)
+    drop_withdrawn(o, R)
     F = Frames(o["frame_s"])
     ocaps, ogrs = original_items(R)
     rcaps, rgrs, graphics_from, notes = remake_reading(rd, ridx, read_path, r["duration_s"])

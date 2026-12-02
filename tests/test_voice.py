@@ -211,7 +211,10 @@ class DrawnSpeech(unittest.TestCase):
         for got, want in zip(line.groups(), (1.80, 2.30, 1.80)):
             self.assertAlmostEqual(float(got), want, delta=TOL)
         self.assertRegex(r.stdout, r"3:Again@2\.90 \[no word 3\.4\d–3\.5\d\] \|0\.\d\d\| 4:now\.@3\.70")
-        self.assertNotIn("@~", r.stdout)
+        # "there." follows "Hello" with no quiet between them: its start is the recognizer's and marked so; every other
+        # start was measured on the voice
+        self.assertRegex(r.stdout, r" 0:Hello@0\.\d\d 1:there\.@~0\.\d\d\n")
+        self.assertEqual(r.stdout.count("@~"), 1)
 
 
 class UnderABed(unittest.TestCase):
