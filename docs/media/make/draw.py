@@ -261,13 +261,15 @@ def timeline(
     p.mark(x(t), playhead, bottom + 4, RED, wide=3)
 
 
-def heading(p, ex, facts):
+def heading(p, ex, facts, given="read by the agent from the pictures it laid out"):
+    """The name, the example's facts, and the key: teal for what the tool measured, black for what the agent gave
+    (`given` says where the black came from)."""
     end = p.text(440, 59, "riffsheet", 29.5, INK, BOLD)
     p.text(end + 16, 59, " · ".join([f"{ex.name} example", *facts]), 17.8, GRAY)
     p.box(440, 82, 450, 92, TEAL)
     p.text(456, 92, "measured by the tool", 17, TEAL)
     p.box(646, 82, 656, 92, INK)
-    p.text(662, 92, "read by the agent from the pictures it laid out", 17, INK)
+    p.text(662, 92, given, 17, INK)
 
 
 def change_lanes(ex, shots, flashes):
@@ -408,11 +410,20 @@ def social(ex, t, frame):
     return p.finish()
 
 
+# outfit-rules' agent gave its spoken lines' starts and ends from the edges of the tool's quiet stretches, not read on
+# frames (the account says so, in OUTFIT_RULES_SAYS): the key says where those black times came from
+OUTFIT_RULES_SAYS = "Line start and end times are the edges of the tool's quiet stretches"
+OUTFIT_RULES_GIVEN = "given by the agent; line times from the tool's quiet stretches"
+
+
 def outfit_rules(ex, t, frame):
     """outfit-rules at t: each spoken line with its caption and the sound the caption comes on with."""
+    if OUTFIT_RULES_SAYS not in ex.account:
+        raise SystemExit(f"{ex.name}: its account no longer says where its line times came from; check the key")
     p = Picture(1280, 720)
     p.frame(frame, 40, 40, 360, 640)
-    heading(p, ex, [fact for fact in ex.facts if fact != "one picture at a time"])  # nor for that one here
+    facts = [fact for fact in ex.facts if fact != "one picture at a time"]  # nor for that one here
+    heading(p, ex, facts, OUTFIT_RULES_GIVEN)
     header, labels = ex.captions[0], ex.captions[1:]
     lanes = [
         ("cuts", 127, [(118, 137, [(*c["span"], TEAL) for c in ex.changes])]),
