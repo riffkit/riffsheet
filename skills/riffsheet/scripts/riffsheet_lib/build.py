@@ -1459,12 +1459,13 @@ def build_sheet(d, idx, words, cuts):
         if measured:
             print(
                 "  Times and pauses are measured on the sound where the voice rises out of a quiet stretch or falls "
-                "back into one. '~' = the recognizer's, where the sound did not settle the edge (no quiet between two "
-                "words, a sound stays up under the voice there, the sound runs on past the edge further than a "
-                "recognizer errs, or no stretch of the voice holds the word): measure it yourself where it matters. "
-                "'[no word A–B]' = sound the measure gives no word to (a breath, a hum, a "
-                "click, an effect, or words the transcript lacks: look before naming it). A breath just before a "
-                "word, inside the span the recognizer gives the word, reads as the word's start"
+                "back into one, or out of a sound that stays up under it. '~' = the recognizer's, where the sound did "
+                "not settle the edge (no quiet between two words, the voice does not stand out of a sound under it "
+                "there, the sound runs on past the edge further than a recognizer errs, or no stretch of the voice "
+                "holds the word): measure it yourself where it matters. '[no word A–B]' = sound the measure gives no "
+                "word to (a breath, a hum, a click, a beat, an effect, or words the transcript lacks: look before "
+                "naming it). A breath or a beat just before a word, inside the span the recognizer gives the word, "
+                "reads as the word's start"
             )
         loose = list((idx.get("voice") or {}).get("no_word", []))
         for ln in tm.get("lines", []):

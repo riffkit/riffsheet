@@ -589,7 +589,20 @@ def _lowpass(x, fc, sr):
     return x
 
 
-def speech_samples(parts, dur, floor_db=-65.0, bed_db=None, seed=7, sr=SPEECH_SR):
+def pink(n, rnd):
+    """n samples of pink noise (equal power in each octave, so most of it low, as a room's noise is) at RMS 1: white
+    noise through three one-pole low-passes summed, which fall about 3 dB per octave together."""
+    b0 = b1 = b2 = 0.0
+    out = []
+    for _ in range(n):
+        x = rnd.gauss(0.0, 1.0)
+        b0, b1, b2 = 0.99765 * b0 + x * 0.0990460, 0.96300 * b1 + x * 0.2965164, 0.57000 * b2 + x * 1.0526913
+        out.append(b0 + b1 + b2 + x * 0.1848)
+    rms = math.sqrt(sum(x * x for x in out) / n)
+    return [x / rms for x in out]
+
+
+def speech_samples(parts, dur, floor_db=-65.0, bed_db=None, seed=7, sr=SPEECH_SR, room_db=None):
     """A speech-like sound drawn sample by sample at `sr`, so every onset and offset is known to the sample: `parts`
     are (kind, start, end, level in dBFS, pitch in Hz[, tail in s]). 'voiced' is a harmonic tone (12 harmonics, each
     6 dB per octave under the one before, as a voice's spectrum falls) with breath noise above about 4 kHz 28 dB
@@ -598,11 +611,14 @@ def speech_samples(parts, dur, floor_db=-65.0, bed_db=None, seed=7, sr=SPEECH_SR
     band (lo, hi) given in place of the pitch (a sibilant whose energy lies in that band); 'breath' is noise with no
     period and most of its energy low (white noise summed with a leak), like a breath. A tail (seconds) lets the part
     fall on past its end by 60 dB over the tail, evenly in dB. Under it all: a floor of white noise at floor_db (a
-    quiet room), and with bed_db a held chord at that level (a music bed), from the first sample to the last. Levels
-    are RMS over the part (before its tail). Returns the samples as floats."""
+    quiet room), with room_db a room's noise at that level (pink), and with bed_db a held chord at that level (a music
+    bed), from the first sample to the last. Levels are RMS over the part (before its tail). Returns the samples as
+    floats."""
     n = round(dur * sr)
     rnd = random.Random(seed)
     out = [rnd.gauss(0.0, 1.0) * 10 ** (floor_db / 20) for _ in range(n)]
+    if room_db is not None:
+        out = [x + y * 10 ** (room_db / 20) for x, y in zip(out, pink(n, rnd))]
     if bed_db is not None:
         chord = (220.0, 277.18, 329.63)  # A major, held
         a = 10 ** (bed_db / 20) / math.sqrt(len(chord) / 2)
@@ -651,7 +667,9 @@ def speech_samples(parts, dur, floor_db=-65.0, bed_db=None, seed=7, sr=SPEECH_SR
     return out
 
 
-def speech_clip(name, parts, dur, segments, bed_db=None, sr=SPEECH_SR, floor_db=-65.0, cut_at=None, fps=10):
+def speech_clip(
+    name, parts, dur, segments, bed_db=None, sr=SPEECH_SR, floor_db=-65.0, cut_at=None, fps=10, room_db=None
+):
     """A clip of a still picture over speech_samples(parts, dur, ...) at `sr`, with its sound as 16-bit PCM (no codec
     moves an edge), and a transcript of `segments` [(text, [(word, start, end), ...]), ...] as a recognizer would
     write it: CLIPS[name] and CLIPS[name + "_transcript"]. With cut_at (on a frame at `fps`), the picture cuts there
@@ -661,7 +679,7 @@ def speech_clip(name, parts, dur, segments, bed_db=None, sr=SPEECH_SR, floor_db=
         f.setnchannels(1)
         f.setsampwidth(2)
         f.setframerate(sr)
-        x = speech_samples(parts, dur, floor_db=floor_db, bed_db=bed_db, sr=sr)
+        x = speech_samples(parts, dur, floor_db=floor_db, bed_db=bed_db, sr=sr, room_db=room_db)
         f.writeframes(struct.pack("<%dh" % len(x), *(max(-32767, min(32767, round(v * 32767))) for v in x)))
     path = os.path.join(WORK, name + ".mov")
     if cut_at is None:

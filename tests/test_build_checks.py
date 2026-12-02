@@ -128,7 +128,8 @@ class Lines(Case):
         start, end = b.checks
         self.assertEqual((start["state"], start["frames"], start["measured"]), ("differs", 3, 1.0))
         self.assertEqual(start["edge"], "voice start of “hello”")
-        # the end is the recognizer's (a sound stays up under the voice there): nothing measured to set it against
+        # the end is the recognizer's (the voice does not stand out of a sound under it there): nothing measured to set
+        # it against
         self.assertEqual((end["state"], end["why"]), ("not measured", "no measured edge of this item"))
         self.assertIn("3 frames earlier: look again on frames; keep yours if they show it", build.check_line(start))
 

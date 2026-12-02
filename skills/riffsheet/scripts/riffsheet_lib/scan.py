@@ -488,7 +488,7 @@ def cmd_scan(a):
     fi = statistics.median(pts[i] - pts[i - 1] for i in range(1, N)) if N > 1 else 0.0
     voice = measure_voice(video, words, tmeta, hard, fi) if words and info["has_audio"] else None
     voice = voice or ({"state": "not_measured", "why": "the clip has no audio track"} if words else None)
-    measured = bool(voice) and voice.get("state") == "measured" and not voice.get("bed_under_voice")
+    measured = bool(voice) and voice.get("state") == "measured"
     # the sound measures set what they find against the words: a moment lies under a word where the recognizer's span
     # of it or the measured one holds it, and between words only where neither does
     held = [

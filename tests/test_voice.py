@@ -4,9 +4,10 @@ A speech-like sound is drawn sample by sample (tests/clips.py speech_samples), s
 known; its transcript carries a recognizer's biases: starts pushed back into the silence before them, a word's
 trailing sibilant left out, a word boundary placed early. The measured edges must land on the drawn ones; a breath
 must not stretch a word, a sound the transcript has no word for must be listed, not given to a word, a stop's
-closure inside a word must not split it, a sound that runs on into the voice (music, a click) must not move an
-edge further than a recognizer errs, and where a held chord stays up under the voice the recognizer's times must
-be kept and marked.
+closure inside a word must not split it, and a sound that runs on into the voice (music, a click) must not move an
+edge further than a recognizer errs. Where a sound stays up under the voice (a held chord, a room's noise, a beat), the
+edges must still land on the drawn ones where the voice stands out of it, and keep the recognizer's times, marked,
+only where it does not: where a beat touches a word, and everywhere under a sound as loud as the voice.
 """
 
 import json
@@ -53,15 +54,28 @@ TOL = 0.012  # 10 ms windows placed at their middles: a sharp edge is found up t
 # before its level falls halfway in dB to the floor) and the band filters ring on for a few ms
 TOL_WIDE = 0.015
 
-# a line sung on over a held chord, with no pause between its words: no pause to judge the chord by, so the track's
-# own floor (the chord alone, before and after the voice) must say that a sound stays up under the voice
+# a line sung on over a held chord, with no pause between its words: the chord alone before and after the voice says
+# that a sound stays up under it, and the line's start and end stand out of the chord
 SUNG = [("voiced", 0.40, 1.40, -20, 220), ("voiced", 1.40, 2.40, -20, 247), ("voiced", 2.40, 3.40, -20, 262)]
 SUNG_WORDS = [("Oh, la la.", [("Oh,", 0.30, 1.36), ("la", 1.36, 2.30), ("la.", 2.30, 3.34)])]
 # a voice that fills the track with no pause and nothing under it: no pause shows a sound staying up
 NOPAUSE = [("voiced", 0.03, 1.33, -20, 150), ("voiced", 1.33, 2.63, -20, 180), ("voiced", 2.63, 3.97, -20, 160)]
 NOPAUSE_WORDS = [("One two three.", [("One", 0.0, 1.30), ("two", 1.30, 2.60), ("three.", 2.60, 3.90)])]
-# the speech above with a hi-hat: 30 ms of hiss every 0.25 s, 16 dB under the voice, in the pauses and under the words
-HATS = [PARTS[k] for k in (1, 2, 3, 4, 6, 8)] + [("hiss", t / 4, t / 4 + 0.03, -36, None) for t in range(0, 18)]
+# the speech above with no breath or hum: under it, what an edge is set against is the drawn sound alone
+TALK = [PARTS[k] for k in (1, 2, 3, 4, 6, 8)]
+# ... with a hi-hat: 30 ms of hiss every 0.25 s, 16 dB under the voice, in the pauses and under the words
+HATS = TALK + [("hiss", t / 4, t / 4 + 0.03, -36, None) for t in range(0, 18)]
+# over a held chord 16 dB under the voice, a beat every 0.5 s: 40 ms of a 110 Hz tone 6 dB under the voice. A beat
+# lies in each pause, under two and four., and touches One's end, three's start and four.'s end (5 ms from the voice)
+PULSE = [
+    ("voiced", 0.50, 0.90, -20, 140),
+    ("voiced", 1.62, 2.02, -20, 160),
+    ("voiced", 2.95, 3.30, -20, 150),
+    ("voiced", 3.62, 4.40, -20, 130),
+] + [("voiced", 0.405 + k / 2, 0.445 + k / 2, -26, 110) for k in range(10)]
+PULSE_WORDS = [
+    ("One two three four.", [("One", 0.48, 0.88), ("two", 1.58, 2.0), ("three", 2.88, 3.28), ("four.", 3.58, 4.36)])
+]
 # at 48 kHz, a picture cut at 106/30 s: what a talking head with jump cuts, music and fricatives above 8 kHz holds
 CUT48 = 106 / 30
 WIDE = [
@@ -103,6 +117,19 @@ WIDE_WORDS = [
     ("Bag.", [("Bag.", 8.45, 8.68)]),
 ]
 SCANNED = {}
+NAMES = (
+    "speech",
+    "speech_bed",
+    "sung_bed",
+    "nopause",
+    "hats",
+    "wide",
+    "room15",
+    "room25",
+    "hiss15",
+    "pulse",
+    "loud_bed",
+)
 
 
 def setUpModule():
@@ -115,7 +142,12 @@ def setUpModule():
     clips.speech_clip("nopause", NOPAUSE, 4.0, NOPAUSE_WORDS)
     clips.speech_clip("hats", HATS, DUR, SEGMENTS)
     clips.speech_clip("wide", WIDE, 9.5, WIDE_WORDS, sr=48000, floor_db=-80, cut_at=CUT48, fps=30)
-    for name in ("speech", "speech_bed", "sung_bed", "nopause", "hats", "wide"):
+    clips.speech_clip("room15", TALK, DUR, SEGMENTS, room_db=-35)  # a room's noise 15 dB under the voice
+    clips.speech_clip("room25", TALK, DUR, SEGMENTS, room_db=-45)  # ... and 25 dB under it
+    clips.speech_clip("hiss15", TALK, DUR, SEGMENTS, floor_db=-35)  # white: it fills the band above 4 kHz too
+    clips.speech_clip("pulse", PULSE, 5.2, PULSE_WORDS, bed_db=-36)
+    clips.speech_clip("loud_bed", TALK, DUR, SEGMENTS, room_db=-17)  # as loud as the voice between 100 Hz and 4 kHz
+    for name in NAMES:
         SCANNED[name] = clips.scan(name, "--transcript", CLIPS[name + "_transcript"])
 
 
@@ -217,39 +249,134 @@ class DrawnSpeech(unittest.TestCase):
         self.assertEqual(r.stdout.count("@~"), 1)
 
 
-class UnderABed(unittest.TestCase):
-    """The same speech over a held chord 13 dB under it: the level stays up in the pauses, so no edge is measured
-    against the voice; every word keeps the recognizer's times, marked."""
+def assert_drawn(test, ix, drawn=DRAWN, tol=TOL):
+    """Each drawn edge measured on the sound, within tol."""
+    w = {x["word"]: x for x in ix["_words"]}
+    for word, a, b in drawn:
+        for side, t in (("start", a), ("end", b)):
+            if t is not None:
+                test.assertAlmostEqual(w[word][side], t, delta=tol, msg=(word, side))
+                test.assertEqual(w[word]["by"][0 if side == "start" else 1], "sound", (word, side))
 
-    def test_the_recognizer_times_stay_and_are_marked(self):
+
+class UnderABed(unittest.TestCase):
+    """The same speech over a held chord 13 dB under it: the chord stays up in every pause, so each edge is set against
+    what lies in the pause beyond it. The voice stands out of the chord, and of the hum before now., at every edge but
+    one, and each of those lands on the drawn one; the breath before Again, as loud as speech, reaches within 3 dB of
+    Again's onset, so that start keeps the recognizer's time, marked."""
+
+    def test_the_edges_stand_out_of_the_chord(self):
         ix = index("speech_bed")
         self.assertEqual(ix["audio"]["under_voice"]["verdict"], "something_continues")
-        for w in ix["_words"]:
-            self.assertEqual((w["start"], w["end"]), tuple(w["rec"]), w["word"])
-            self.assertEqual(w["by"], ["bed", "bed"], w["word"])
+        self.assertTrue(ix["voice"]["bed_under_voice"])
+        assert_drawn(self, ix, [x if x[0] != "Again" else ("Again", None, 3.40) for x in DRAWN])
+        again = next(w for w in ix["_words"] if w["word"] == "Again")
+        self.assertEqual((again["start"], again["by"][0]), (2.6, "bed"))
         summary = read(os.path.join(SCANNED["speech_bed"], "summary.txt"))
+        self.assertIn("speech times measured on the sound", summary)
+        self.assertIn("Edges of the lines' first and last words: 5 of 6 measured; 1 the recognizer's", summary)
         self.assertIn(
-            "speech times: the recognizer's, not measured on the sound: a sound stays up under the voice", summary
+            "a sound stays up under the voice (its quietest 20 ms within 20 dB of the speech and above -50 dBFS) in 3 "
+            "of 3 pause(s) between the words, so it lies under the words too: an edge measured on the sound stands "
+            "only where the voice stands out of it",
+            summary,
         )
-        self.assertEqual(ix["voice"]["no_word"], [])
         r = cs("build", SCANNED["speech_bed"])
         ok(self, r)
-        self.assertIn(" L1 ~1.400–~2.060 s  2:Yes.@~1.40", r.stdout)
+        self.assertRegex(r.stdout, r"\n L1 1\.[78]\d\d–2\.[23]\d\d s  2:Yes\.@1\.[78]\d\n")
 
-    def test_with_too_few_pauses_for_a_verdict_the_pauses_there_are_say_so(self):
+    def test_with_two_pauses_the_line_stands_out_of_the_chord_before_and_after_it(self):
         # the chord alone before and after the voice: two pauses, too few for UNDER THE VOICE's verdict, both up
         ix = index("sung_bed")
         self.assertEqual(ix["audio"]["under_voice"]["verdict"], "too_few_pauses")
         self.assertTrue(ix["voice"]["bed_under_voice"])
         self.assertEqual(ix["voice"]["bed_in"], [2, 2])
-        for w in ix["_words"]:
-            self.assertEqual(((w["start"], w["end"]), w["by"]), (tuple(w["rec"]), ["bed", "bed"]), w["word"])
+        w = ix["_words"]
+        self.assertEqual((w[0]["by"][0], w[-1]["by"][1]), ("sound", "sound"))
+        self.assertAlmostEqual(w[0]["start"], 0.40, delta=TOL)
+        self.assertAlmostEqual(w[-1]["end"], 3.40, delta=TOL)
         summary = read(os.path.join(SCANNED["sung_bed"], "summary.txt"))
         self.assertIn(
             "a sound stays up under the voice (its quietest 20 ms within 20 dB of the speech and above -50 dBFS) in 2 "
             "of 2 pause(s) between the words",
             summary,
         )
+
+
+class RoomNoise(unittest.TestCase):
+    """A room's noise (pink: most of it low) 15 dB under the voice stays up in every pause; 25 dB under it, it does
+    not. White hiss 15 dB under the voice fills the band above 4 kHz as loud as a fricative's onset. Either way the
+    voice stands out at every edge, and every edge lands on the drawn one."""
+
+    def test_15_db_under_the_voice(self):
+        ix = index("room15")
+        self.assertTrue(ix["voice"]["bed_under_voice"])
+        assert_drawn(self, ix)
+
+    def test_25_db_under_the_voice(self):
+        ix = index("room25")
+        self.assertFalse(ix["voice"]["bed_under_voice"])
+        assert_drawn(self, ix)
+
+    def test_white_hiss_15_db_under_the_voice(self):
+        # the high band's threshold lies at least 7 dB over its floor: the hiss's 10 ms windows rise up to about 4 dB
+        # over it there, and a fricative stands out 3 dB over that
+        ix = index("hiss15")
+        vr = ix["voice"]
+        self.assertAlmostEqual(vr["threshold_db"]["high"], vr["floor_db"]["high"] + 7, delta=0.11)
+        assert_drawn(self, ix)
+        self.assertEqual(vr["no_word"], [])
+
+
+class Beat(unittest.TestCase):
+    """A beat over a held chord: where a beat touches a word, the edge is the beat's as much as the voice's, and the
+    loudest of the pause beyond it is a beat too, so the voice does not stand out there: the recognizer's time is kept
+    and marked. Every other edge stands out of the beats and the chord and lands on the drawn one; a beat in a pause is
+    listed as sound no word holds."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ix = index("pulse")
+        cls.w = {x["word"]: x for x in cls.ix["_words"]}
+
+    def test_an_edge_a_beat_touches_keeps_the_recognizer_time(self):
+        for word, side, rec in (("One", "end", 0.88), ("three", "start", 2.88), ("four.", "end", 4.36)):
+            x = self.w[word]
+            self.assertEqual((x[side], x["by"][0 if side == "start" else 1]), (rec, "bed"), (word, side))
+
+    def test_every_other_edge_stands_out(self):
+        assert_drawn(
+            self, self.ix, [("One", 0.50, None), ("two", 1.62, 2.02), ("three", None, 3.30), ("four.", 3.62, None)]
+        )
+
+    def test_a_beat_in_a_pause_is_listed(self):
+        beats = [(a, b) for a, b, k in self.ix["voice"]["no_word"] if k == "voiced"]
+        for t in (0.405, 1.405, 2.405, 3.405, 4.905):
+            self.assertTrue(any(abs(a - t) <= TOL and abs(b - t - 0.04) <= TOL for a, b in beats), (t, beats))
+
+    def test_the_summary_and_the_build_sheet_mark_them(self):
+        summary = read(os.path.join(SCANNED["pulse"], "summary.txt"))
+        self.assertIn("1 the recognizer's (the voice does not stand out of the sound under it there)", summary)
+        r = cs("build", SCANNED["pulse"])
+        ok(self, r)
+        self.assertRegex(
+            r.stdout, r" L0 0\.\d\d\d–~4\.360 s  \[no word 0\.4\d–0\.4\d\] 0:One@0\.\d\d .*2:three@~2\.88 "
+        )
+
+
+class LoudBed(unittest.TestCase):
+    """A room's noise as loud as the voice between 100 Hz and 4 kHz: the voice stands out of it at no edge, and every
+    edge keeps the recognizer's time, marked."""
+
+    def test_no_edge_is_measured(self):
+        ix = index("loud_bed")
+        self.assertTrue(ix["voice"]["bed_under_voice"])
+        for w in ix["_words"]:
+            self.assertEqual((w["start"], w["end"]), tuple(w["rec"]), w["word"])
+            self.assertNotIn("sound", w["by"], w["word"])
+        r = cs("build", SCANNED["loud_bed"])
+        ok(self, r)
+        self.assertIn(" L1 ~1.400–~2.060 s  2:Yes.@~1.40", r.stdout)
 
 
 class NoAudio(unittest.TestCase):
@@ -481,6 +608,36 @@ class Stretches(unittest.TestCase):
         # under a syllable of voice past the recognizer's start: the recognizer's boundary is early, the words part
         S = [[k(2.0), k(2.28), (k(2.0), k(2.28))], [k(2.4), k(2.7), (k(2.4), k(2.7))]]
         self.assertEqual(voice.owners(S, spans), {0: [0], 1: [1]})
+
+    def test_an_edge_stands_where_the_voice_stands_out_of_the_pause_beyond_it(self):
+        # two words' stretches, windows 100-299 and 600-699, thresholds -40; the pause between them is what lies beyond
+        # each edge, from the first window clear of the edge's own (10 windows) out to the last clear of the other word
+        st = [[100, 299, (100, 299)], [600, 699, (600, 699)]]
+        own, thr = {0: [0], 1: [1]}, {"voice": -40, "high": -40}
+        H = levels((700, -90))
+
+        def edges(V, s=st):
+            return [
+                voice.stands_out(V, H, thr, s, own, k, side, 700) for k, side in ((s[0][1], "end"), (s[1][0], "start"))
+            ]
+
+        self.assertEqual(voice.pause_beyond(st, own, 299, "end", 700), (309, 590))
+        self.assertEqual(voice.pause_beyond(st, own, 600, "start", 700), (309, 590))
+        quiet = levels((100, -50), (200, -20), (300, -50), (100, -20))
+        self.assertEqual(edges(quiet), [True, True])
+        # a sound no word holds in the pause, 2 dB under the voice: the voice holds less power than it at the edges
+        loud = levels((100, -50), (200, -20), (100, -50), (30, -22), (170, -50), (100, -20))
+        self.assertEqual(edges(loud), [False, False])
+        # the same sound 5 dB under the voice: the voice stands out of it by more than 3 dB
+        self.assertEqual(
+            edges(levels((100, -50), (200, -20), (100, -50), (30, -25), (170, -50), (100, -20))), [True] * 2
+        )
+        # with less than a window of pause beyond an edge, there is nothing to measure that sound on: the edge stands
+        near = [[100, 299, (100, 299)], [315, 699, (315, 699)]]
+        self.assertEqual(edges(levels((100, -50), (200, -20), (15, -21), (385, -20)), near), [True, True])
+        # the edge's own window holds the voice under its threshold (a band that does not carry the edge does not
+        # vouch for it), so a voice band 10 dB over the pause but under -40 does not make the edge stand out
+        self.assertEqual(edges(levels((100, -60), (200, -41), (300, -60), (100, -41))), [False, False])
 
 
 if __name__ == "__main__":
