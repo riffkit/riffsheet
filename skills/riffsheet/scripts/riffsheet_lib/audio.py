@@ -288,7 +288,7 @@ def onset_floor(levels, top, quiet=()):
     """The floor a band's 10 ms levels (one per 10 ms from the start) are measured from: their median inside the quiet
     stretches `quiet` (what the band holds where the track is quiet: its own noise, whose 10 ms fades below that
     median and back are no sound), but no lower than ONSET_RANGE_DB under `top`, the track's loudest 10 ms; with no
-    quiet stretch (a track with no pause, or one the level does not show), that bound alone."""
+    quiet stretch (a track whose level stays under the threshold for no 0.1 s), that bound alone."""
     inside = [levels[k] for q in quiet for k in range(round(q["from"] * 100), min(len(levels), round(q["to"] * 100)))]
     return max(statistics.median(inside), top - ONSET_RANGE_DB) if inside else top - ONSET_RANGE_DB
 
@@ -513,8 +513,6 @@ def band_events(bands, speech, quiet=()):
 # ----------------------------------------------------------------------------- quiet stretches
 QUIET_MIN_S = 0.1  # a quiet stretch lasts this long or more (a gap between words; shorter dips are inside words)
 FLOOR_PCT = 10  # the track's floor: this percentile of its 10 ms levels above 60 Hz (digital silence left out)
-QUIET_CONTRAST_DB = 6  # floor and speech level this close (a quarter of the power) leave no stretch to call quiet:
-# a steady sound's 10 ms levels spread over a dB or two
 
 
 def percentile(xs, q):
@@ -527,9 +525,15 @@ def quiet_stretches(bands, words):
     """Stretches of QUIET_MIN_S or more where the track's level above 60 Hz (10 ms steps; a rumble or hum below it
     does not hide the voice's absence) stays nearer its floor than its speech level: below their midpoint. Floor: the
     FLOOR_PCT percentile of the 10 ms levels, digital silence left out (a silent lead-in or tail does not pull it
-    down); speech level: the median inside the transcriber's words, or with no words the median of all. When the two
-    lie within QUIET_CONTRAST_DB, the voice's pauses do not show in the level: the stretches are then the gaps between
-    the transcriber's words (word_gaps; `by` is "words"), or with no words only digital silence (`why` says so).
+    down); speech level: the median inside the transcriber's words, or with no words the median of all. However near
+    the two lie, the threshold lies midway between them: there is no other way of finding the stretches to switch to.
+    The nearer they lie, the less a stretch says that the voice is absent (a dip in a bed or between notes is as quiet),
+    which the two levels, given, let the agent judge. A 10 ms step is quiet as its level lies under the threshold, so
+    as the threshold moves the steps it passes join or leave the stretches, and pauses at one level do so together. The
+    floor and the speech level are a percentile and a median: where the levels split into two groups, one holding
+    about that share (a quiet tail about a tenth of the track; notes and the rests after them about half each word),
+    either moves from one group to the other on a hair. Only a track of digital silence alone has no threshold: its
+    stretches are that silence (`why` says so).
     A gap between words that a breath or a sound fills is no quiet stretch: the level says it is not quiet there; it is
     listed under `gaps` (open_gaps), with the same numbers.
     Each stretch also gives the band above 4 kHz over it (`high_db`) against that band's own floor (`high_floor_db`):
@@ -554,15 +558,8 @@ def quiet_stretches(bands, words):
         inw = [x for x in inw if x > -120]
         sp = statistics.median(inw) if inw else statistics.median(alive)
         res = {"floor_db": round(floor, 1), "speech_db": round(sp, 1), "speech_from": "words" if inw else "all"}
-        if sp - floor < QUIET_CONTRAST_DB:
-            res["why"] = (
-                f"the level above 60 Hz holds within {QUIET_CONTRAST_DB} dB: its floor ({floor:.0f} dB) and its "
-                f"{'speech level' if inw else 'median'} ({sp:.0f} dB)"
-                + ("" if words else "; only digital silence counts as quiet")
-            )
-        else:
-            thr = (floor + sp) / 2
-            res["threshold_db"] = round(thr, 1)
+        thr = (floor + sp) / 2
+        res["threshold_db"] = round(thr, 1)
     hi = [x for x in bands.levels("high", 10) if x > -120]
     if hi:
         res["high_floor_db"] = round(percentile(hi, FLOOR_PCT), 1)
@@ -574,11 +571,6 @@ def quiet_stretches(bands, words):
         lev, high = round(bands.level("full", ka, kb), 1), round(bands.level("high", ka, kb), 1)
         return {"from": round(a, 2), "to": round(b, 2), "level_db": lev, "high_db": high, "in_word": in_word}
 
-    if thr is None and words and alive:
-        # the level holds: where the voice pauses does not show in it, and the transcriber's gaps are all there is
-        res["by"] = "words"
-        res["stretches"] = [stretch(a, b, None) for a, b in word_gaps(words, bands.ms / 1000)]
-        return res
     out, k, n = [], 0, len(lv)
 
     def quiet(x):
@@ -757,7 +749,7 @@ def ending(bands, quiet, events):
     rises = [e for e in events if e["type"] == "cliff_rise"]
     if rises:
         out["last_rise"] = {"t": rises[-1]["t"], "delta_db": rises[-1]["delta_db"], "db": rises[-1]["db"]}
-    st = [] if quiet.get("by") == "words" else quiet.get("stretches") or []  # gaps between words are not quiet
+    st = quiet.get("stretches") or []
     if last < ms - 10:
         out["state"] = "digital_silence"
         out["from_s"] = round(last / 1000, 3)

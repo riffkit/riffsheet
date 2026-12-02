@@ -154,6 +154,8 @@ NAMES = (
     "ducked",
     "bed_cut",
     "swells",
+    "pulse39",
+    "pulse40",
 )
 
 
@@ -175,6 +177,10 @@ def setUpModule():
     clips.speech_clip("ducked", TALK, DUR, SEGMENTS, bed_db=ducked)
     clips.speech_clip("bed_cut", TALK, DUR, SEGMENTS, bed_db=cut_after)
     clips.speech_clip("swells", TALK, DUR, SEGMENTS, bed_db=swells)
+    # the beat over a chord 19 and 20 dB under the voice: every pause's quietest 20 ms lies about half a dB over the
+    # line 20 dB under the speech, or under it
+    clips.speech_clip("pulse39", PULSE, 5.2, PULSE_WORDS, bed_db=-39)
+    clips.speech_clip("pulse40", PULSE, 5.2, PULSE_WORDS, bed_db=-40)
     for name in NAMES:
         SCANNED[name] = clips.scan(name, "--transcript", CLIPS[name + "_transcript"])
 
@@ -390,6 +396,39 @@ class Beat(unittest.TestCase):
         self.assertRegex(
             r.stdout, r" L0 0\.\d\d\d–~4\.360 s  \[no word 0\.4\d–0\.4\d\] 0:One@0\.\d\d .*2:three@~2\.88 "
         )
+
+
+class BeatNearTheLine(unittest.TestCase):
+    """The beat over a chord 19 dB and 20 dB under the voice: the chord's quietest 20 ms in every pause lies about half
+    a dB over the line 20 dB under the speech, then under it, so whether a sound stays up turns on a hair. Both are
+    unsettled, and come out the same: the three edges a beat touches keep the recognizer's times, marked, each listed
+    with the time the sound gives it (the beat's), and every other edge is measured. Before, the edges by a beat took
+    the beat's times when the chord lay 20 dB under the voice and the recognizer's when it lay 19 dB under."""
+
+    def test_a_hair_either_side_of_the_line_moves_nothing(self):
+        ix = {name: index(name) for name in ("pulse39", "pulse40")}
+        self.assertEqual([u["stay_up"] for u in ix["pulse39"]["voice"]["under_voice"]], [5, 5])
+        self.assertEqual([u["stay_up"] for u in ix["pulse40"]["voice"]["under_voice"]], [0, 0])
+        for name, x in ix.items():
+            un = x["voice"]["bed_unsettled"]
+            self.assertEqual(un["near"], [5, 5], name)
+            w = {y["word"]: y for y in x["_words"]}
+            for word, side, rec in (("One", "end", 0.88), ("three", "start", 2.88), ("four.", "end", 4.36)):
+                self.assertEqual((w[word][side], w[word]["by"][0 if side == "start" else 1]), (rec, "bed"), name)
+            listed = {(x["_words"][i]["word"], side): t for i, side, t in un["edges"]}
+            self.assertEqual(set(listed), {("One", "end"), ("three", "start"), ("four.", "end")}, name)
+            self.assertAlmostEqual(listed[("One", "end")], 0.945, delta=TOL)
+            self.assertAlmostEqual(listed[("three", "start")], 2.905, delta=TOL)
+            assert_drawn(
+                self, x, [("One", 0.50, None), ("two", 1.62, 2.02), ("three", None, 3.30), ("four.", 3.62, None)]
+            )
+            summary = read(os.path.join(SCANNED[name], "summary.txt"))
+            self.assertIn("UNSETTLED whether a sound stays up under the voice", summary)
+            self.assertIn(
+                "edges kept from the recognizer only because of it, each with the time the sound gives it", summary
+            )
+        a, b = (ix[n]["_words"] for n in ("pulse39", "pulse40"))
+        self.assertEqual([(y["start"], y["end"], y["by"]) for y in a], [(y["start"], y["end"], y["by"]) for y in b])
 
 
 class LoudBed(unittest.TestCase):
@@ -717,6 +756,125 @@ class Stretches(unittest.TestCase):
         fric = levels((295, -90), (10, -30), (395, -90))
         voice_under = levels((100, -60), (200, -41), (400, -60))
         self.assertEqual(edges(voice_under, H=fric, bed={"voice": -60, "high": -90}), [True, False])
+
+
+class Levels:
+    """A band's 10 ms windows every 1 ms as settle reads a Track: window k's level is levels[k]."""
+
+    def __init__(self, levels, step):
+        self.L, self.STEP = levels, step
+        self.n = (len(levels) - 1) * step + 10 * step
+
+    def level(self, a, b):
+        return self.L[a // self.STEP]
+
+
+class BedNearItsLine(unittest.TestCase):
+    """Whether a sound stays up under the voice is counted over the pauses, and the count can turn on one pause lying
+    a hair over or under its line. Drawn on levels: eight words at -10 dB (the speech level) and nine pauses (a
+    lead-in, seven between the words, a tail): in four a bed stays up 5 dB over the line 20 dB under the speech, in
+    four the track falls 15 dB under it, and the fifth is swept from 4 dB under the line to 4 dB over it in steps of
+    0.1 dB, so half the pauses or more (five) stay up as it crosses the line. The bed is low (bass): in the voice band
+    it lies at -50 dB in every pause. In the pauses after the first, third and fifth words a beat at -10 dB in the
+    voice band starts 40 ms after the word's voice and ends 0.22 s before the next word's, so the voice does not stand
+    out of the pause beyond those three ends and the three starts after them: set against a sound under the voice they
+    keep the recognizer's times, and with none they are measured. Before the pauses' margins said when the count is
+    unsettled, those six edges flipped where the swept pause crossed its line."""
+
+    WORD_S, PAUSE_S = 0.4, 0.3
+    UP, DOWN, SWEPT = (1, 3, 6, 8), (0, 2, 5, 7), 4  # pause k lies before word k (pause 8 is the tail)
+    BEATS = (1, 3, 5)  # the pause after word k-1 holds a beat
+
+    def settle(self, x):
+        V, db, words = [], [], []
+        for k in range(9):
+            q = -25.0 if k in self.UP else -45.0 if k in self.DOWN else -30.0 + x
+            pause = [-50.0] * round(self.PAUSE_S * 1000)
+            if k in self.BEATS:
+                pause[40:80] = [-10.0] * 40
+            V += pause
+            db += [q] * round(self.PAUSE_S * 50)
+            if k == 8:
+                break
+            words.append({"word": f"w{k}", "start": len(V) / 1000, "end": len(V) / 1000 + self.WORD_S})
+            V += [-10.0] * round(self.WORD_S * 1000)
+            db += [-10.0] * round(self.WORD_S * 50)
+        H = [-90.0] * len(V)
+        times, rec = voice.settle(Levels(V, voice.STEP), Levels(H, voice.HighTrack.STEP), words, db=db)
+        return [(round(a, 3), round(b, 3), sa, sb) for a, b, sa, sb in times], rec
+
+    def test_the_count_says_unsettled_near_the_line_and_no_measured_time_is_lost(self):
+        runs = {round(x / 10, 1): self.settle(x / 10) for x in range(-40, 41)}
+        off, _ = runs[-4.0]
+        measured = {(i, side): t for i, (a, b, _, _) in enumerate(off) for side, t in (("start", a), ("end", b))}
+        self.assertEqual([b for a, b, sa, sb in off if sb != "sound"], [])  # with no sound under the voice
+        for x, (times, rec) in runs.items():
+            state = rec.get("bed_unsettled") and "unsettled" or ("yes" if rec["bed_under_voice"] else "no")
+            want = "no" if x <= -3 else "yes" if x >= 3 else "unsettled"
+            self.assertEqual(state, want, x)
+            kept = [(i, side) for i, (_, _, sa, sb) in enumerate(times) for side, by in (("start", sa), ("end", sb))]
+            kept = [(i, side) for i, side in kept if times[i][2 if side == "start" else 3] == "bed"]
+            # the edges by the beats, set against the sound under the voice, keep the recognizer's times
+            beat = [(0, "end"), (1, "start"), (2, "end"), (3, "start"), (4, "end"), (5, "start")]
+            self.assertEqual(kept, [] if state == "no" else beat, x)
+            if state == "unsettled":
+                # each listed with the time the sound gives it, and every other edge as measured with no sound under it
+                self.assertEqual(rec["bed_unsettled"]["edges"], [[i, side, measured[(i, side)]] for i, side in kept])
+                given = {(i, side): t for i, (a, b, _, _) in enumerate(times) for side, t in (("start", a), ("end", b))}
+                given.update({(i, side): t for i, side, t in rec["bed_unsettled"]["edges"]})
+                self.assertEqual(given, measured, x)
+                self.assertEqual(rec["bed_unsettled"]["nearest_db"][0], round(x, 1), x)
+        # the swept pause crossing its line moves nothing: the count is unsettled on both sides of it
+        self.assertEqual(runs[-0.1][0], runs[0.0][0])
+        self.assertEqual(runs[-0.1][1]["bed_unsettled"]["edges"], runs[0.0][1]["bed_unsettled"]["edges"])
+        self.assertEqual(runs[-0.1][1]["under_voice"][0], {"pauses": 9, "stay_up": 4})
+        self.assertEqual(runs[0.0][1]["under_voice"][0], {"pauses": 9, "stay_up": 5})
+
+    def test_the_sound_measures_hold_the_measured_spans_either_way(self):
+        """The sound measures count a moment as under a word where the recognizer's span or the measured one holds it;
+        an edge kept from the recognizer only because the count is unsettled is measured where the sound gives it,
+        so on either side of the count's line, and with no sound under the voice, the words they set against are the
+        same."""
+
+        def held(x):
+            times, rec = self.settle(x)
+            words = [
+                {"word": f"w{k}", "start": round(a, 3), "end": round(b, 3), "rec": [0.3 + 0.7 * k, 0.7 + 0.7 * k]}
+                for k, (a, b, _, _) in enumerate(times)
+            ]
+            return [(w["start"], w["end"]) for w in voice.held_spans(words, rec)]
+
+        off = held(-4.0)
+        self.assertEqual(held(-0.1), off)
+        self.assertEqual(held(0.0), off)
+        self.assertEqual(held(2.9), off)
+        self.assertEqual(off[0][1], 0.704)  # w0's measured end, past the recognizer's 0.7
+        # settled: a sound stays up, and the edges it keeps from the recognizer are its alone
+        self.assertEqual(held(3.0)[0][1], 0.7)
+
+    def test_the_summary_says_so(self):
+        times, rec = self.settle(0.5)
+        words = [
+            {"word": f"w{k}", "seg": k, "start": a, "end": b, "by": [sa, sb]} for k, (a, b, sa, sb) in enumerate(times)
+        ]
+        lines = [{"i": k, "start": w["start"], "end": w["end"]} for k, w in enumerate(words)]
+        L = voice.voice_lines({"voice": rec, "_words": words, "transcript_meta": {"lines": lines}})
+        text = "\n".join(L)
+        self.assertIn(
+            "UNSETTLED whether a sound stays up under the voice: it does where a pause's quietest 20 ms lies within 20 "
+            "dB of the speech and above -50 dBFS in half the pauses or more, and it does so in 5 of 9 between the "
+            "recognizer's words and 5 of 9 between the measured ones, but 1 and 1 of those pauses lie within 3 dB of "
+            "that line (the nearest 0.5 dB over it and 0.5 dB over it)",
+            text,
+        )
+        self.assertIn("The edges are set against the sound as if it stays up: an edge measured on the sound", text)
+        e = rec["bed_unsettled"]["edges"]
+        self.assertIn(
+            "edges kept from the recognizer only because of it, each with the time the sound gives it, which holds if "
+            f"nothing lies under the voice there (where one matters, judge it on frames): w0 end {e[0][2]:.3f} s "
+            f"(~{words[0]['end']:.3f}), w1 start {e[1][2]:.3f} s (~{words[1]['start']:.3f}), w2 end",
+            text,
+        )
 
 
 if __name__ == "__main__":
