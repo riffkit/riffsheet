@@ -384,13 +384,14 @@ class Fit:
     what the fit measured: similarity, gain and offset, share of the region inside the area, share of its
     pixels unexplained."""
 
-    __slots__ = ("s", "r", "x", "y", "ncc", "gain", "bias", "inside", "resid", "visible", "sd", "fit")
+    __slots__ = ("s", "r", "x", "y", "ncc", "gain", "bias", "inside", "resid", "visible", "sd", "fit", "rival")
 
     def __init__(self, s, r, x, y, ncc=0.0, gain=0.0, bias=0.0, inside=0.0, resid=1.0, sd=0.0):
         self.s, self.r, self.x, self.y = s, r, x, y
         self.ncc, self.gain, self.bias, self.inside, self.resid, self.sd = ncc, gain, bias, inside, resid, sd
         self.visible = False
         self.fit = 0.0  # the edge points' similarity where the fit ended: how well it is placed
+        self.rival = None  # a place the wide search found that places the edge points better without showing it
 
     def state(self):
         return (self.s, self.r, self.x, self.y)
@@ -660,8 +661,13 @@ class Tracker:
         sizes and places. The search looks for a region lost far from where it was: a place it finds is taken over
         the starts' best when it places the edge points better and counts as the region there (shows), or the
         starts' best does not either. Its places at small sizes match the picture behind by chance better than a
-        faint region's own place: on a fade's quarter-opacity frame over the tests' busy picture, 0.46 at scale
-        0.37, which does not count as there, against 0.32 at its place, which shows it at 0.58."""
+        faint region's own place: on a fade's quarter-opacity frame over the tests' busy picture, 0.45 at scale
+        0.37, which does not count as there, against 0.41 at its place, which shows it at 0.58. The same happens
+        where the region shows only in part: on a video's frame where a card is not yet in, what held beside it
+        in the box (a caption, the picture behind, caught because the frames before were of another shot) shows
+        at 0.75 while a place at 0.64 of its size matches the edge points better. The two cannot be told apart
+        here, so the kept fit carries the best such place as its `rival`, and the frame's reading is not trusted
+        where it decides a movement (Cut)."""
         best = None
         enough = min(GOOD_NCC, settled_at)
         top = len(self.P) - 1
@@ -678,10 +684,15 @@ class Tracker:
             if len(pts) > SEARCH_POINTS:
                 step = len(pts) / SEARCH_POINTS
                 pts = [pts[int(k * step)] for k in range(SEARCH_POINTS)]
-            for st in search(self.win.levels[top][i], w, h, pts, top, starts[0][2:], starts[0][1], self.size0):
-                f = self.pyramid(i, st, top)
+            found = [
+                self.pyramid(i, st, top)
+                for st in search(self.win.levels[top][i], w, h, pts, top, starts[0][2:], starts[0][1], self.size0)
+            ]
+            for f in found:
                 if f.fit > best.fit and (shows(f) or not shows(best)):
                     best = f
+            if shows(best):
+                best.rival = max((f for f in found if f.fit > best.fit), key=lambda f: f.fit, default=None)
         return best
 
     def run(self, ref):
@@ -1058,6 +1069,7 @@ class Cut:
         self.hold_ncc = statistics.median(hold_frames) if hold_frames else fits[tr.ref].ncc
         self.segs, self.unresolved, self.spans = [], [], []
         self.edge_unknown = {}
+        self.rival_told = set()  # frames whose rival is already why an entrance or exit is unresolved
         self._cut()
 
     # --- helpers
@@ -1175,9 +1187,24 @@ class Cut:
 
     def weak(self, i):
         """A frame of a movement where the fit cannot be trusted: the region is not found although it is on both
-        sides, or it shows at full strength and still matches far worse than while it holds."""
+        sides, a place that does not show it places its edges better than where it shows (its rival; unless that
+        is already why its entrance or exit is unresolved), or it shows at full strength and still matches far
+        worse than while it holds."""
         f = self.tr.fits[i]
-        return not f.visible or (self.rows[i]["opacity"] >= OPAQUE and f.ncc < WEAK_FIT * self.hold_ncc)
+        return (
+            not f.visible
+            or (f.rival is not None and i not in self.rival_told)
+            or (self.rows[i]["opacity"] >= OPAQUE and f.ncc < WEAK_FIT * self.hold_ncc)
+        )
+
+    def rival_why(self, f):
+        """What a fit with a rival shows and why its reading is not trusted."""
+        return (
+            f"the region counts as there where it is placed (similarity {f.ncc:.2f}), but a place that does not show "
+            f"it matches its edges better ({f.rival.fit:.2f} at {f.rival.s / self.tr.fits[self.tr.ref].s:.2f} of its "
+            f"size, against {f.fit:.2f}): it may show only in part, faint, or what holds beside it in the box may be "
+            f"what shows"
+        )
 
     def weak_why(self, x, y):
         fs = self.tr.fits[x : y + 1]
@@ -1187,6 +1214,13 @@ class Cut:
                 f"the region is not found on {lost} of these {len(fs)} frame(s) although it is on both sides: "
                 f"something in front of it, motion blur, a see-through region over a busy picture or a shape that "
                 f"changes; its values there are not measured"
+            )
+        rivals = [f for f in fs if f.rival is not None]
+        if rivals:
+            return (
+                f"on {len(rivals)} of these {len(fs)} frame(s) "
+                + self.rival_why(min(rivals, key=lambda f: f.fit))
+                + "; its values there may not be its own"
             )
         worst = min(fs, key=lambda f: f.ncc)
         return (
@@ -1273,6 +1307,9 @@ class Cut:
                 f"it moves {step / tr.kx:.0f} px a frame at {t0}, further than the search reaches from where it was "
                 f"last seen, so it may have been there a frame {'earlier' if out < 0 else 'later'} unseen"
             )
+        elif tr.fits[f0].rival is not None:
+            why = f"on {t0} " + self.rival_why(tr.fits[f0])
+            self.rival_told.add(f0)
         else:
             return
         self._edge_unresolved(side, min(f0, beyond), max(f0, beyond), why + f": where it {word} is not measured")
