@@ -225,7 +225,9 @@ def _find_once(video, W, H, N, r, rough, grow, tmp, cuts=(), fps=30.0):
         return "the pixels that hold together are scattered", None
     # an element that wipes in arrives a slice at a time: the pixels that leave with it and began holding on
     # the frames just before, touching it, are the slices before; the element is all of them, and it is first
-    # there where its first slice is
+    # there where its first slice is. A slice is EL_MIN_PX or more pixels that began holding on one frame: fewer
+    # are specks of the picture that happened to hold until it left (one pixel of the cells beside the main
+    # clip's red block, held from 3 frames before the block came, put its start there)
     f.first = a_
     reach = 0
     for fr in range(max(prv_cut, a_ - fade_n), a_ - 2):
@@ -235,14 +237,14 @@ def _find_once(video, W, H, N, r, rough, grow, tmp, cuts=(), fps=30.0):
         comps2 = components(list(grown.to_bytes(n, "big")), ow, oh)
         g2 = max(comps2, key=lambda c: sum(keep[q] for q in c))
         added = set(g2) - set(group)
-        if added:
-            for q in added:
+        alive = {fr: born[fr].to_bytes(n, "big") for fr in born if max(prv_cut, a_ - fade_n) <= fr < a_ - 2}
+        slices = {fr: [q for q in added if bb[q]] for fr, bb in alive.items()}
+        slices = {fr: qs for fr, qs in slices.items() if len(qs) >= EL_MIN_PX}
+        for qs in slices.values():
+            for q in qs:
                 keep[q] = 1
-            group = g2
-            alive = {fr: born[fr].to_bytes(n, "big") for fr in born if max(prv_cut, a_ - fade_n) <= fr < a_ - 2}
-            firsts = [fr for fr, bb in alive.items() if any(bb[q] for q in added)]
-            if firsts:
-                f.first = min(firsts)
+        if slices:
+            f.first = min(slices)
     f.eb = bytes(keep)
     f.E = int.from_bytes(f.eb, "big")
     f.ne = _pc(f.E)

@@ -617,6 +617,12 @@ def visible_at(scale):
     return min(VISIBLE_CAP, VISIBLE_NCC / min(1.0, max(1e-6, scale)))
 
 
+def shows(f):
+    """Whether a placed fit counts as the region there: as similar as its size needs, enough of it inside the area
+    searched, and strong enough for its pixels to steer the fit."""
+    return f.ncc >= visible_at(f.s) and f.inside >= INSIDE_MIN and f.gain >= GAIN_MIN
+
+
 class Tracker:
     def __init__(self, win, points, spread, size0, anchor):
         self.win, self.P, self.PH, self.size0, self.anchor = win, points, spread, size0, anchor
@@ -651,7 +657,11 @@ class Tracker:
     def best(self, i, starts, settled_at, wide):
         """The best placed fit of frame i from the starts (by its edge points' similarity), widening only while
         none settles: level 0 from each start, then from the coarsest level, then (when `wide`) the search over
-        sizes and places."""
+        sizes and places. The search looks for a region lost far from where it was: a place it finds is taken over
+        the starts' best when it places the edge points better and counts as the region there (shows), or the
+        starts' best does not either. Its places at small sizes match the picture behind by chance better than a
+        faint region's own place: on a fade's quarter-opacity frame over the tests' busy picture, 0.46 at scale
+        0.37, which does not count as there, against 0.32 at its place, which shows it at 0.58."""
         best = None
         enough = min(GOOD_NCC, settled_at)
         top = len(self.P) - 1
@@ -670,7 +680,7 @@ class Tracker:
                 pts = [pts[int(k * step)] for k in range(SEARCH_POINTS)]
             for st in search(self.win.levels[top][i], w, h, pts, top, starts[0][2:], starts[0][1], self.size0):
                 f = self.pyramid(i, st, top)
-                if f.fit > best.fit:
+                if f.fit > best.fit and (shows(f) or not shows(best)):
                     best = f
         return best
 
@@ -691,7 +701,7 @@ class Tracker:
                 if hist[-1] != home:
                     starts.append(home)
                 f = self.best(i, starts, prev_ncc - SETTLED_DROP, lost < LOST_SEARCH)
-                f.visible = f.ncc >= visible_at(f.s) and f.inside >= INSIDE_MIN and f.gain >= GAIN_MIN
+                f.visible = shows(f)
                 out[i] = f
                 if f.visible:
                     hist.append(f.state())

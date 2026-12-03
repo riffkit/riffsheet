@@ -1790,13 +1790,26 @@ class Layers(unittest.TestCase):
 
     def test_held_captions_line_up_in_place(self):
         # C6 to C7, another picture under the same captions and mark: the whole picture's blocks in place are the
-        # captions', and the scan says where they lie, every band on a caption line or on the mark; on blocks of 16 by
-        # 28 they fill too few rows to read the same framing (29ea55f, on 8 by 14, read the same framing: 21 blocks
-        # in 7 rows)
+        # captions', and the scan says where they lie, every band on a caption line or on the mark. The rows of blocks
+        # lying wholly on a caption line line up, and no row the lines and the mark do not reach. They reach 14 of the
+        # 28 rows, 8 of them only in part (a row holding a box's top or bottom edge over the picture), and how many of
+        # those line up depends on the encoder's rounding at those edges: 2 to 4 in the drawings tried (x264 with 1, 3
+        # and 12 threads, ffmpeg 8.0 to 9.1, macOS and Linux), so 8 to 10 rows, and at 10 (PLACE_ROWS) the rule reads
+        # the same framing, the limit drawn layers held over two pictures have (the agent leaves them out:
+        # test_left_out_the_captions_the_framing_is_the_picture_s). So the drawing does not settle the reading; it
+        # follows the rows. (29ea55f, on blocks of 8 by 14, read the same framing from 21 blocks in 7 of 14 rows.)
         rec = cut_at(self.ix, 225)["framing"]
-        self.assertIs(rec["same_framing"], False, rec)
-        self.assertGreaterEqual(rec["in_place"]["lined_up"], riffsheet_lib.framing.LINE_MIN, rec)
-        self.assertLess(rec["in_place"]["rows"], riffsheet_lib.framing.PLACE_ROWS, rec)
+        ip = rec["in_place"]
+        self.assertGreaterEqual(ip["lined_up"], riffsheet_lib.framing.LINE_MIN, rec)
+        n = riffsheet_lib.framing.PLACE_BLOCKS[1]
+        layers = [(y, y + 60) for y in LINES] + [(MARK[1], MARK[3])]
+        reach = {r for r in range(n) for y0, y1 in layers if r * H / n < y1 and (r + 1) * H / n > y0}
+        whole = {r for r in range(n) for y0, y1 in layers if y0 <= r * H / n and (r + 1) * H / n <= y1}
+        rows = {round(at[1] * n - 0.5) for at in ip["at"]}
+        self.assertEqual(len(rows), ip["rows"], rec)
+        self.assertLessEqual(whole, rows, rec)
+        self.assertLessEqual(rows, reach, rec)
+        self.assertIs(rec["same_framing"], ip["rows"] >= riffsheet_lib.framing.PLACE_ROWS, rec)
         for b in rec["in_place"]["bands"]:
             on = any(b[1] < (y + 60) / H + 0.01 and b[3] > y / H - 0.01 for y in LINES) or b[3] > MARK[1] / H
             self.assertTrue(on, (b, rec["in_place"]["bands"]))
