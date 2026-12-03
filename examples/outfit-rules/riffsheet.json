@@ -789,10 +789,10 @@
    ],
    "params": {
     "description": "The white-check-mark emoji: a green rounded square with a white check mark, centered on the chest just under the caption line; it is gone on the first frame of the next shot. Off read on frames: the track sheet shows it on 2.333 s (#56) and absent on 2.375 s (#57).",
-    "x_ratio": 0.42,
-    "y_ratio": 0.4814,
-    "width_ratio": 0.157,
-    "height_ratio": 0.077,
+    "x_ratio": 0.4069,
+    "y_ratio": 0.4602,
+    "width_ratio": 0.185,
+    "height_ratio": 0.104,
     "split": false,
     "enter_dx": -0.0009,
     "enter_dy": -0.0004,
@@ -1340,7 +1340,7 @@
     "what": "off",
     "side": "off",
     "read": 2.375,
-    "measured": 2.333,
+    "measured": 2.375,
     "edge": "check1 T1 off",
     "state": "agrees"
    },

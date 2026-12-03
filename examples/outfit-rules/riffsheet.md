@@ -57,7 +57,7 @@ Two layers of text, both white bold lowercase, centered: a small header "acuérd
 ## Graphics
 | Graphic | What | Box | On | Off | Times from |
 |---|---|---|---|---|---|
-| g1 | check mark emoji (first) | 0.420,0.481,0.577,0.558 | 1.708 s | 2.375 s | read on frames |
+| g1 | check mark emoji (first) | 0.407,0.460,0.592,0.564 | 1.708 s | 2.375 s | read on frames |
 | g2 | check mark emoji (second) | 0.408,0.461,0.590,0.562 | 5.292 s | 6.167 s | measured |
 | g3 | check mark emoji (third) | 0.411,0.459,0.586,0.561 | 7.083 s | 8.042 s | read on frames |
 
