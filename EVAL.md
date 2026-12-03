@@ -90,7 +90,7 @@ Where sound events fall, as the tool measures it in the two examples (times only
 
 On 0.1.0 and 0.2.0 the red-carpet row read 4 of 4 cuts, against about 0.9 by chance: the fade and the two flashes were counted as cuts. The outfit-rules row is unchanged.
 
-What the agents in those two runs were unsure of, and where the tool misled them, is in each example's README.
+The examples have since been made again, by runs of 0.4.0; each example's README says what its run shows.
 
 ## Measured on 0.3.2
 
@@ -146,20 +146,21 @@ From 2026-11-30 to 2026-12-03, ten short videos were each broken down by five co
 ### Method
 
 - **Videos.** Ten, of 8 to 45 seconds: eight in English, one in Chinese, one in Korean. Four of them were used while 0.4 was developed (c3, c5, c6, h3); the other six (c1, c2, c4, h1, h2, h4) played no part in it.
-- **Agents.** Opus alone, with no tool; Opus with release 0.3.2 and its full process; Sonnet alone; Opus and Sonnet with 0.4.0. On the four development videos also Opus with the 0.4.0 tool and no readings file: it used the tool's measurements and views and wrote its breakdown itself, with no readings file and no `build` that puts the tables in. One run of each on each video was scored. Opus and Sonnet with 0.4.0 ran each video twice, before and after its last change, to speech times under a steady sound, and the later run was scored, except for Sonnet on h3, whose earlier run was scored (on h3 that change alters no measured value); the arm with no readings file ran the build before that change.
+- **Agents.** Opus alone, with no tool; Opus with release 0.3.2 and its full process; Sonnet alone; Opus and Sonnet with 0.4.0. On the four development videos also Opus with the 0.4.0 tool and no readings file: it used the tool's measurements and views and wrote its breakdown itself, with no readings file and no `build` that puts the tables in. One run of each on each video was scored. 0.4.0's last two changes came in while these runs were made: first to speech times under a steady sound, then to how the tool says it cannot tell whether a sound stays up under the voice. Opus and Sonnet with 0.4.0 ran every video again after the first, and c1 and h2, the two videos whose measured values the second alters, again after the second; the latest run was scored. So on c1 and h2 the scored runs are the released 0.4.0's, and on the other eight they are of the build before its last change, whose measured values on those eight are the released build's (only a line of the scan's legend differs). One exception: for Sonnet on h3 the run before both changes was scored (on h3 neither alters a measured value). The arm with no readings file ran the build before both.
 - **Scoring.** Each video's breakdowns were given letters, in a different order for each video, and scored blind by three scorers: one for cuts, on-screen text and graphics, one for speech and sound, one for what is seen and the camera. Every breakdown of a video was scored against the same answer key, built from frame-by-frame and sample measurement: frame differences and full-resolution crops for cuts, captions and graphics, phase correlation on the background for the camera, 10 ms level envelopes and speech recognition on cut-out stretches for speech and sound. Each key fact got one verdict for each breakdown: correct (stated, within the key's tolerance), close (stated partly or less precisely), wrong (contradicted), vague (stated without what settles it) or missed (not stated). A statement that matched no fact was checked against the video: a true one became a new fact of the key, for every breakdown, and a false one counted as wrong in its category. The tolerances are set per key: for example a cut within one frame is correct and within 0.1 s close, a spoken line's start or end within 0.2 s correct and within 0.5 s close, a camera move within 0.3 s correct and within 0.6 s close.
 - **Measures.** Correct statements by category and in all, and the share of wrong statements among those made: wrong / (correct + close + wrong + vague).
 - **Minutes.** As each run reported them: most Opus runs timed themselves with the shell clock, most Sonnet runs estimated.
 
 ### What the tables show
 
-- With 0.4.0, Opus stated 866 of the 1,055 facts correctly, against 787 alone and 685 with 0.3.2, with a wrong share of 1.7%, against 2.8% alone and 2.2% with 0.3.2. On the six videos held out of development: 534 correct, against 478 alone and 463 with 0.3.2.
-- It stated at least as many facts correctly as Opus alone in every category, on the ten videos, on the six held out and on the four used in development. In cuts and in speech the two are equal (64 and 67 on the ten). Both ties are narrow: the one in speech rests on a statement that varied between runs, and the one in cuts follows a correction made to h4's key while these runs were scored (both under Limits).
-- Speech is equal because of 0.4.0's last change. Runs of the build before it, on 2026-12-02, stated 63 speech facts correctly against Opus alone's 67: on h4, where music stays up under the voice, the tool kept the speech recognizer's time for every word and marked it `~`, and the agent kept those times, so four of the six lines started or ended 0.2 to 0.4 s off, where Opus alone measured them itself. The change measures a word's edges under such a sound where the voice stands out of it on both sides of the edge (`references/TOOL.md`, section 1). Run again with it, Opus with 0.4.0 states five of h4's six lines correctly, their starts and ends within 0.2 s; the other, the fourth line, ends 0.26 s late, unmarked, where music right after the last word, across a picture cut, was taken as the voice's end. The change's numbers were chosen while scoring the speech edges of all ten videos, the held-out ones among them, so for it none is held out. Of the four speech facts gained, three are h4's; the fourth is on a video whose measurements the change did not alter, so it is run-to-run variation, and without it speech would stand at 66 against 67. On h2 the agent still keeps a phrase of one line the recognizer misheard.
+- With 0.4.0, Opus stated 856 of the 1,055 facts correctly, against 791 alone and 686 with 0.3.2, with a wrong share of 1.7%, against 2.8% alone and 2.2% with 0.3.2. On the six videos held out of development: 524 correct, against 482 alone and 464 with 0.3.2.
+- On the ten videos it stated at least as many facts correctly as Opus alone in every category, and on the four used in development too. In cuts and in speech the two are equal on the ten (64 and 67). On the six held out it stated one sound fact fewer (79 against 80). All three are narrow: the tie in speech and the held-out sound count rest on statements that varied between runs, and the tie in cuts follows a correction made to h4's key while these runs were scored (all under Limits).
+- Speech is equal because of the change to speech times under a steady sound. Runs of the build before it, on 2026-12-02, stated 63 speech facts correctly against Opus alone's 67: on h4, where music stays up under the voice, the tool kept the speech recognizer's time for every word and marked it `~`, and the agent kept those times, so four of the six lines started or ended 0.2 to 0.4 s off, where Opus alone measured them itself. The change measures a word's edges under such a sound where the voice stands out of it on both sides of the edge (`references/TOOL.md`, section 1). Run again with it, Opus with 0.4.0 states five of h4's six lines correctly, their starts and ends within 0.2 s; the other, the fourth line, ends 0.26 s late, unmarked, where music right after the last word, across a picture cut, was taken as the voice's end. The change's numbers were chosen while scoring the speech edges of all ten videos, the held-out ones among them, so for it none is held out. Of the four speech facts gained, three are h4's; the fourth is on c1, where the earlier run merged two spoken lines into one and the later ones did not, so it is run-to-run variation, and without it speech would stand at 66 against 67. On h2 the agent still keeps a phrase of one line the recognizer misheard.
+- The last change, to when the tool cannot tell whether a sound stays up under the voice, cost no speech fact. Scanned with the earlier runs' transcripts, 7 of c1's 20 line edges that were measured become the recognizer's (marked `~`), all within 0.13 s of the key, and Opus with 0.4.0's run of the released build states all of c1's speech facts correctly. Its held-out sound count went from 83 to 79 with the runs of c1 and h2, on the same sound measures as before: on c1 it gave the tool's level over all the quiet stretches together as the floor between phrases, where one of those stretches is the voice, and on h2 it wrote out the words under each shot and put four of them on the wrong side of a cut.
 - It stated more facts correctly than Opus alone on eight of the ten videos, as many on h4 (69), and fewer on h1 (72 against 79, most of the difference in what is seen).
-- With 0.4.0, Sonnet stated 553 facts correctly against 246 alone, with 48 wrong against 123 (a wrong share of 5.8% against 18.5%): more correct facts and fewer wrong ones on every video. Opus with 0.4.0 stated more facts correctly than Sonnet with 0.4.0 on every video.
+- With 0.4.0, Sonnet stated 553 facts correctly against 247 alone, with 51 wrong against 123 (a wrong share of 6.2% against 18.5%): more correct facts and fewer wrong ones on every video. Opus with 0.4.0 stated more facts correctly than Sonnet with 0.4.0 on every video.
 - On the four development videos, Opus with the 0.4.0 tool and no readings file did as well as with it (334 correct and 4 wrong, against 332 and 4): this test does not show the readings file and the tables `build` puts in changing what Opus gets right.
-- Median minutes per video: Opus alone 8, with 0.3.2 13.25, with 0.4.0 8.75; Sonnet alone 6, with 0.4.0 10.
+- Median minutes per video: Opus alone 8, with 0.3.2 13.25, with 0.4.0 8.75; Sonnet alone 6, with 0.4.0 8.5.
 
 ### Tables
 
@@ -170,11 +171,11 @@ Correct statements, by category:
 | arm | cuts | text | graphics | speech | sound | visual | camera | all |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | facts in the keys | 70 | 131 | 31 | 70 | 173 | 470 | 110 | 1055 |
-| Opus alone | 64 | 128 | 29 | 67 | 125 | 304 | 70 | 787 |
-| Opus with 0.3.2 | 60 | 87 | 22 | 24 | 41 | 372 | 79 | 685 |
-| Opus with 0.4.0 | 64 | 130 | 31 | 67 | 135 | 349 | 90 | 866 |
-| Sonnet alone | 31 | 7 | 6 | 36 | 43 | 98 | 25 | 246 |
-| Sonnet with 0.4.0 | 63 | 95 | 19 | 64 | 114 | 140 | 58 | 553 |
+| Opus alone | 64 | 128 | 29 | 67 | 125 | 308 | 70 | 791 |
+| Opus with 0.3.2 | 60 | 87 | 22 | 24 | 41 | 372 | 80 | 686 |
+| Opus with 0.4.0 | 64 | 130 | 31 | 67 | 131 | 345 | 88 | 856 |
+| Sonnet alone | 31 | 7 | 6 | 36 | 43 | 99 | 25 | 247 |
+| Sonnet with 0.4.0 | 63 | 93 | 21 | 63 | 115 | 143 | 55 | 553 |
 
 Wrong statements, by category (a wrong statement that matches no fact in the key is counted under its category too):
 
@@ -182,19 +183,19 @@ Wrong statements, by category (a wrong statement that matches no fact in the key
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Opus alone | 5 | 4 | 2 | 0 | 3 | 6 | 5 | 25 |
 | Opus with 0.3.2 | 4 | 3 | 0 | 0 | 7 | 1 | 5 | 20 |
-| Opus with 0.4.0 | 3 | 1 | 0 | 0 | 7 | 2 | 3 | 16 |
+| Opus with 0.4.0 | 3 | 0 | 0 | 0 | 7 | 2 | 4 | 16 |
 | Sonnet alone | 15 | 39 | 8 | 1 | 22 | 13 | 25 | 123 |
-| Sonnet with 0.4.0 | 4 | 12 | 2 | 2 | 8 | 7 | 13 | 48 |
+| Sonnet with 0.4.0 | 5 | 14 | 2 | 2 | 8 | 7 | 13 | 51 |
 
 All verdicts, and the share of wrong statements among those stated (correct, close, wrong and vague):
 
 | arm | correct | close | wrong | vague | missed | wrong share |
 |---|---:|---:|---:|---:|---:|---:|
-| Opus alone | 787 | 81 | 25 | 14 | 158 | 25 of 907, 2.8% |
-| Opus with 0.3.2 | 685 | 124 | 20 | 63 | 164 | 20 of 892, 2.2% |
-| Opus with 0.4.0 | 866 | 81 | 16 | 5 | 90 | 16 of 968, 1.7% |
-| Sonnet alone | 246 | 181 | 123 | 115 | 395 | 123 of 665, 18.5% |
-| Sonnet with 0.4.0 | 553 | 185 | 48 | 35 | 242 | 48 of 821, 5.8% |
+| Opus alone | 791 | 76 | 25 | 17 | 156 | 25 of 909, 2.8% |
+| Opus with 0.3.2 | 686 | 123 | 20 | 63 | 164 | 20 of 892, 2.2% |
+| Opus with 0.4.0 | 856 | 91 | 16 | 5 | 89 | 16 of 968, 1.7% |
+| Sonnet alone | 247 | 179 | 123 | 117 | 394 | 123 of 666, 18.5% |
+| Sonnet with 0.4.0 | 553 | 192 | 51 | 33 | 235 | 51 of 829, 6.2% |
 
 #### Four used in development (c3, c5, c6, h3)
 
@@ -239,11 +240,11 @@ Correct statements, by category:
 | arm | cuts | text | graphics | speech | sound | visual | camera | all |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | facts in the keys | 51 | 87 | 16 | 38 | 109 | 263 | 79 | 643 |
-| Opus alone | 46 | 85 | 15 | 36 | 80 | 172 | 44 | 478 |
-| Opus with 0.3.2 | 45 | 82 | 13 | 20 | 28 | 217 | 58 | 463 |
-| Opus with 0.4.0 | 46 | 86 | 16 | 36 | 83 | 203 | 64 | 534 |
-| Sonnet alone | 29 | 6 | 6 | 24 | 29 | 52 | 18 | 164 |
-| Sonnet with 0.4.0 | 45 | 75 | 11 | 35 | 73 | 78 | 41 | 358 |
+| Opus alone | 46 | 85 | 15 | 36 | 80 | 176 | 44 | 482 |
+| Opus with 0.3.2 | 45 | 82 | 13 | 20 | 28 | 217 | 59 | 464 |
+| Opus with 0.4.0 | 46 | 86 | 16 | 36 | 79 | 199 | 62 | 524 |
+| Sonnet alone | 29 | 6 | 6 | 24 | 29 | 53 | 18 | 165 |
+| Sonnet with 0.4.0 | 45 | 73 | 13 | 34 | 74 | 81 | 38 | 358 |
 
 Wrong statements, by category (a wrong statement that matches no fact in the key is counted under its category too):
 
@@ -251,19 +252,19 @@ Wrong statements, by category (a wrong statement that matches no fact in the key
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Opus alone | 4 | 4 | 1 | 0 | 1 | 3 | 2 | 15 |
 | Opus with 0.3.2 | 4 | 2 | 0 | 0 | 2 | 1 | 2 | 11 |
-| Opus with 0.4.0 | 3 | 1 | 0 | 0 | 6 | 1 | 1 | 12 |
+| Opus with 0.4.0 | 3 | 0 | 0 | 0 | 6 | 1 | 2 | 12 |
 | Sonnet alone | 10 | 24 | 1 | 1 | 13 | 8 | 10 | 67 |
-| Sonnet with 0.4.0 | 4 | 4 | 0 | 0 | 4 | 3 | 10 | 25 |
+| Sonnet with 0.4.0 | 5 | 6 | 0 | 0 | 4 | 3 | 10 | 28 |
 
 All verdicts, and the share of wrong statements among those stated (correct, close, wrong and vague):
 
 | arm | correct | close | wrong | vague | missed | wrong share |
 |---|---:|---:|---:|---:|---:|---:|
-| Opus alone | 478 | 57 | 15 | 12 | 86 | 15 of 562, 2.7% |
-| Opus with 0.3.2 | 463 | 76 | 11 | 9 | 84 | 11 of 559, 2.0% |
-| Opus with 0.4.0 | 534 | 52 | 12 | 2 | 45 | 12 of 600, 2.0% |
-| Sonnet alone | 164 | 122 | 67 | 75 | 216 | 67 of 428, 15.7% |
-| Sonnet with 0.4.0 | 358 | 116 | 25 | 23 | 128 | 25 of 522, 4.8% |
+| Opus alone | 482 | 52 | 15 | 15 | 84 | 15 of 564, 2.7% |
+| Opus with 0.3.2 | 464 | 75 | 11 | 9 | 84 | 11 of 559, 2.0% |
+| Opus with 0.4.0 | 524 | 62 | 12 | 2 | 44 | 12 of 600, 2.0% |
+| Sonnet alone | 165 | 120 | 67 | 77 | 215 | 67 of 429, 15.6% |
+| Sonnet with 0.4.0 | 358 | 123 | 28 | 21 | 121 | 28 of 530, 5.3% |
 
 #### Each video: correct and wrong statements
 
@@ -273,11 +274,11 @@ All verdicts, and the share of wrong statements among those stated (correct, clo
 | c5 (development) | 74 | 60 / 0 | 52 / 2 | 66 / 0 | 24 / 7 | 45 / 0 | 69 / 0 |
 | c6 (development) | 91 | 65 / 3 | 49 / 0 | 71 / 1 | 33 / 6 | 43 / 3 | 74 / 1 |
 | h3 (development) | 129 | 88 / 4 | 72 / 3 | 98 / 1 | 12 / 15 | 63 / 3 | 97 / 1 |
-| c1 (held out) | 120 | 86 / 4 | 103 / 1 | 116 / 1 | 28 / 7 | 76 / 3 | not run |
+| c1 (held out) | 120 | 90 / 4 | 104 / 1 | 110 / 1 | 28 / 7 | 83 / 6 | not run |
 | c2 (held out) | 114 | 86 / 2 | 88 / 0 | 99 / 1 | 28 / 19 | 70 / 4 | not run |
 | c4 (held out) | 115 | 83 / 4 | 82 / 7 | 91 / 5 | 37 / 13 | 56 / 10 | not run |
 | h1 (held out) | 105 | 79 / 1 | 66 / 2 | 72 / 3 | 16 / 15 | 43 / 2 | not run |
-| h2 (held out) | 106 | 75 / 1 | 70 / 1 | 87 / 0 | 23 / 5 | 63 / 0 | not run |
+| h2 (held out) | 106 | 75 / 1 | 70 / 1 | 83 / 0 | 24 / 5 | 56 / 0 | not run |
 | h4 (held out) | 83 | 69 / 3 | 54 / 0 | 69 / 2 | 32 / 8 | 50 / 6 | not run |
 
 #### Minutes per run
@@ -288,18 +289,18 @@ All verdicts, and the share of wrong statements among those stated (correct, clo
 | c5 | 8 | 12.5 | 7 | 6 | 12 | 7 |
 | c6 | 5 | 9 | 7.5 | 4 | 8 | 10 |
 | h3 | 9 | 15 | 8 | 5 | 3 | 10 |
-| c1 | 8 | 14 | 10 | 6 | 7 | not run |
+| c1 | 8 | 14 | 11 | 6 | 9 | not run |
 | c2 | 10 | 11 | 10 | 6 | 12 | not run |
 | c4 | 8.5 | 14.5 | 9.5 | 8 | 12 | not run |
 | h1 | 7 | 11 | 8 | 6 | 6 | not run |
-| h2 | 8 | 11.5 | 7 | 6 | 12 | not run |
+| h2 | 8 | 11.5 | 7.5 | 6 | 8 | not run |
 | h4 | 7 | 14 | 10.5 | 6 | 12 | not run |
-| median (range) | 8 (5-11) | 13.25 (9-15) | 8.75 (7-13.4) | 6 (4-8) | 10 (3-12) | 10 (7-15) |
+| median (range) | 8 (5-11) | 13.25 (9-15) | 8.75 (7-13.4) | 6 (4-8) | 8.5 (3-12) | 10 (7-15) |
 
 ### Limits of this test
 
-- One scored run of each agent on each video. Results vary from run to run: during 0.4's development, two runs of one agent on four videos differed by 4 correct statements (247 and 243, in the section above). On c1, whose measurements 0.4.0's last change left as they were, Sonnet with 0.4.0 run before and after it differed by 19, but 15 of them are in what is seen and the camera, which were scored over from the start in between (next point); on c2, where the key and the unchanged breakdowns' counts stayed as they were, its two runs differed by 9. The tie in speech between Opus with 0.4.0 and Opus alone rests on one statement that varied between runs.
-- Scoring again moves some counts. The reruns were scored together with every other breakdown. Some keys changed on the way: facts corrected on frames, facts added from statements found true, and one dropped that no breakdown states any more; and c1's what is seen and camera were scored over from the start, under a stated rule for camera statements. Of the 245 category counts of the 35 breakdowns that had not changed, 12 moved, seven of them by one, and no unchanged breakdown's count on a video moved by more than 4; the largest moves were on c1, where Opus alone's visual count went from 16 to 8 and its camera count from 1 to 10 (85 to 86 correct on c1 in all). One corrected fact, where the map fades in on h4 (the earlier key had it settled by 3.567 s; on frames it grows into focus until 3.833 s), took a correct cut from Opus alone, which had 65 cuts correct against the earlier key: the tie in cuts follows that correction.
+- One scored run of each agent on each video. Results vary from run to run: during 0.4's development, two runs of one agent on four videos differed by 4 correct statements (247 and 243, in the section above). On c1, whose measurements the change to speech times under a steady sound left as they were, Sonnet with 0.4.0 run before and after it differed by 19, but 15 of them are in what is seen and the camera, which were scored over from the start in between (next point); on c2, where the key and the unchanged breakdowns' counts stayed as they were, its two runs differed by 9. On h2, whose word times and sound measures the last change left as they were, the runs before and after it differed by 4 (Opus) and 7 (Sonnet). The tie in speech between Opus with 0.4.0 and Opus alone, and the one sound fact it falls short on the six held out (its three scored runs there stated 80, 83 and 79, against Opus alone's 80), rest on statements that varied between runs.
+- Scoring again moves some counts. The reruns were scored together with every other breakdown of their videos. Some keys changed on the way: facts corrected on frames, facts added from statements found true, one dropped that no breakdown states any more, and some reworded; and c1's what is seen and camera were scored over from the start, under a stated rule for camera statements. Of the 245 category counts of the 35 breakdowns that had not changed by the second scoring, 12 moved, seven of them by one, and no unchanged breakdown's count on a video moved by more than 4; c1 and h2, scored a third time with the runs of the released build, moved in 4 of the 42 category counts of their six unchanged breakdowns. The largest moves were on c1, where Opus alone's visual count went from 16 to 8 and then to 12 (85, 86 and 90 correct on c1 in all), and its camera count from 1 to 10. One corrected fact, where the map fades in on h4 (the earlier key had it settled by 3.567 s; on frames it grows into focus until 3.833 s), took a correct cut from Opus alone, which had 65 cuts correct against the earlier key: the tie in cuts follows that correction.
 - The scorers, and the makers of the keys, are Claude models: the same family as the agents scored, so they can share their blind spots, and an error that both the key and the scorer miss is not counted.
 - The keys are built from frame and sample measurement. Where a measurement does not settle a point, the key leaves it out. Scorers changed some key facts after checking contested points on frames, and scored every breakdown of the video against the changed key.
 - Facts are not weighted: a cut time, a caption word, a color and a camera move count one each. What is seen has 470 of the 1,055 facts.

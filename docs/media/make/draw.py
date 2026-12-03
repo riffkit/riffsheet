@@ -15,9 +15,12 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 sys.path.insert(0, os.path.join(ROOT, "skills", "riffsheet", "scripts"))
 from riffsheet_lib.audio import RISES, onsets  # noqa: E402  (the peaks and rises the summaries count)
+from riffsheet_lib.voice import word_mark  # noqa: E402  ('~' at a word edge the recognizer's time is kept for)
 
 # A beat as the agent's account heads it: "**1. The excuse (0.000-2.750 s).**" or "1. **Hook, 0.000–0.80 s.**"
 BEAT = re.compile(r"^(?:\*\*)?(\d+)\.\s+(?:\*\*)?(.+?)(?:,\s*|\s*\()(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?) s\b")
+# or with its times first, in a list: "- 0.000–2.375 s, the rule and the first answer. …"
+BEAT_TIMES_FIRST = re.compile(r"^- (?:\*\*)?(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?) s,\s*(.+?)\.(?:\*\*)?(?:\s|$)")
 
 FONT = "/System/Library/Fonts/HelveticaNeue.ttc"  # part of macOS; its faces, by number:
 REGULAR, BOLD, ITALIC, MEDIUM = 0, 1, 2, 10
@@ -90,6 +93,9 @@ class Example:
             beat = BEAT.match(line)
             if beat:
                 self.beats.append((float(beat.group(3)), float(beat.group(4)), beat.group(2).upper()))
+            beat = BEAT_TIMES_FIRST.match(line)
+            if beat:
+                self.beats.append((float(beat.group(1)), float(beat.group(2)), beat.group(3).upper()))
         if not self.beats:
             raise SystemExit(f"{self.name}: no beat with its times under the account's Beats and why it holds")
         keep = section(self.account, "## What your version has to keep")
@@ -261,15 +267,17 @@ def timeline(
     p.mark(x(t), playhead, bottom + 4, RED, wide=3)
 
 
-def heading(p, ex, facts, given="read by the agent from the pictures it laid out"):
-    """The name, the example's facts, and the key: teal for what the tool measured, black for what the agent gave
-    (`given` says where the black came from)."""
+def heading(p, ex, facts, note=None):
+    """The name, the example's facts, and the key: teal for what the tool measured, black for what the agent gave,
+    and a `note` after them."""
     end = p.text(440, 59, "riffsheet", 29.5, INK, BOLD)
     p.text(end + 16, 59, " · ".join([f"{ex.name} example", *facts]), 17.8, GRAY)
     p.box(440, 82, 450, 92, TEAL)
     p.text(456, 92, "measured by the tool", 17, TEAL)
     p.box(646, 82, 656, 92, INK)
-    p.text(662, 92, given, 17, INK)
+    end = p.text(662, 92, "read by the agent from the pictures it laid out", 17, INK)
+    if note:
+        p.text(end + 24, 92, note, 17, GRAY)
 
 
 def change_lanes(ex, shots, flashes):
@@ -286,12 +294,12 @@ def change_lanes(ex, shots, flashes):
 RED_CARPET = [
     (
         0.0,
-        "A young woman sits on a fire escape at dusk in an oversized gray sweatshirt, a phone tucked between "
+        "A young woman sits on a fire escape at dusk in an oversized gray sweatshirt, a phone pinned between "
         "her ear and her shoulder.",
     ),
     (
-        2.75,
-        "She looks into the lens and kicks a sneaker up at it until the sole fills the frame and the picture "
+        2.833,
+        "Her knee comes up, she looks into the lens, and the sole of her sneaker comes at it until the picture "
         "washes white.",
     ),
     (
@@ -301,25 +309,20 @@ RED_CARPET = [
     ),
     (
         6.375,
-        "A red carpet in a hotel entrance with chandeliers: she sits in the open door of a black car, rises and "
-        "walks toward the camera.",
+        "A red carpet in a hotel entrance with chandeliers: she steps out of a black car and walks toward the camera.",
     ),
-    (
-        7.292,
-        "The whole picture flashes lighter for one frame as bursts like press camera flashes pop beside the car.",
-    ),
+    (7.292, "The whole picture flashes lighter for one frame as starburst camera flashes go off behind the car."),
     (7.792, "A second flash, two frames long, as she walks down the carpet in an ivory coat over the satin gown."),
-    (8.083, "Pale pink petals drift in from the top and fill the frame as she walks toward the lens."),
+    (8.292, "Pale pink petals fall from the top and fill the frame as she walks toward the lens."),
 ]
 # For each of red-carpet's beats, one of the tests the agent's account lists for a remake, word for word
 RED_CARPET_KEEP = [
-    'Does the sound or the caption claim "busy" while the picture shows idleness, so the opening is a visible '
-    "contradiction?",
-    "Does the person look into the lens just before the transition (within about 0.5 s)?",
-    "Does the music's drop land within about 0.1 s of the new look's first frame, after a quieter stretch of "
-    "about 0.9 s?",
-    "Does the last shot escalate with event cues timed near the beat (flashes, falling things) rather than with "
-    "more cuts?",
+    "Does the first frame show the subject dressed down in an ordinary place, on the phone or otherwise turning "
+    "plans down?",
+    "Does the subject look into the lens just before the transition (here at 3.000 s)?",
+    "Is there a lull of about one second in the sound right before the reveal, and does the drop land within "
+    "about 0.1 s of the reveal's first frame?",
+    "Do the escalation events (flashes, falling particles) land on beats?",
 ]
 
 
@@ -410,20 +413,23 @@ def social(ex, t, frame):
     return p.finish()
 
 
-# outfit-rules' agent gave its spoken lines' starts and ends from the edges of the tool's quiet stretches, not read on
-# frames (the account says so, in OUTFIT_RULES_SAYS): the key says where those black times came from
-OUTFIT_RULES_SAYS = "Line start and end times are the edges of the tool's quiet stretches"
-OUTFIT_RULES_GIVEN = "given by the agent; line times from the tool's quiet stretches"
+def spoken_times(line):
+    """A spoken line's start and end, each with '~' where the tool kept the recognizer's time, as riffsheet.md
+    marks it. A time the agent gave has no such mark."""
+    a, b = line["time_range"]
+    words = line.get("_words")
+    if line["_src"].get("time_range") != "measured" or not words:
+        return f"{a:.2f}–{b:.2f}"
+    return f"{word_mark(words[0], 'start')}{a:.2f}–{word_mark(words[-1], 'end')}{b:.2f}"
 
 
 def outfit_rules(ex, t, frame):
     """outfit-rules at t: each spoken line with its caption and the sound the caption comes on with."""
-    if OUTFIT_RULES_SAYS not in ex.account:
-        raise SystemExit(f"{ex.name}: its account no longer says where its line times came from; check the key")
     p = Picture(1280, 720)
     p.frame(frame, 40, 40, 360, 640)
     facts = [fact for fact in ex.facts if fact != "one picture at a time"]  # nor for that one here
-    heading(p, ex, facts, OUTFIT_RULES_GIVEN)
+    marked = any("~" in spoken_times(line) for line in ex.lines)
+    heading(p, ex, facts, "~ the recognizer's time" if marked else None)
     header, labels = ex.captions[0], ex.captions[1:]
     lanes = [
         ("cuts", 127, [(118, 137, [(*c["span"], TEAL) for c in ex.changes])]),
@@ -454,13 +460,13 @@ def outfit_rules(ex, t, frame):
     )
 
     p.text(440, 344, "SPOKEN LINES AND THEIR CAPTIONS", 13.5, GRAY, BOLD)
-    captions = {c["params"]["voice_anchor"]: c for c in ex.captions}
+    captions = {c["params"].get("voice_anchor"): c for c in ex.captions}  # the header is no line's
     for k, line in enumerate(ex.lines):
         y = 373 + 58 * k
         a, b = line["time_range"]
         if a <= t < b:
             p.box(426, y - 17, 430, y + 26, RED)
-        p.text(440, y, f"said {a:.2f}–{b:.2f} s", 19, said_by(line, "time_range"))
+        p.text(440, y, f"said {spoken_times(line)} s", 19, said_by(line, "time_range"))
         p.text(630, y, f"“{line['text']}”", 20, said_by(line, "text"), ITALIC)
         caption = captions[line["id"]]
         on, off = caption["time_range"]
