@@ -1828,7 +1828,7 @@ class Layers(unittest.TestCase):
     def test_two_held_bands_are_no_framing(self):
         # a run that leaves out the middle of C6 and C7 (as an agent leaves out a person) and the top left corner, but
         # not the first caption line's right part above them nor the corner mark below, held over both: they line up in
-        # place, 13 blocks in 4 rows, and read another picture however little is left in (7df6d2c asked for rows in
+        # place, 14 blocks in 4 rows, and read another picture however little is left in (7df6d2c asked for rows in
         # proportion to what was left in, here 3, and read the same framing)
         rec, out = self.band_run()
         (ch,) = rec["changes"]
