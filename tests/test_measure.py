@@ -298,7 +298,7 @@ class CaptionsAndFrames(unittest.TestCase):
         # the last shot ends where the video does: 4 s and one frame as drawn, which ffmpeg 7 stores as 120
         # frames (4.000) and 8 and 9 as 121 (4.033)
         end = ix["facts"]["duration_video_s"]
-        self.assertAlmostEqual(end, 4.017, delta=0.017)
+        self.assertIn(end, (4.0, 4.033))
         self.assertEqual(
             [(sh["start"], sh["end"], sh.get("in_by")) for sh in ix["shots"]],
             [(0.0, 2.0, None), (2.0, 3.0, "cut"), (3.0, end, "fade")],
