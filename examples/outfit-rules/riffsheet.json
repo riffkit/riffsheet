@@ -14,7 +14,7 @@
     "speaker": "the woman trying on the four outfits",
     "_src": {
      "time_range": "measured",
-     "text": "measured"
+     "text": "seen"
     },
     "_pace": {
      "unit": "words",
@@ -86,8 +86,8 @@
     "mode": "on_camera_dialogue",
     "speaker": "the woman trying on the four outfits",
     "_src": {
-     "time_range": "measured",
-     "text": "measured"
+     "time_range": "recognizer",
+     "text": "seen"
     },
     "_pace": {
      "unit": "words",
@@ -212,7 +212,7 @@
     "speaker": "the woman trying on the four outfits",
     "_src": {
      "time_range": "measured",
-     "text": "measured"
+     "text": "seen"
     },
     "_pace": {
      "unit": "words",

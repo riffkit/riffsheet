@@ -107,11 +107,10 @@ class Example:
 
 
 def said_by(item, key):
-    """TEAL where the tool measured an item's value, INK where the agent gave it: its time read on frames, or a
-    spoken line's words where it fixed the transcript's spelling."""
-    if key == "text" and any(note.startswith("transcript '") for note in item.get("_notes", [])):
-        return INK
-    return TEAL if item["_src"].get(key) == "measured" else INK
+    """TEAL where the tool gave an item's value (measured, or a spoken line's time kept from the speech recognizer,
+    which carries a '~'), INK where the agent gave it: its time read on frames, or a spoken line's words where it fixed
+    the transcript's spelling."""
+    return TEAL if item["_src"].get(key) in ("measured", "recognizer") else INK
 
 
 def rise(events):
@@ -418,7 +417,7 @@ def spoken_times(line):
     marks it. A time the agent gave has no such mark."""
     a, b = line["time_range"]
     words = line.get("_words")
-    if line["_src"].get("time_range") != "measured" or not words:
+    if line["_src"].get("time_range") == "seen" or not words:
         return f"{a:.2f}–{b:.2f}"
     return f"{word_mark(words[0], 'start')}{a:.2f}–{word_mark(words[-1], 'end')}{b:.2f}"
 

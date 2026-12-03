@@ -18,8 +18,9 @@ _STRS = {"type": "array", "items": {"type": "string"}}
 _SRC = {
     "type": "object",
     "description": "where a value came from: measured by the tool, seen (read by the agent on frames), inferred "
-    "(taken from a measured caption of the same region), default, or not_measured",
-    "additionalProperties": {"enum": ["measured", "seen", "inferred", "default", "not_measured"]},
+    "(taken from a measured caption of the same region), recognizer (a spoken line's times, where its start, its end "
+    "or both are the speech recognizer's), default, or not_measured",
+    "additionalProperties": {"enum": ["measured", "seen", "inferred", "recognizer", "default", "not_measured"]},
 }
 _NOTES = {"type": "array", "description": "free notes: corrections, why a value is missing"}
 # a caption's or graphic's entrance, measured by the `track` run its readings name (`motion`): all six or none
@@ -130,10 +131,16 @@ ANALYSIS_SCHEMA = {
                 "id": {"type": "string", "pattern": "^vs[0-9]+$"},
                 "time_range": {
                     **_PAIR,
-                    "description": "measured on the voice (its first word's start, its last word's end), or read by "
-                    "the agent (_src.time_range seen, checked under _local.checks)",
+                    "description": "its first word's start and its last word's end: measured on the voice "
+                    "(_src.time_range measured), the speech recognizer's where the sound did not settle one of them or "
+                    "both (recognizer; _words[].by says which), or read by the agent (seen, checked under "
+                    "_local.checks)",
                 },
-                "text": {"type": "string", "description": "the transcript's words, with the agent's spelling fixes"},
+                "text": {
+                    "type": "string",
+                    "description": "the transcript's words (_src.text measured), or with the agent's spelling fixes "
+                    "read off a caption (seen; _notes lists each)",
+                },
                 "mode": {
                     "description": "on_camera_dialogue, voiceover or no_dialogue, as the agent judged it; null: not "
                     "given",

@@ -418,9 +418,17 @@ def changes_at(idx, times):
     return ", ".join(f"{word.get(c, 'cut')} {fmt_t(c)} s" for c in times)
 
 
+def line_times_source(ws):
+    """Where a line's times came from: `measured` when its first word's start and its last word's end were both
+    measured on the voice, `recognizer` when either is the speech recognizer's time (marked '~' wherever it is
+    printed; `_words[].by` says which)."""
+    return "recognizer" if word_mark(ws[0], "start") or word_mark(ws[-1], "end") else "measured"
+
+
 def build_lines(b):
     """Spoken lines: the agent's word ranges with speaker, mode and spelling fixes, their times measured on the voice
-    (or read on frames, checked against the voice's edges), and the pace."""
+    where the sound settles them and the recognizer's where it does not (or read on frames, checked against the
+    voice's edges), and the pace."""
     words, given = b.words, b.R.get("lines")
     explicit = given is not None
     if given is None:
@@ -457,7 +465,7 @@ def build_lines(b):
             used[i] = f"vs{k}"
         ws = words[a_ : b_ + 1]
         text = join_words([w["word"] for w in ws])
-        src, notes = {"time_range": "measured", "text": "measured"}, []
+        src, notes = {"time_range": line_times_source(ws), "text": "measured"}, []
         fix = ln.get("fix") or {}
         if not isinstance(fix, dict):
             b.errors.append(f'{what}.fix: give {{"as the transcript has it": "as the caption writes it"}}')
@@ -467,6 +475,7 @@ def build_lines(b):
                 b.errors.append(f"vs{k}: fix '{old}' is not in the line's transcript text '{text}'")
                 continue
             text = text.replace(old, new, 1)
+            src["text"] = "seen"  # the agent's spelling, read off a caption
             notes.append(f"transcript '{old}' -> '{new}' (as a caption writes it)")
         mode = ln.get("mode")
         if mode is not None and mode not in SPEAKING_MODES:

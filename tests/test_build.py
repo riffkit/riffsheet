@@ -48,6 +48,10 @@ class Build(MainClipCase):
         self.assertIn("| S3 | 4.000–6.000 s | cut; another picture |", md)
         self.assertIn("| vs1 | ~00:02.30–~00:03.40 | a narrator | voiceover |", md)
         self.assertIn("- vs1: hello ~2.30 · world ~3.00", md)
+        # the voice is not measured (the drawn tone holds nothing above 4 kHz): the line's times are the recognizer's,
+        # and riffsheet.json says so as riffsheet.md does
+        line = doc(out)["audio"]["voice_segments"][0]
+        self.assertEqual(line["_src"], {"time_range": "recognizer", "text": "measured"})
         self.assertIn("| caption_vs1 | “HELLO” | 2.300 s | 3.000 s | measured (T", md)
         self.assertIn("| caption_vs1 | “WORLD” | 3.000 s | 3.700 s | measured (T", md)
         self.assertRegex(
@@ -207,7 +211,8 @@ class Build(MainClipCase):
         r, out = self.build("caption words fixed", edit=fixed)
         ok(self, r)
         self.assertNotIn("shows “WORD”", r.stdout)
-        self.assertEqual(doc(out)["audio"]["voice_segments"][0]["text"], "hello word")
+        line = doc(out)["audio"]["voice_segments"][0]
+        self.assertEqual((line["text"], line["_src"]["text"]), ("hello word", "seen"))  # as the caption has them
 
     def test_a_withdrawn_shot_change_leaves_the_shot_table(self):
         def edit(R):

@@ -148,6 +148,27 @@ class Lines(Case):
         self.assertEqual(words, ["- vs1: one 1.00", "- vs2: two ~1.30 · three ~2.00"])
         self.assertEqual(build.word_mark(ws[0], "start") + build.word_mark({"word": "x"}, "end"), "~")  # not measured
 
+    def test_where_a_lines_times_and_words_came_from(self):
+        # a line's times are `measured` only when its first word's start and its last word's end were both measured on
+        # the voice (edges inside it do not count); `recognizer` when either keeps the recognizer's time, or the voice
+        # was not measured at all: the same edges riffsheet.md marks '~'. Its words are the agent's (`seen`) once it
+        # fixes their spelling from a caption.
+        ws = [word("one", 1.0, 1.3, by=("sound", "joined")), word("two", 1.3, 1.7, by=("joined", "sound")),
+              word("three", 2.0, 2.3, by=("sound", "bed")), word("four", 2.6, 2.9, by=("runs_on", "sound")),
+              {"word": "five", "start": 3.2, "end": 3.5, "seg": 0}]  # fmt: skip
+        R = {"lines": [{"words": "0-1"}, {"words": "2-2", "fix": {"three": "tree"}},
+                       {"words": "3-3"}, {"words": "4-4"}]}  # fmt: skip
+        b = self.make(R, words=ws)
+        build.build_lines(b)
+        self.assertEqual(b.errors, [])
+        self.assertEqual(
+            [(v["_src"]["time_range"], v["_src"]["text"], v["text"]) for v in b.vsegs],
+            [("measured", "measured", "one two"), ("recognizer", "seen", "tree"),
+             ("recognizer", "measured", "four"), ("recognizer", "measured", "five")],
+        )  # fmt: skip
+        rows = [r.split(" | ")[1] for r in report.lines_table(b.vsegs) if r.startswith("| vs")]
+        self.assertEqual(rows, ["00:01.00–00:01.70", "00:02.00–~00:02.30", "~00:02.60–00:02.90", "~00:03.20–~00:03.50"])
+
     def test_what_a_line_lacks_is_left_to_do(self):
         ws = [word("a", 0.0, 0.2), word("b", 0.3, 0.5), word("c", 0.6, 0.8)]
         b = self.make({"lines": [{"words": "0-0", "mode": "voiceover"}, {"words": "1-1", "speaker": "her"}]}, words=ws)
