@@ -413,12 +413,15 @@ def make_clips():
     # construction. beats, 6 s: cuts at 1.0, 2.0 and 4.5; bursts at 1.0 (on the first cut), 2.5 (half
     # a second after the second) and 3.3 (no cut near it); nothing within 1 s of the cut at 4.5.
     # train, 4 s: a burst every 0.5 s from 0.5; cuts at 1.0 and 2.0 (on bursts) and 2.8 (0.1 s after the
-    # burst from 2.5 ends, 0.2 s before the next).
+    # burst from 2.5 ends, 0.2 s before the next). The sound is 16-bit PCM, so the clip holds the bursts and digital
+    # silence alone on every machine: AAC leaves a faint smear after each stop whose level differs from one encoder
+    # build to another, and where it holds the whole track up to the click the stop rings with above 4 kHz, that click
+    # is a rise (the burst ending at 2.2 s, with ffmpeg 8.0.1's encoder on Linux; not with 8.1's on macOS)
     for name, parts, bursts in (
         ("beats", (1.0, 1.0, 2.5, 1.5), (1.0, 2.5, 3.3)),
         ("train", (1.0, 1.0, 0.8, 1.2), tuple(0.5 * k for k in range(1, 8))),
     ):
-        path = os.path.join(WORK, name + " clip.mp4")
+        path = os.path.join(WORK, name + " clip.mov")
         a, b, c, d = parts
         on = "+".join(f"between(t,{x:g},{x + 0.2:g})" for x in bursts)
         ff(
@@ -453,7 +456,7 @@ def make_clips():
             "-crf",
             "18",
             "-c:a",
-            "aac",
+            "pcm_s16le",
             path,
         )
         CLIPS[name] = path

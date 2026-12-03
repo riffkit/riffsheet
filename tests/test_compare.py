@@ -52,7 +52,7 @@ CAPTION_BOX = "0.05,0.75,0.95,0.88"
 
 def draw(name, spec):
     """Draw one clip from a spec above; returns its path."""
-    path = os.path.join(clips.WORK, f"compare {name}.mp4")
+    path = os.path.join(clips.WORK, f"compare {name}.mov")
     total = sum(n for _, n in spec["parts"])
     args, chain = [], []
     for k, (src, n) in enumerate(spec["parts"]):
@@ -65,8 +65,11 @@ def draw(name, spec):
     over.append(f"drawbox=x=40:y=100:w=80:h=60:color=red:t=fill:enable='between(n,{a},{b})'")
     parts = "".join(f"[p{k}]" for k in range(len(spec["parts"])))
     graph = ";".join(chain) + f";{parts}concat=n={len(spec['parts'])}:v=1:a=0," + ",".join(over) + ",format=yuv420p[v]"
+    # the sound as 16-bit PCM: AAC's faint smear after a burst's stop, which differs from one encoder build to another,
+    # can make the click the stop rings with a rise (tests/clips.py, beats and train), and one at 4.2 s would land on
+    # the moved clip's cut at 4.167 s
     clips.ff(*args, "-filter_complex", graph, "-map", "[v]", "-map", f"{len(spec['parts'])}:a", "-c:v", "libx264",
-             "-crf", "18", "-c:a", "aac", path)  # fmt: skip
+             "-crf", "18", "-c:a", "pcm_s16le", path)  # fmt: skip
     return path
 
 

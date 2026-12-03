@@ -9,6 +9,7 @@ speech synthesizer is on the machine, a voice with known pauses, alone and over 
 assert that the numbers keep these apart by wide margins, and the times to the 10 ms the levels are read on.
 """
 
+import array
 import json
 import math
 import os
@@ -192,8 +193,20 @@ def synthesizer():
     return None
 
 
+VOICE_DB = -24  # each phrase's median 10 ms level once drawn: every synthesizer's voice at one level, which the beds
+# are set against
+VOICE_RANGE_DB = 40  # a phrase's median is taken over its 10 ms within this of its loudest (not a silent pad or a
+# fade-out's tail)
+VOICE_FADE = 32  # samples (2 ms at 16 kHz): each cut end is faded over this, so the cut makes no click
+
+
 def synthesize(text, out_wav, tmp_wav):
-    """Speak `text` into out_wav (16 kHz mono WAV, no metadata) with the first synthesizer found."""
+    """Speak `text` into out_wav (16 kHz mono WAV, no metadata) with the first synthesizer found, cut to where its
+    voice is full: from its first to its last 10 ms at or above its median level, so that the phrase begins and ends
+    at full voice whatever the synthesizer puts around it (espeak-ng ends a phrase in 0.3 s of digital silence and
+    begins "how" with 60 ms of breath 20 dB under its vowels; say fades a phrase out over 0.2 s), each end faded over
+    VOICE_FADE samples, and set so that median is VOICE_DB. The phrase's file is then the voice from end to end, so
+    its length is the transcriber's word, and the silence or bed around it is the pause."""
     name, path = synthesizer()
     if name == "say":
         cmd = [path, "--file-format=WAVE", "--data-format=LEI16@22050", "-o", tmp_wav, "-f", "-"]
@@ -203,6 +216,28 @@ def synthesize(text, out_wav, tmp_wav):
     clips.ff("-i", tmp_wav, "-map_metadata", "-1", "-fflags", "+bitexact", "-ac", "1", "-ar", "16000", "-c:a",
              "pcm_s16le", out_wav)  # fmt: skip
     os.remove(tmp_wav)
+    with wave.open(out_wav) as f:
+        x = array.array("h", f.readframes(f.getnframes()))
+    if sys.byteorder == "big":
+        x.byteswap()
+    B = 160  # 10 ms
+    db = [10 * math.log10(max(1e-12, sum(v * v for v in x[i : i + B]) / B / 32768**2)) for i in range(0, len(x), B)]
+    full = sorted(v for v in db if v > max(db) - VOICE_RANGE_DB)
+    median = full[len(full) // 2]
+    first = next(k for k, v in enumerate(db) if v >= median)
+    last = max(k for k, v in enumerate(db) if v >= median)
+    gain = 10 ** ((VOICE_DB - median) / 20)
+    y = x[first * B : (last + 1) * B]
+    n = len(y)
+    edge = [min(1.0, (j + 1) / VOICE_FADE, (n - j) / VOICE_FADE) for j in range(n)]
+    y = array.array("h", (max(-32767, min(32767, round(v * gain * e))) for v, e in zip(y, edge)))
+    if sys.byteorder == "big":
+        y.byteswap()
+    with wave.open(out_wav, "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(16000)
+        f.writeframes(y.tobytes())
 
 
 class Voice(unittest.TestCase):
@@ -235,7 +270,7 @@ class Voice(unittest.TestCase):
         mix.append("".join(f"[a{k}]" for k in range(len(parts))) + f"amix=inputs={len(parts)}:normalize=0[v]")
         beds = {
             "": "anullsrc=r=16000:cl=mono",
-            " over the chord": f"aevalsrc='0.15*({CHORD})':s=16000",
+            " over the chord": f"aevalsrc='0.075*({CHORD})':s=16000",  # -35 dB: 11 dB under the voice's median
             " over noise": "anoisesrc=c=pink:a=0.03:r=16000:seed=4",
         }
         for name, bed in beds.items():
@@ -279,10 +314,14 @@ class Voice(unittest.TestCase):
                 self.assertGreaterEqual(covered, 0.8 * (b - a), (name, a, b))
 
     def test_a_voice_alone_falls_to_silence_in_its_pauses(self):
-        for w in self.pauses(""):
+        ps = self.pauses("")
+        self.assertEqual(len(ps), len(self.gaps()), ps)
+        for w, (a, b) in zip(ps, self.gaps()):
             self.assertEqual(w["continuous"], False)
             self.assertLessEqual(w["bed_db"], -60)
-            self.assertLessEqual(w["level_db"], -45)  # its edges hold the voice's last and first 10 ms at most
+            # the pause is the silence between the phrases to the 10 ms its level is read on: its edges hold the
+            # voice's last and first 10 ms at most
+            self.assertLessEqual(max(abs(w["from"] - a), abs(w["to"] - b)), 0.01 + 1e-9, (w["from"], w["to"], a, b))
             self.assertIn(w["pitch_stability"], (None, 0.0))
             self.assertEqual(w["transient"], [])
 
