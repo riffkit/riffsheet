@@ -49,11 +49,10 @@ class ScanFolders(unittest.TestCase):
 
 
 class SamePicturesOnEveryMachine(unittest.TestCase):
-    """The pictures the tool measures come from swscale's exact arithmetic (media.EXACT, and accurate rounding with
-    full chroma interpolation for a picture turned to RGB at its own size): the bytes of ffmpeg's C code
-    (-cpuflags 0), which ARM and x86 machines share. Without it an x86 machine's vector code rounds an area-scaled
-    gray picture otherwise, and a picture turned to RGB at its own size takes each kind of processor's own fast
-    path."""
+    """The pictures the tool measures scaled come from swscale's exact arithmetic (media.EXACT): the bytes of ffmpeg's
+    C code (-cpuflags 0), which ARM and x86 machines share. Without it an x86 machine's vector code rounds an
+    area-scaled gray picture otherwise. (A picture converted at its own size still takes each processor's own fast
+    path: TOOL.md, Limits.)"""
 
     def pictures(self, c_code):
         def with_c_code(run):
@@ -73,7 +72,6 @@ class SamePicturesOnEveryMachine(unittest.TestCase):
                 media.decode_gray_all(v, (40, 100, 280, 400), 96, 136, tmp),
                 media.decode_gray_all(v, (40, 100, 280, 400), 96, 136, tmp, ref_frame=30),
                 media.decode_rgb(v, [10, 60, 130], (40, 100, 280, 400), 70, 100, tmp),
-                media.decode_rgb(v, [10, 60, 130], (48, 96, 256, 256), 256, 256, tmp),
                 picture.measure_picture(v, media.probe(v), tmp),
             )
 

@@ -218,16 +218,17 @@ def extract_cells(video, frames, crop, cell_w, cell_h, tmp, tag, info):
 
 def decode_rgb(video, frames, crop_px, out_w, out_h, tmp):
     """Decode chosen frames (decoder frame numbers) cropped to crop_px=(x,y,w,h), nearest-neighbor
-    scaled to out_w x out_h, as raw RGB bytes per frame. At the crop's own size swscale would take a fast path that
-    rounds its own way on each kind of processor (on a 640 x 640 crop of a 720 x 1280 video, ARM's came within 1.5
-    levels of the BT.709 conversion of the decoded values, the C code's within 3.5, x86's differed from both): with
-    accurate rounding and full chroma interpolation it is within half a level, the same on every machine."""
+    scaled to out_w x out_h, as raw RGB bytes per frame. At the crop's own size swscale takes a fast path of each kind
+    of processor's own (ARM's came within 1.5 levels of the BT.709 conversion of the decoded values, x86's differs
+    from it): its exact path (accurate rounding, full chroma interpolation), the same on ARM and x86 with ffmpeg 7.1
+    and 8, moved a drawn card's right edge a pixel in with ffmpeg 9.1, so it is not taken."""
     fr = sorted(set(frames))
     x, y, w, h = crop_px
     os.makedirs(tmp, exist_ok=True)
     script = os.path.join(tmp, "rgb_x.txt")
-    flags = "neighbor" + EXACT + ("+accurate_rnd+full_chroma_int" if (out_w, out_h) == (w, h) else "")
-    write_text(script, select_graph(fr) + f",crop={w}:{h}:{x}:{y},scale={out_w}:{out_h}:flags={flags},format=rgb24[o]")
+    write_text(
+        script, select_graph(fr) + f",crop={w}:{h}:{x}:{y},scale={out_w}:{out_h}:flags=neighbor{EXACT},format=rgb24[o]"
+    )
     r = run(
         [
             "ffmpeg",
