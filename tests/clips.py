@@ -68,7 +68,12 @@ SCANS = {}  # (clip name, scan arguments...) -> scan folder (made on first use)
 
 
 def ff(*args):
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-v", "error", "-y"] + list(args), capture_output=True)
+    """ffmpeg with `args`, the last of them the output. It encodes with one thread: x264 takes as many as the machine
+    has cores and encodes the same frames differently with another number (GitHub's macOS runner, 3 cores, drew
+    other clips than a 12-core Mac with the same ffmpeg and x264), so with one a clip is drawn the same everywhere
+    the same ffmpeg build runs."""
+    args = list(args[:-1]) + ["-threads", "1", args[-1]]
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-v", "error", "-y"] + args, capture_output=True)
     if r.returncode:
         raise RuntimeError("ffmpeg failed: " + r.stderr.decode("utf-8", "ignore")[-800:])
 
