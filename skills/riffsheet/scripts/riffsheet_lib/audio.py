@@ -419,16 +419,21 @@ END_DB = 1  # a climb ends at its first 10 ms within this of its top (a steady s
 SHARE_DB = 10  # a band's change counts when the band holds a tenth of the whole track's power at its loud end ...
 OVER_DB = 1  # ... and no more than all of it (to 1 dB, the filters' delay of a few ms within a 10 ms step): a band
 # louder than the whole track it is part of holds what its filter rang on with after the sound stopped (a band rings on
-# for a few ms when a sound stops at once, the click of a tone cut off), not a sound
+# for a few ms when a sound stops at once, the click of a tone cut off), not a sound. That test holds only while the
+# whole track falls silent with the stop: where something goes on under it (a room's noise, a codec's smear), the click
+# is within the track's level, so a climb is also no rise where the whole track drops by CLIFF_DB at its step and the
+# band is back down by CLIFF_DB one window of its own later (a sound that starts as another stops goes on)
 
 
-def band_changes(L, full):
+def band_changes(L, full, stops=(), window=1):
     """In one band's 10 ms levels L (floored at its onset_floor), every climb of CLIFF_DB or more from the quietest
     level of the 30 ms before a step to the loudest of the 30 ms from it (an attack), or of the 0.1 s before and from
     it (a swell), and every such fall, the band at its
     loud end within SHARE_DB under the whole track's level there and at most OVER_DB over it (`full`, read over the
     band's window): (step, sign, change, the step its climb or fall ends at), at the step where it climbs (falls)
-    most; of two within 30 ms, the larger."""
+    most; of two within 30 ms, the larger. A climb at one of `stops` (the steps where the whole track drops by
+    CLIFF_DB) that is back down by CLIFF_DB `window` steps (the band's window) after its loud end is the stop's click
+    (OVER_DB), not a rise."""
     n = len(L)
     found = {}
     for k, w in ((k, w) for k in range(1, n) for w in (ATTACK_WITHIN, RISE_WITHIN)):
@@ -445,6 +450,8 @@ def band_changes(L, full):
         if change < CLIFF_DB or not full[loud] - SHARE_DB <= L[loud] <= full[loud] + OVER_DB:
             continue
         j = max(range(f + 1, t + 1), key=lambda j: sign * (L[j] - L[j - 1]))
+        if sign > 0 and j in stops and L[min(n - 1, loud + window)] <= L[loud] - CLIFF_DB:
+            continue
         # where the climb (fall) ends: the first step within END_DB of its loudest (quietest) level
         t = next(i for i in range(j, t + 1) if sign * (L[i] - L[t]) >= -END_DB)
         if (j, sign) not in found or change > found[(j, sign)][0]:
@@ -470,13 +477,17 @@ def band_events(bands, speech, quiet=()):
     n = min(len(v) for v in raw.values())
     top = max(raw_full, default=-120.0)
     L = {b: floored(raw[b], onset_floor(raw[b], top, quiet))[:n] for b in EVENT_BANDS}
+    f10 = L["full"]
+    stops = {
+        k for k in range(1, n) if max(f10[max(0, k - ATTACK_WITHIN) : k]) - min(f10[k : k + ATTACK_WITHIN]) >= CLIFF_DB
+    }
     found = []
     for b in EVENT_BANDS:
         # the band's share is taken against the whole track over the band's own window: a band read over 40 ms holds
         # what the last 10 ms of the whole track may not (the click as a tone stops)
         fw = bands.levels("full", BAND_WINDOW_MS[b])
         full = floored(fw, onset_floor(fw, top, quiet))[:n]
-        for j, sign, change, t in band_changes(L[b], full):
+        for j, sign, change, t in band_changes(L[b], full, stops, BAND_WINDOW_MS[b] // 10):
             found.append((j, sign, b, round(sign * change, 1), round(raw[b][t], 1), t))
     events = []
     for sign, typ in ((1, "cliff_rise"), (-1, "cliff_drop")):

@@ -578,6 +578,29 @@ class EdgeTracks(unittest.TestCase):
         self.assertIn("the mono mix holds digital silence only", sound.loudness_line(a))
 
 
+class StopsUnderNoise(unittest.TestCase):
+    """The train clip's tone bursts (0.2 s at 700 Hz every 0.5 s from 0.5) over a room's noise between 250 Hz and
+    1.5 kHz, drawn as PCM. A burst cut off makes a click in the bands above and below it that rings on for a few ms
+    after the stop; over digital silence the band is then louder than the whole track and is no rise (audio.OVER_DB),
+    but the noise keeps the whole track up through the stop, and the bands above 4 kHz and below 60 Hz, which the
+    noise leaves empty, climb at the stops (with the noise at 0.01, above 4 kHz at five of the seven; at 0.03, below
+    60 Hz at all seven): a rise is only the bursts' starts."""
+
+    def test_a_stop_is_no_rise_where_the_track_goes_on(self):
+        d = os.path.join(clips.WORK, "sounds")
+        on = "+".join(f"between(t,{0.5 * k:g},{0.5 * k + 0.2:g})" for k in range(1, 8))
+        tone = f"aevalsrc=exprs='0.5*sin(2*PI*700*t)*({on})':s=16000:d=4"
+        band = "highpass=f=250,highpass=f=250,lowpass=f=1500,lowpass=f=1500"
+        mix = "[0:a][1:a]amix=inputs=2:normalize=0"
+        for a in (0.003, 0.01, 0.03):
+            p = os.path.join(d, f"bursts over a room {a}.wav")
+            room = f"anoisesrc=c=white:a={a}:r=16000:seed=3:d=4,{band}"
+            clips.ff("-f", "lavfi", "-i", tone, "-f", "lavfi", "-i", room, "-filter_complex", mix, "-c:a", "pcm_s16le",
+                     p)  # fmt: skip
+            rises = [e for e in audio.measure_audio(p, [])["events"] if e["type"] == "cliff_rise"]
+            self.assertEqual([round(e["onset_t"], 2) for e in rises], [0.5 * k for k in range(1, 8)], (a, rises))
+
+
 class Scan(unittest.TestCase):
     """What scan writes (sound.json, the windows sound:N) and prints (SOUND WINDOWS)."""
 
