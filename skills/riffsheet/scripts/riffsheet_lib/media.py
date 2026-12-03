@@ -13,6 +13,10 @@ from .util import _box_px, die, write_text
 # Every external program is started with an argument list, never through a shell, so paths with
 # spaces, quotes or non-ASCII characters reach ffmpeg unchanged.
 RUN_TIMEOUT = 600  # seconds per ffmpeg call; raised for long videos once their duration is known
+# Every scale filter whose picture the tool measures adds this to its flags: swscale's C arithmetic on every machine.
+# Without it an x86 machine scales with vector code that rounds its own way (an area-scaled gray picture there
+# differed from the C code's, which ARM machines follow, by a level in places, and a reading near its bar with it).
+EXACT = "+bitexact"
 _checked = set()
 
 
@@ -214,12 +218,16 @@ def extract_cells(video, frames, crop, cell_w, cell_h, tmp, tag, info):
 
 def decode_rgb(video, frames, crop_px, out_w, out_h, tmp):
     """Decode chosen frames (decoder frame numbers) cropped to crop_px=(x,y,w,h), nearest-neighbor
-    scaled to out_w x out_h, as raw RGB bytes per frame."""
+    scaled to out_w x out_h, as raw RGB bytes per frame. At the crop's own size swscale would take a fast path that
+    rounds its own way on each kind of processor (on a 640 x 640 crop of a 720 x 1280 video, ARM's came within 1.5
+    levels of the BT.709 conversion of the decoded values, the C code's within 3.5, x86's differed from both): with
+    accurate rounding and full chroma interpolation it is within half a level, the same on every machine."""
     fr = sorted(set(frames))
     x, y, w, h = crop_px
     os.makedirs(tmp, exist_ok=True)
     script = os.path.join(tmp, "rgb_x.txt")
-    write_text(script, select_graph(fr) + f",crop={w}:{h}:{x}:{y},scale={out_w}:{out_h}:flags=neighbor,format=rgb24[o]")
+    flags = "neighbor" + EXACT + ("+accurate_rnd+full_chroma_int" if (out_w, out_h) == (w, h) else "")
+    write_text(script, select_graph(fr) + f",crop={w}:{h}:{x}:{y},scale={out_w}:{out_h}:flags={flags},format=rgb24[o]")
     r = run(
         [
             "ffmpeg",
@@ -257,7 +265,7 @@ def decode_gray_all(video, crop_px, ow, oh, tmp, ref_frame=None):
     absolute difference of every frame from that frame, per color plane (3 planes of ow x oh bytes per
     frame, planar), computed by ffmpeg."""
     x, y, w, h = crop_px
-    chain = f"crop={w}:{h}:{x}:{y},scale={ow}:{oh}:flags=area," + (
+    chain = f"crop={w}:{h}:{x}:{y},scale={ow}:{oh}:flags=area{EXACT}," + (
         "format=gray" if ref_frame is None else "format=gbrp"
     )
     if ref_frame is None:

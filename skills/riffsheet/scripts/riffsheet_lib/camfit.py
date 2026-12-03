@@ -19,7 +19,7 @@ import os
 import statistics
 
 from . import track as T
-from .media import run, select_graph
+from .media import EXACT, run, select_graph
 from .util import die, write_text
 
 # ----------------------------------------------------------------------------- sizes and blocks
@@ -71,14 +71,15 @@ def decode(video, info, n, cut_frames, tmp, window=None):
     count = n if window is None else len(window)
     g = "[0:v]split=2[all][sel];[all]" + ("" if window is None else select_graph(window)[len("[0:v]") :] + ",")
     g += "split=2[m0][m1];"
-    g += f"[m0]scale={mw}:{mh}:flags=area,format=gray[o0];[m1]scale={mw // 2}:{mh // 2}:flags=area,format=gray[o1]"
+    g += f"[m0]scale={mw}:{mh}:flags=area{EXACT},format=gray[o0];"
+    g += f"[m1]scale={mw // 2}:{mh // 2}:flags=area{EXACT},format=gray[o1]"
     outs = [("o0", mw * mh, count), ("o1", mw * mh // 4, count)]
     if cut_frames:
         sel = select_graph(cut_frames)
         g += ";[sel]" + sel[len("[0:v]") :] + f",split={CUT_LEVELS}" + "".join(f"[c{k}]" for k in range(CUT_LEVELS))
         for lv, (sw, sh) in enumerate(csizes):
             blur = f",gblur=sigma={T.COARSE_BLUR}" if lv == CUT_LEVELS - 1 else ""
-            g += f";[c{lv}]scale={sw}:{sh}:flags=area,format=gray{blur}[p{lv}]"
+            g += f";[c{lv}]scale={sw}:{sh}:flags=area{EXACT},format=gray{blur}[p{lv}]"
             outs.append((f"p{lv}", sw * sh, len(cut_frames)))
     else:
         g += ";[sel]nullsink"

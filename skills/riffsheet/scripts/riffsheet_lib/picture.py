@@ -23,7 +23,7 @@ from .constants import (
     STILL_CELL,
     STILL_LOCKED,
 )
-from .media import decode_rgb, run, select_graph
+from .media import EXACT, decode_rgb, run, select_graph
 from .util import _box_px, _pc, above, die, even, fmt_t, write_text
 
 
@@ -42,10 +42,10 @@ def measure_picture(video, info, cache):
     gpath, spath = os.path.join(cache, "grid.raw"), os.path.join(cache, "g32.raw")
     fc = (
         f"[0:v]showinfo,split=3[a][b][c];"
-        f"[a]scale={C * 8}:{R * 8}:flags=area,format=gray16le,tblend=all_mode=difference,"
-        f"scale={C}:{R}:flags=area[ga];"
-        f"[b]scale=32:32:flags=area,format=gray16le,tblend=all_mode=difference,"
-        f"scale=1:1:flags=area[gb];"
+        f"[a]scale={C * 8}:{R * 8}:flags=area{EXACT},format=gray16le,tblend=all_mode=difference,"
+        f"scale={C}:{R}:flags=area{EXACT}[ga];"
+        f"[b]scale=32:32:flags=area{EXACT},format=gray16le,tblend=all_mode=difference,"
+        f"scale=1:1:flags=area{EXACT}[gb];"
         f"[c]scdet=threshold={SCDET_THRESHOLD},nullsink"
     )
     r = run(
@@ -620,7 +620,7 @@ def cell_frames(video, frames, C, R, tmp):
     """Chosen frames as scan's change grid sees them: scaled (area) to C*8 x R*8, gray 0-65535."""
     fr = sorted(set(frames))
     script = os.path.join(tmp, "cells_x.txt")
-    write_text(script, select_graph(fr) + f",scale={C * 8}:{R * 8}:flags=area,format=gray16le[o]")
+    write_text(script, select_graph(fr) + f",scale={C * 8}:{R * 8}:flags=area{EXACT},format=gray16le[o]")
     r = run(
         [
             "ffmpeg",
@@ -900,7 +900,7 @@ def region_settles(video, info, regs, N):
                 video,
                 "-an",
                 "-vf",
-                f"crop={cw}:{ch}:{cx}:{cy},scale={ow}:{oh}:flags=area,format=gray,tblend=all_mode=difference",
+                f"crop={cw}:{ch}:{cx}:{cy},scale={ow}:{oh}:flags=area{EXACT},format=gray,tblend=all_mode=difference",
                 "-fps_mode",
                 "passthrough",
                 "-f",
@@ -951,7 +951,7 @@ def fixed_layers(video, info, pts, tmp):
     ah = max(8, round(aw * H / W / 2) * 2)
     n_px = aw * ah
     dpath, gpath = os.path.join(tmp, "fix_d.raw"), os.path.join(tmp, "fix_g.raw")
-    fc = f"[0:v]scale={aw}:{ah}:flags=area,format=gray,split[g][t];[t]tblend=all_mode=difference[d]"
+    fc = f"[0:v]scale={aw}:{ah}:flags=area{EXACT},format=gray,split[g][t];[t]tblend=all_mode=difference[d]"
     r = run(
         [
             "ffmpeg",

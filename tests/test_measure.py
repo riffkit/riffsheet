@@ -48,6 +48,42 @@ class ScanFolders(unittest.TestCase):
         self.assertEqual([c[4:] for c in calls], [(), ("--transcript", "probe.json")])  # each scanned once
 
 
+class SamePicturesOnEveryMachine(unittest.TestCase):
+    """The pictures the tool measures come from swscale's exact arithmetic (media.EXACT, and accurate rounding with
+    full chroma interpolation for a picture turned to RGB at its own size): the bytes of ffmpeg's C code
+    (-cpuflags 0), which ARM and x86 machines share. Without it an x86 machine's vector code rounds an area-scaled
+    gray picture otherwise, and a picture turned to RGB at its own size takes each kind of processor's own fast
+    path."""
+
+    def pictures(self, c_code):
+        def with_c_code(run):
+            def ffmpeg(args, *a, **k):
+                c = c_code and args[0] == "ffmpeg"
+                return run(["ffmpeg", "-cpuflags", "0"] + list(args[1:]) if c else args, *a, **k)
+
+            return ffmpeg
+
+        v, tmp = CLIPS["main"], os.path.join(clips.WORK, f"same pictures {c_code}")
+        os.makedirs(tmp, exist_ok=True)
+        media, picture = riffsheet_lib.media, riffsheet_lib.picture
+        on_media = mock.patch.object(media, "run", with_c_code(media.run))
+        on_picture = mock.patch.object(picture, "run", with_c_code(picture.run))
+        with on_media, on_picture:
+            return (
+                media.decode_gray_all(v, (40, 100, 280, 400), 96, 136, tmp),
+                media.decode_gray_all(v, (40, 100, 280, 400), 96, 136, tmp, ref_frame=30),
+                media.decode_rgb(v, [10, 60, 130], (40, 100, 280, 400), 70, 100, tmp),
+                media.decode_rgb(v, [10, 60, 130], (48, 96, 256, 256), 256, 256, tmp),
+                picture.measure_picture(v, media.probe(v), tmp),
+            )
+
+    def test_the_c_code_s_bytes(self):
+        ours, c_code = self.pictures(False), self.pictures(True)
+        for k, (a, b) in enumerate(zip(ours, c_code)):
+            self.assertTrue(a, k)
+            self.assertEqual(a, b, k)
+
+
 class Measurements(unittest.TestCase):
     def test_hard_cut_found(self):
         ix = index(scan("main", "--transcript", CLIPS["main_transcript"]))

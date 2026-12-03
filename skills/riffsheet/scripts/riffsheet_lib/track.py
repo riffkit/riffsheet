@@ -19,7 +19,7 @@ import shutil
 import statistics
 
 from .constants import HOLD_T
-from .media import extract_cells, run, select_graph
+from .media import EXACT, extract_cells, run, select_graph
 from .scandir import (
     claim_name,
     frames_between,
@@ -134,13 +134,13 @@ def _decode(video, frames, area, w0, h0, levels, tmp):
     k = levels + 2
     graph = select_graph(frames) + f",crop={w}:{h}:{x}:{y},split={k}" + "".join(f"[s{i}]" for i in range(k)) + ";"
     graph += ";".join(
-        f"[s{lv}]scale={sw}:{sh}:flags=area,format=gray"
+        f"[s{lv}]scale={sw}:{sh}:flags=area{EXACT},format=gray"
         + (f",gblur=sigma={COARSE_BLUR}" if lv and lv == levels - 1 else "")
         + f"[o{lv}]"
         for lv, (sw, sh) in enumerate(sizes)
     )
-    graph += f";[s{levels}]scale={hw}:{hh}:flags=area,format=gray,tblend=all_mode=difference[od]"
-    graph += f";[s{levels + 1}]scale={cw}:{ch}:flags=area,format=gbrp[oc]"
+    graph += f";[s{levels}]scale={hw}:{hh}:flags=area{EXACT},format=gray,tblend=all_mode=difference[od]"
+    graph += f";[s{levels + 1}]scale={cw}:{ch}:flags=area{EXACT},format=gbrp[oc]"
     script = os.path.join(tmp, "track_x.txt")
     write_text(script, graph)
     paths = [os.path.join(tmp, f"track_{tag}.raw") for tag in [str(lv) for lv in range(levels)] + ["d", "c"]]

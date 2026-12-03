@@ -6,7 +6,7 @@ import statistics
 
 from .constants import EXACT_T, STILL_LOCKED, STILL_MOVING
 from .layers import state_samples
-from .media import _bbox, _grow, _open, decode_gray_all, decode_rgb, run
+from .media import EXACT, _bbox, _grow, _open, decode_gray_all, decode_rgb, run
 from .picture import FLASHES, components
 from .scandir import claim_name, load_dir, nearest_frame, parse_box, record_followup, scratch_dir
 from .util import _box_px, _overlap, _pc, above, at_most, even, write_json
@@ -774,7 +774,7 @@ def element_candidates(video, info, pts, shots, events, fixed, tmp, regions=(), 
                 video,
                 "-an",
                 "-vf",
-                f"scale={aw}:{ah}:flags=area,format=gray,tblend=all_mode=difference",
+                f"scale={aw}:{ah}:flags=area{EXACT},format=gray,tblend=all_mode=difference",
                 "-fps_mode",
                 "passthrough",
                 "-f",
