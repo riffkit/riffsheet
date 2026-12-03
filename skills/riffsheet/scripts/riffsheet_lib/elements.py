@@ -35,6 +35,10 @@ EL_FULL_FRAME = 0.6  # what came and went with it covering this share of the fra
 EL_FILLS_MIN = 0.05  # a box pointed at holds its element with a margin: what fills less of it is not the element
 EL_NEW_LOCKED = 0.05  # in a locked shot, `scan` offers an element only when at most this share of it was seen elsewhere
 EL_EDGE_TRIES = 4  # the frames where most pixels stop (start) holding, tried as the element's edges in time
+EL_EDGE_SHARE = 0.1  # ... each one where its group comes (goes): at least this share of the most that come (go) on any
+# frame of its three-frame window. Fewer is the codec settling around an element a frame or two after it came (a block
+# drawn on one frame over a moving picture: 4507 of its pixels on that frame, 12 and 42 on the next two), while the
+# slices of a wipe come alike (626, 778 and 864 px on its last three frames)
 
 
 class _Found:
@@ -181,6 +185,13 @@ def _find_once(video, W, H, N, r, rough, grow, tmp, cuts=(), fps=30.0):
             E_ = EB & BA
             inside = _pc(E_ & INB)
             if _pc(E_) < EL_MIN_PX or inside < EL_INSIDE_MIN * _pc(INB):
+                continue
+            # a window is tried only at a frame where its group comes (goes): one whose own frame holds only the
+            # codec settling a frame or two after the element came holds the element's frame inside it, and its
+            # larger group would put the element in place on that later frame
+            came = [_pc(gone_by(born, a0 - k, False) & E_ & INB) if a0 - k in born else 0 for k in range(3)]
+            went = [_pc(gone_by(dead, b0 + k, True) & E_ & INB) if b0 + k in dead else 0 for k in range(3)]
+            if came[0] < EL_EDGE_SHARE * max(came) or went[0] < EL_EDGE_SHARE * max(went):
                 continue
             score = (inside / _pc(E_) >= EL_BOX_INSIDE, inside)
             if best is None or score > best[0]:
