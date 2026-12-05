@@ -614,8 +614,8 @@ def quiet_lines(au, heard):
 
 
 def under_voice_line(au, wins=None, words=()):
-    """The summary's UNDER THE VOICE line (au: index.json's `audio`; wins: the SOUND WINDOWS; words: the words as the
-    sound measures held them, voice.held_spans)."""
+    """The summary's UNDER THE VOICE line (au: index.json's `audio`; wins: the SOUND WINDOWS; words: index.json's
+    `_words`, with their own times and how each edge was settled)."""
     uv = au.get("under_voice") or {}
     if uv.get("pauses") is None or "speech_db" not in uv:
         return []
@@ -709,27 +709,40 @@ def apart_text(pauses):
 
 
 def reach_text(uv, q, wins, words=()):
-    """What time the verdict covers: from its first pause to its last, against where the speech runs, and the longest
-    SOUND WINDOWS `words` window (no pause or gap lies in it), with where its words lie in it and its own bed and
-    whether it stays up there (no new measurement: the verdict says nothing of the time between its pauses). A window
-    runs from one pause or gap to the next, so it can hold time with no word: the time from a quiet stretch to the
-    next word, where that holds no gap of its own (audio.open_gaps keeps no gap that overlaps a quiet stretch)."""
+    """What time the verdict covers: from its first pause to its last, against where the speech runs, and the SOUND
+    WINDOWS `words` window (no pause or gap lies in it) whose words run longest, from the first one's start to the last
+    one's end inside it (the longer window on a tie), with where they lie, an edge the sound did not settle on the voice
+    marked '~' as the summary marks it (voice.word_mark), and its own bed in dB (no new measurement: the verdict says
+    nothing of the time between its pauses; inside connected speech a window's quietest 20 ms is often the voice
+    itself, so whether it stays up is not said). A window runs from one pause or gap to the next, so it can hold time
+    with no word: the time from a quiet stretch to the next word, where that holds no gap of its own (audio.open_gaps
+    keeps no gap that overlaps a quiet stretch). words: index.json's `_words`, with their own times and `by`."""
+    from .voice import word_mark  # voice imports this module
+
     out = []
     if uv["pauses"]:
         a, b = min(p[0] for p in uv["pauses"]), max(p[1] for p in uv["pauses"])
         out.append(f"its pauses lie from {a:.2f} to {b:.2f} s")
     if q.get("speech_span"):
         out.append(f"the speech runs from {q['speech_span'][0]:.2f} to {q['speech_span'][1]:.2f} s")
-    said = [w for w in wins or [] if w["kind"] == "words"]
-    if said:
-        w = max(said, key=lambda w: w["to"] - w["from"])
-        bed = "bed –" if w["bed_db"] is None else f"bed {w['bed_db']:.0f} dB, {CONTINUOUS_WORDS[w['continuous']]}"
-        span = f"{w['from']:.2f}-{w['to']:.2f} s"
+
+    def run(w):
+        """Where the window's words lie in it: (start, end, start text, end text), from the first word's start to the
+        last one's end, or the window's edge where a word runs past it, each marked as that word's edge is; None where
+        no word lies in it."""
         held = [x for x in words if x["start"] < w["to"] and x["end"] > w["from"]]
-        if held:
-            a, b = max(w["from"], min(x["start"] for x in held)), min(w["to"], max(x["end"] for x in held))
-            span += f", its words from {a:.2f} to {b:.2f} s"
-        out.append(f"the longest words window (no pause or gap in it): {w['id']} {span}, {bed}")
+        if not held:
+            return None
+        x0, x1 = min(held, key=lambda x: x["start"]), max(held, key=lambda x: x["end"])
+        a, b = max(w["from"], x0["start"]), min(w["to"], x1["end"])
+        return a, b, f"{word_mark(x0, 'start')}{a:.2f}", f"{word_mark(x1, 'end')}{b:.2f}"
+
+    said = [(w, run(w)) for w in wins or [] if w["kind"] == "words"]
+    if said:
+        w, r = max(said, key=lambda x: ((x[1][1] - x[1][0]) if x[1] else 0.0, x[0]["to"] - x[0]["from"]))
+        bed = "bed –" if w["bed_db"] is None else f"bed {w['bed_db']:.0f} dB"
+        span = f"{w['from']:.2f}-{w['to']:.2f} s" + (f", its words from {r[2]} to {r[3]} s" if r else "")
+        out.append(f"the words window whose words run longest (no pause or gap in it): {w['id']} {span}, {bed}")
     if not out:
         return ""
     text = "; ".join(out)
@@ -854,8 +867,8 @@ def channels_line(au):
 
 
 def sound_block(au, heard, wins, words=()):
-    """The scan summary's SOUND block (au: index.json's `audio`; heard: whether the words are known; words: as the sound
-    measures held them, voice.held_spans) and its SOUND WINDOWS block."""
+    """The scan summary's SOUND block (au: index.json's `audio`; heard: whether the words are known; words: index.json's
+    `_words`) and its SOUND WINDOWS block."""
     L = [
         "SOUND (the mixed track, measured: numbers, not what a sound is; what you infer from them about a voice, a "
         "bed, music, room sound or an effect, say is inferred, with the numbers it rests on)",

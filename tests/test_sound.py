@@ -479,11 +479,14 @@ class DrawnVoice(unittest.TestCase):
         self.assertLessEqual(abs(last["from"] - 5.1), 0.01, last)
         self.assertGreaterEqual(last["to"], 9.0)
         self.assertEqual([w["continuous"] for w in said], [False] * 4 + [True])
-        (line,) = sound.under_voice_line(a, ws, words)
+        # the words measured on the voice at both edges (`by`): no '~'; the bed in dB, with no stays-up word (inside
+        # connected speech a window's quietest 20 ms is often the voice itself)
+        (line,) = sound.under_voice_line(a, ws, [{**w, "by": ["sound", "sound"]} for w in words])
         self.assertIn(
             f" Its pauses lie from {ps[0][0]:.2f} to {ps[-1][1]:.2f} s; the speech runs from 0.30 to 9.00 s; the "
-            f"longest words window (no pause or gap in it): {last['id']} {last['from']:.2f}-{last['to']:.2f} s, its "
-            f"words from {max(last['from'], words[-1]['start']):.2f} to 9.00 s, bed {last['bed_db']:.0f} dB, stays up.",
+            f"words window whose words run longest (no pause or gap in it): {last['id']} {last['from']:.2f}-"
+            f"{last['to']:.2f} s, its words from {max(last['from'], words[-1]['start']):.2f} to 9.00 s, bed "
+            f"{last['bed_db']:.0f} dB.",
             line,
         )
         # every pause lies between words and inside the speech: the heading says it holds no lead-in or tail
@@ -493,13 +496,29 @@ class DrawnVoice(unittest.TestCase):
             line,
         )
         # a words window that runs from a quiet stretch to well before its first word (the lead-in's gap overlapped
-        # that stretch, so it is no window of its own): the line says where its words lie in it
+        # that stretch, so it is no window of its own): the line says where its words lie in it, '~' on an edge the
+        # sound did not settle on the voice, and the window's own edge where a word runs past it
         win = {"id": "sound:4", "kind": "words", "from": 4.36, "to": 7.03, "bed_db": -27.0, "continuous": True}
-        said = [{"start": 5.98, "end": 6.5}, {"start": 6.6, "end": 7.22}]
+        said = [{"start": 5.98, "end": 6.5, "by": ["bed", "sound"]}, {"start": 6.6, "end": 7.22, "by": ["sound"] * 2}]
         self.assertEqual(
             sound.reach_text({"pauses": []}, {}, [win], said),
-            " The longest words window (no pause or gap in it): sound:4 4.36-7.03 s, its words from 5.98 to 7.03 s, "
-            "bed -27 dB, stays up.",
+            " The words window whose words run longest (no pause or gap in it): sound:4 4.36-7.03 s, its words from "
+            "~5.98 to 7.03 s, bed -27 dB.",
+        )
+        # the window is picked by how long its words run, not by its own length: a motor before the voice fills the
+        # longer window (as on a voiceover over a blender, 9.78-12.94 s with one word's recognizer start at 12.52 s
+        # inside it), and the next window, all speech, is named
+        motor = {"id": "sound:40", "kind": "words", "from": 9.78, "to": 12.94, "bed_db": -57.0, "continuous": True}
+        speech = {"id": "sound:42", "kind": "words", "from": 13.06, "to": 16.0, "bed_db": -40.0, "continuous": True}
+        said = [
+            {"start": 12.52, "end": 12.94, "by": ["runs_on", "sound"]},
+            {"start": 13.06, "end": 14.46, "by": ["sound", "joined"]},
+            {"start": 14.46, "end": 16.0, "by": ["joined", "sound"]},
+        ]
+        self.assertEqual(
+            sound.reach_text({"pauses": []}, {}, [motor, speech], said),
+            " The words window whose words run longest (no pause or gap in it): sound:42 13.06-16.00 s, its words "
+            "from 13.06 to 16.00 s, bed -40 dB.",
         )
 
     APART = [(0.3, 1.0), (1.5, 2.2), (2.7, 3.4), (3.9, 4.6), (5.1, 5.8), (6.3, 7.0), (7.5, 8.2)]
@@ -754,12 +773,13 @@ class Scan(unittest.TestCase):
             "lead-in and tail too); quote this)",
             r.stdout,
         )
-        # the longest words window is the one around `world` (3.00-3.40 s), and scan passes the words in, so the line
-        # says where they lie in it
+        # the words window whose words run longest is the one around `world` (3.00-3.40 s), and scan passes the words
+        # in, so the line says where they lie in it, each edge marked '~' as the speech times are the recognizer's here
         w = max((w for w in ws if w["kind"] == "words"), key=lambda w: w["to"] - w["from"])
         self.assertIn(
-            "Its pauses lie from 0.00 to 6.00 s; the speech runs from 2.30 to 3.40 s; the longest words window (no "
-            f"pause or gap in it): {w['id']} {w['from']:.2f}-{w['to']:.2f} s, its words from 3.00 to 3.40 s, bed ",
+            "Its pauses lie from 0.00 to 6.00 s; the speech runs from 2.30 to 3.40 s; the words window whose words run "
+            f"longest (no pause or gap in it): {w['id']} {w['from']:.2f}-{w['to']:.2f} s, its words from ~3.00 to "
+            f"~3.40 s, bed {w['bed_db']:.0f} dB. Gaps",
             r.stdout,
         )
         # a scan of a video with no audio into the same folder leaves no sound windows behind
