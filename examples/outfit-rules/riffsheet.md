@@ -47,10 +47,10 @@ One speaker, the woman in the frame, says all four lines on camera: the mouth sh
 | c3 | “ajustado con ajustado” | 4.208 s | 5.917 s | measured (T7) |
 | c4 | “holgado con holgado” | 6.167 s | 8.042 s | measured (T9-T11) |
 
-- c0: y 0.352 (read), x 0.499 (read), size very small (read), fill #FFFFFF (read), outline none, box none, at most 1 word at a time.
-- c1 (the caption of vs1): y 0.456, size small, fill white, outline none, box none, at most 3 words at a time.
+- c0: y 0.352 (read), x 0.499 (read), size very small (read), fill #FFFFFF (read), outline not found, box not found, at most 1 word at a time.
+- c1 (the caption of vs1): y 0.456, size small, fill white, outline not found, box not found, at most 3 words at a time.
 - c2 (the caption of vs2): y 0.456 (from a caption of the same region), size small (from a caption of the same region), fill #FFFFFF (read), outline not measured, box not measured, at most 3 words at a time.
-- c3 (the caption of vs3): y 0.454, size small, fill white, outline none, box none, at most 3 words at a time.
+- c3 (the caption of vs3): y 0.454, size small, fill white, outline not found, box not found, at most 3 words at a time.
 - c4 (the caption of vs4): y 0.456 (from a caption of the same region), size small (from a caption of the same region), fill #FFFFFF (read), outline not measured, box not measured, words at a time not measured.
 Two layers of text, both white bold lowercase, centered: a small header "acuérdate..." just under her chin (centered at 0.499,0.352) that holds on every frame of the video, and a larger caption line across her chest (centered at about 0.46 of the height) that names each pairing in the same words she says, minus the verdict. The pairing captions switch on in one frame, with no animation: the first is up from the first frame, the second 4 frames after its cut, the third 2 frames after, the fourth on its cut. The first leaves one frame before its cut (2.333 s), the second on its cut, the third 0.25 s before its cut (5.917 s), the fourth runs to the end. The verdicts "sí" and "no" are never written: the check-mark emoji stands for "sí", and "no" has no on-screen mark at all.
 

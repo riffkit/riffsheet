@@ -183,6 +183,21 @@
      "onset_t": 0.9
     },
     {
+     "t": 0.8,
+     "type": "cliff_rise",
+     "db": -15.9,
+     "delta_db": 25.2,
+     "during_speech": true,
+     "onset_t": 0.8,
+     "until_t": 0.8,
+     "bands": {
+      "high": [
+       25.2,
+       -25.6
+      ]
+     }
+    },
+    {
      "t": 0.9,
      "type": "cliff_rise",
      "db": -9.5,
@@ -200,6 +215,63 @@
        -16.9
       ]
      }
+    },
+    {
+     "t": 1.02,
+     "type": "cliff_drop",
+     "db": -26.3,
+     "delta_db": -21.1,
+     "during_speech": true,
+     "onset_t": 1.02,
+     "until_t": 1.17,
+     "bands": {
+      "full": [
+       -16.8,
+       -26.3
+      ],
+      "sub": [
+       -21.1,
+       -42.3
+      ]
+     }
+    },
+    {
+     "t": 1.1,
+     "type": "cliff_drop",
+     "db": -27.8,
+     "delta_db": -21.2,
+     "during_speech": true,
+     "onset_t": 1.1,
+     "until_t": 1.1,
+     "bands": {
+      "low": [
+       -21.2,
+       -38.0
+      ]
+     }
+    },
+    {
+     "t": 1.15,
+     "type": "cliff_drop",
+     "db": -27.8,
+     "delta_db": -16.3,
+     "during_speech": true,
+     "onset_t": 1.15,
+     "until_t": 1.19,
+     "bands": {
+      "sub": [
+       -16.3,
+       -47.2
+      ]
+     }
+    },
+    {
+     "t": 1.95,
+     "type": "peak",
+     "db": -19.2,
+     "delta_db": 6.2,
+     "during_speech": true,
+     "onset_t": 1.7
     },
     {
      "t": 3.4,

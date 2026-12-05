@@ -646,7 +646,8 @@ class EventsNoWord(unittest.TestCase):
             return [x for x in report.sound_md(idx, A) if x.startswith("- Rises and drops")]
 
         self.assertEqual(md([0, 1]), ["- Rises and drops with no word under them: 5.00 s drop to -40 dB."])
-        self.assertEqual(md([1]), ["- Rises and drops with no word of a spoken line under them: 5.00 s drop to -40 dB."])
+        want = "- Rises and drops with no word of a spoken line under them: 5.00 s drop to -40 dB."
+        self.assertEqual(md([1]), [want])
 
 
 class CaptionStyleLine(unittest.TestCase):

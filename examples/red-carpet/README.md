@@ -19,7 +19,7 @@ ffmpeg -i red-carpet.mp4 -vn -af atrim=0:4.25 own/audio_0_4.25.wav
 ffmpeg -ss 4.25 -i red-carpet.mp4 -vn own/audio_4.25_end.wav
 ```
 
-All six transcripts, `riffsheet.md` and `riffsheet.json` came out byte for byte the same as the agent's. In `commands.txt`, `rs` is short for `python3 -I <skill folder>/scripts/riffsheet.py`, and the commands run in the video's folder, so the folders they name are relative to it. The agent built into `result/`; its two files are here at the top.
+All six transcripts, `riffsheet.md` and `riffsheet.json` came out byte for byte the same as the agent's. In `commands.txt`, `rs` is short for `python3 -I <skill folder>/scripts/riffsheet.py`, and the commands run in the video's folder, so the folders they name are relative to it. The agent built into `result/`. The `riffsheet.md` and `riffsheet.json` here are a later replay's, made the same way with the changes since 0.4.0 (`CHANGELOG.md`, Unreleased), and differ from the agent's in one list: the rises, drops and peaks with no word under them are now set against the spoken lines' words only, and as the agent set every word aside as not speech, the list holds all 74 of the scan's loudness events, where the agent's held 69 (the five that lie under its words were left out); `riffsheet.md` calls it "Rises and drops with no word of a spoken line under them".
 
 | file | what it is |
 |---|---|
