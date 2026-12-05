@@ -195,10 +195,10 @@ class Lines(Case):
         )
         self.assertEqual(b.vsegs[1]["_src"]["time_range"], "recognizer")
 
-    def test_a_pause_with_an_edge_not_settled_on_the_voice_is_marked_wherever_it_is_printed(self):
+    def test_a_pause_on_an_edge_not_settled_on_the_voice_is_marked_in_lines_md_and_build_sheet(self):
         # b starts on a knock a quiet parts from its voice (parted) and c's end is kept for a sound under the voice
         # (bed): the pauses they bound are timed by those edges, so the LINES row, the Pauses column and the build
-        # sheet mark them; riffsheet.json's _pace keeps its numbers
+        # sheet mark them; riffsheet.json's _pace, and the TO DO line on a pause after a sentence, keep their numbers
         ws = [word("a", 0.2, 0.5), word("b", 1.0, 1.3, by=("parted", "sound")),
               word("c", 1.4, 1.6, by=("sound", "bed")), word("d", 2.2, 2.5)]  # fmt: skip
         b = self.make({"lines": [{"words": "0-3"}]}, words=ws)
