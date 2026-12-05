@@ -591,5 +591,63 @@ class Motion(unittest.TestCase):
         self.assertIn("graphic red_box: motion 'cap' is no `track` run", r.stdout)
 
 
+class EventsNoWord(unittest.TestCase):
+    """The rises, drops and peaks riffsheet.json and riffsheet.md list as having no word under them are set against the
+    spoken lines' words only: a word set aside as not speech, or in no line, hides none."""
+
+    # two words with their measured spans and the recognizer's (`rec`), as scan leaves them in index.json
+    WORDS = [
+        {"word": " la", "start": 1.0, "end": 1.5, "seg": 0, "rec": [1.0, 1.4], "by": ["sound", "sound"]},
+        {"word": " hi", "start": 3.0, "end": 3.5, "seg": 1, "rec": [2.9, 3.5], "by": ["sound", "sound"]},
+    ]
+    # events with scan's during_speech (against both words, 0.05 s of slack): a rise under `la`, a peak listed at
+    # 0.90 s whose refined onset 0.96 s lies within the slack before `la`, a rise under `hi` by its measured span, one
+    # at 2.86 s under `hi` only by the recognizer's span and the slack, and a drop under neither
+    EVENTS = [
+        {"t": 1.2, "type": "cliff_rise", "onset_t": 1.2, "during_speech": True},
+        {"t": 0.9, "type": "peak", "onset_t": 0.96, "during_speech": True},
+        {"t": 2.86, "type": "cliff_rise", "onset_t": 2.86, "during_speech": True},
+        {"t": 3.2, "type": "cliff_rise", "onset_t": 3.2, "during_speech": True},
+        {"t": 5.0, "type": "cliff_drop", "onset_t": 5.0, "during_speech": False},
+    ]
+
+    def build(self, lined, voice="measured", events=None):
+        b = riffsheet_lib.build.Build.__new__(riffsheet_lib.build.Build)
+        b.words = [dict(w) for w in self.WORDS]
+        b.idx = {"audio": {"events": [dict(e) for e in events or self.EVENTS]}, "voice": {"state": voice}}
+        b.line_words = {f"vs{k + 1}": [b.words[i]] for k, i in enumerate(lined)}
+        return [e["t"] for e in riffsheet_lib.build.events_no_word(b)]
+
+    def test_set_against_the_lines_words(self):
+        # every word in a line: scan's own during_speech stands
+        self.assertEqual(self.build([0, 1]), [5.0])
+        # `la` set aside (or in no line): the rise under it and the peak whose onset lies at it come back
+        self.assertEqual(self.build([1]), [1.2, 0.9, 5.0])
+        self.assertEqual(self.build([0]), [2.86, 3.2, 5.0])
+        self.assertEqual(self.build([]), [1.2, 0.9, 2.86, 3.2, 5.0])
+        # without the voice measured, scan set a peak at its listed time, not its onset: one listed at 1.10 s, under
+        # `la`, with its onset at 0.80 s, is under a spoken word while `la` is in a line
+        peak = [{"t": 1.1, "type": "peak", "onset_t": 0.8, "during_speech": True}]
+        self.assertEqual(self.build([0], voice="not_measured", events=peak), [])
+        self.assertEqual(self.build([1], voice="not_measured", events=peak), [1.1])
+
+    def test_the_line_says_what_it_was_set_against(self):
+        from riffsheet_lib import report
+
+        def md(lined):
+            A = {
+                "audio": {
+                    "sound": {"events_no_word": [{"t": 5.0, "type": "cliff_drop", "db": -40.0, "bands": {}}]},
+                    "voice_segments": [{"_words": [self.WORDS[i]]} for i in lined],
+                },
+                "_local": {"stages": {"speech_recognition": {"state": "ran"}}},
+            }
+            idx = {"facts": {"has_audio": True}, "_words": self.WORDS}
+            return [x for x in report.sound_md(idx, A) if x.startswith("- Rises and drops")]
+
+        self.assertEqual(md([0, 1]), ["- Rises and drops with no word under them: 5.00 s drop to -40 dB."])
+        self.assertEqual(md([1]), ["- Rises and drops with no word of a spoken line under them: 5.00 s drop to -40 dB."])
+
+
 if __name__ == "__main__":
     unittest.main()

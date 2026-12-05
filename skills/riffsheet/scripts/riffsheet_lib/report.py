@@ -438,7 +438,15 @@ def sound_md(idx, A):
         nw = ", ".join(f"{a:.2f}–{b:.2f} s {k}" for a, b, k in au["no_word"]) or "none"
         L.append(f"- Sound no word holds (a breath, a hum, a click, an effect, or words the transcript lacks): {nw}.")
     ev = au.get("events_no_word") or []
-    what = "Rises and drops with no word under them" if heard else "Rises and drops (the words are not known)"
+    # set against the spoken lines' words only (build.events_no_word): said so where other words were left out
+    lined = sum(len(v.get("_words") or []) for v in A["audio"]["voice_segments"])
+    what = (
+        "Rises and drops (the words are not known)"
+        if not heard
+        else "Rises and drops with no word of a spoken line under them"
+        if lined < len(idx.get("_words") or [])
+        else "Rises and drops with no word under them"
+    )
     L.append(f"- {what}: " + (", ".join(event_text(e) for e in ev) or "none") + ".")
     p = au.get("pulse")
     if p is not None:

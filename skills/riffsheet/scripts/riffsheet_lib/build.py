@@ -16,7 +16,7 @@ import re
 import statistics
 
 from . import FORMAT_VERSION
-from .audio import PLURALS, change_noun, sound_at_picture, sound_at_summary, under_voice_stretches
+from .audio import PLURALS, change_noun, sound_at_picture, sound_at_summary, speech_test, under_voice_stretches
 from .capabilities import stage_lines, stages_of, untested_lines
 from .constants import (
     CLOSING_QUOTES,
@@ -37,7 +37,7 @@ from .schema import ANALYSIS_SCHEMA, validate
 from .sound import load_sound
 from .transcript import counts_by_character, is_unspaced_script, join_words, speech_doubt
 from .util import die, fmt_t, private, private_doc, read_json, weighted_median, write_json, write_text
-from .voice import SOUND, word_mark
+from .voice import SOUND, held_spans, word_mark
 
 PAUSE_LISTED_S = 0.4  # pauses longer than this are listed with a line's pace (a breath, not a word gap)
 TREND_MIN_WORDS = 7  # a speed-up or slow-down is judged only on lines this long: halves of 3+ words each
@@ -1235,16 +1235,38 @@ def sound_at_picture_doc(b):
 SOUND_KEYS = ("loudness", "quiet", "under_voice", "bands_in_quiet", "pulse", "end", "mono", "side_under_mix_db")
 
 
+def events_no_word(b):
+    """The loudness events no word of a spoken line lies under. scan set each against every word the transcriber
+    returned (`during_speech`); here only the words of the lines count, so words set aside as music_words, or in no
+    line, hide none. A moment lies under a word as scan counts it (voice.held_spans, with audio.speech_test's slack),
+    at the time scan set it at: a loudness peak's refined onset where the voice was measured, else the event's time.
+    With every word in a line, scan's own `during_speech` stands."""
+    evs = b.idx["audio"].get("events", [])
+    spoken = {id(w) for ws in b.line_words.values() for w in ws}
+    keep = [i for i, w in enumerate(b.words) if id(w) in spoken]
+    if len(keep) == len(b.words):
+        return [e for e in evs if not e.get("during_speech")]
+    vr = b.idx.get("voice") or {}
+    held = held_spans(b.words, vr)
+    speech = speech_test([held[i] for i in keep])
+    onset = vr.get("state") == "measured"
+    return [
+        e
+        for e in evs
+        if not e.get("during_speech") or not speech(e["onset_t"] if onset and e.get("onset_t") is not None else e["t"])
+    ]
+
+
 def sound_doc(b):
     """The sound measurements riffsheet.md's sound table shows, as index.json holds them, with the loudness events no
-    word lies under, the sounds no word holds (voice.py), and the pitch stability and harmonic ratio of the windows over
-    the quiet stretches UNDER THE VOICE measures (their least, median and most: what tells a tonal bed from noise);
-    None without an audio track."""
+    word of a spoken line lies under, the sounds no word holds (voice.py), and the pitch stability and harmonic ratio of
+    the windows over the quiet stretches UNDER THE VOICE measures (their least, median and most: what tells a tonal bed
+    from noise); None without an audio track."""
     au = b.idx.get("audio")
     if not au:
         return None
     out = {k: au[k] for k in SOUND_KEYS if k in au}
-    out["events_no_word"] = [e for e in au.get("events", []) if not e.get("during_speech")]
+    out["events_no_word"] = events_no_word(b)
     spans = {(x["from"], x["to"]) for x in under_voice_stretches(au.get("quiet") or {}) if not x.get("gap")}
     wins = [w for w in load_sound(b.d) or [] if (w["from"], w["to"]) in spans]
     held = {}
