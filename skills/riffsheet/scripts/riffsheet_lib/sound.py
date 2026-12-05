@@ -623,13 +623,17 @@ def under_voice_line(au, wins=None):
     gaps = {(x["from"], x["to"]) for x in q.get("gaps") or []}
     stretches = [x for x in used if not x.get("gap")]
     between = all(not x.get("in_word") for x in used)
+    span = q.get("speech_span")
+    inside = span and all(x["from"] >= span[0] - 1e-9 and x["to"] <= span[1] + 1e-9 for x in used)
     which = (
         f"measured where the voice is absent: the {n} quiet stretches, and gaps between the transcriber's words "
         "that hold none, marked (gap)"
         + (", between the transcriber's words" if between else " (fewer than 3 lie between words: each one)")
         + (
             ", from the first word's start to the last word's end, not a lead-in or a tail"
-            if q.get("speech_span")
+            if inside
+            else " (fewer than 3 lie from the first word's start to the last word's end: the lead-in and tail too)"
+            if span
             else ""
         )
     )

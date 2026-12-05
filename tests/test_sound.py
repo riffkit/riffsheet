@@ -672,6 +672,13 @@ class Scan(unittest.TestCase):
             f"{gaps}.\n",
             r.stdout,
         )
+        # one gap lies between the words (2.30-3.40 s): the lead-in and tail are measured too, and the line says so
+        self.assertIn(
+            "between the transcriber's words (fewer than 3 lie from the first word's start to the last word's end: the "
+            "lead-in and tail too); quote this)",
+            r.stdout,
+        )
+        self.assertIn("Its pauses lie from 0.00 to 6.00 s; the speech runs from 2.30 to 3.40 s;", r.stdout)
         # a scan of a video with no audio into the same folder leaves no sound windows behind
         ok(self, cs("scan", CLIPS["split"], "--out", d))
         self.assertFalse(os.path.exists(os.path.join(d, "sound.json")))
