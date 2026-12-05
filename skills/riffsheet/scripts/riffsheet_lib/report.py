@@ -288,6 +288,7 @@ def style_words(e):
 
     def edge(k):  # an outline or a box: its value; none read by the analysis (`null` in the readings); or as above
         return val(k) if k in p else "none (read)" if src.get("params." + k) == "seen" else none
+
     fill = (
         val("color")
         if "color" in p

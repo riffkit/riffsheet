@@ -180,7 +180,8 @@ def _recognize(WhisperModel, path, audio, a):
                 # the recognizer's own values for the decode (up to 30 s) the segment came from, the same on every
                 # segment of it: its mean log probability per token, and the temperature (0: its first, plain decode
                 # passed; above 0: that one looked degenerate and it decoded again, sampling; 1.0 also when every
-                # decode looked degenerate and it kept the one with the highest avg_logprob, whatever its temperature)
+                # decode looked degenerate and it kept, of those not too repetitive (of all if every one was), the
+                # one with the highest avg_logprob, whatever its temperature)
                 "no_speech_prob": round(sg.no_speech_prob, 3),
                 "avg_logprob": round(sg.avg_logprob, 3),
                 "temperature": round(sg.temperature, 2),

@@ -693,7 +693,14 @@ class Scan(unittest.TestCase):
             "lead-in and tail too); quote this)",
             r.stdout,
         )
-        self.assertIn("Its pauses lie from 0.00 to 6.00 s; the speech runs from 2.30 to 3.40 s;", r.stdout)
+        # the longest words window is the one around `world` (3.00-3.40 s), and scan passes the words in, so the line
+        # says where they lie in it
+        w = max((w for w in ws if w["kind"] == "words"), key=lambda w: w["to"] - w["from"])
+        self.assertIn(
+            "Its pauses lie from 0.00 to 6.00 s; the speech runs from 2.30 to 3.40 s; the longest words window (no "
+            f"pause or gap in it): {w['id']} {w['from']:.2f}-{w['to']:.2f} s, its words from 3.00 to 3.40 s, bed ",
+            r.stdout,
+        )
         # a scan of a video with no audio into the same folder leaves no sound windows behind
         ok(self, cs("scan", CLIPS["split"], "--out", d))
         self.assertFalse(os.path.exists(os.path.join(d, "sound.json")))
