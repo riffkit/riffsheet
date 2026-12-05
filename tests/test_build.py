@@ -652,13 +652,15 @@ class EventsNoWord(unittest.TestCase):
 
 class CaptionStyleLine(unittest.TestCase):
     """riffsheet.md's style line for a caption: an outline or box that states were measured for but no vote settled
-    is `not found`, never `none`; one never measured is `not measured`; a shadow the vote settled is given."""
+    is `not found`, never `none`; one never measured is `not measured`; one the analysis read as none (`null` in the
+    readings) is `none (read)`, whatever the vote kept; a shadow the vote settled is given."""
 
-    def words(self, ms, **params):
+    def words(self, ms, read_none=(), **params):
         from riffsheet_lib import report
 
         p = dict({"position_y_ratio": 0.8, "approximate_size": "medium", "cue_max_words": 3}, **params)
         src = {"params." + k: "measured" for k in p}
+        src.update({"params." + k: "seen" for k in read_none})  # as build leaves a key read as null: popped, `seen`
         return report.style_words({"params": p, "_src": src, "_measured_style": ms})
 
     def test_not_found_not_measured_and_a_shadow(self):
@@ -675,19 +677,28 @@ class CaptionStyleLine(unittest.TestCase):
             self.words(dict(found, shadow_color="#202020"), outline_color="#000000"),
             "y 0.8, size medium, fill white, outline #000000, box not found, shadow #202020, at most 3 words at a time",
         )
+        # the vote kept an outline, and the analysis read none, as it read the box: the line gives its reading
+        self.assertEqual(
+            self.words(dict(found, outline_color="#000000", outline_color_agree=0.8), ("outline_color", "box_color")),
+            "y 0.8, size medium, fill white, outline none (read), box none (read), at most 3 words at a time",
+        )
 
 
 class UnderTheVoiceLine(unittest.TestCase):
-    """riffsheet.md's line for UNDER THE VOICE: past 8 pauses, the floors' range and median, and where the pauses of
-    each kind lie, from the earliest to the latest."""
+    """riffsheet.md's line for UNDER THE VOICE: past 8 pauses, the floors' range and median, and, last, where the
+    pauses of each kind lie, from the earliest to the latest (after the level and bands of the quiet stretches
+    together, so that `them` there means the pauses, not the kind named last)."""
 
     def test_where_each_kind_lies(self):
         from riffsheet_lib import report
 
         def md(pauses):
             uv = {"speech_db": -20.0, "verdict": "unclear", "pauses": pauses, "continues": 0, "silent": 0}
+            bq = {"full": -27.0, "sub": -44.0, "low": -35.0, "mid": -30.0, "high": -50.0}
+            pw = {"pitch_stability": [0.1, 0.5, 0.9], "harmonic_ratio": [0.2, 0.4, 0.8]}
+            au = {"under_voice": uv, "bands_in_quiet": bq, "pause_windows": pw}
             A = {
-                "audio": {"sound": {"under_voice": uv}, "voice_segments": []},
+                "audio": {"sound": au, "voice_segments": []},
                 "_local": {"stages": {"speech_recognition": {"state": "ran"}}},
             }
             (line,) = [x for x in report.sound_md({"facts": {"has_audio": True}}, A) if x.startswith("- Speech")]
@@ -697,9 +708,11 @@ class UnderTheVoiceLine(unittest.TestCase):
         up = [[11.0, 11.3, -25.0, "continues"], [12.0, 12.2, -26.0, "continues"]]
         between = [[4.0, 4.3, -40.0, "between"]]
         self.assertIn(
-            "the quietest 20 ms of each pause: from -50 to -25 dB, median -50 dB; the pauses that stay up lie from "
-            "11.00 to 12.20 s, those that fall to near silence lie from 0.50 to 3.20 s, those that stay in between "
-            "lie from 4.00 to 4.30 s.",
+            "the quietest 20 ms of each pause: from -50 to -25 dB, median -50 dB; in them together -27 dB (7 dB under "
+            "the speech): sub -44, low -35, mid -30, high -50 dB; over their windows, pitch stability 0.10 to 0.90 "
+            "(median 0.50) and harmonic ratio 0.20 to 0.80 (median 0.40); the pauses that stay up lie from 11.00 to "
+            "12.20 s, those that fall to near silence lie from 0.50 to 3.20 s, those that stay in between lie from "
+            "4.00 to 4.30 s.",
             md(falls + between + up),
         )
         # 8 pauses or fewer: each is listed, with nothing more

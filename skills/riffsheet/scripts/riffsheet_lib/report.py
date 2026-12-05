@@ -283,8 +283,11 @@ def style_words(e):
 
     ms = e["_measured_style"]
     # states measured, but no value agreed on by half of them or more (a 1-2 px outline, a box behind captions that
-    # follow each other with no gap, a soft shadow can fail to separate from the picture), or not measured at all
+    # follow each other with no gap can fail to separate from the picture), or not measured at all
     none = "not found" if ms.get("states_measured") else "not measured"
+
+    def edge(k):  # an outline or a box: its value; none read by the analysis (`null` in the readings); or as above
+        return val(k) if k in p else "none (read)" if src.get("params." + k) == "seen" else none
     fill = (
         val("color")
         if "color" in p
@@ -298,8 +301,7 @@ def style_words(e):
         f"y {val('position_y_ratio')}"
         + (f", x {val('position_x_ratio')}" if "position_x_ratio" in p else "")
         + f", size {val('approximate_size', lambda s: s.replace('_', ' '))}, fill {fill}, "
-        f"outline {val('outline_color') if 'outline_color' in p else none}, "
-        f"box {val('box_color') if 'box_color' in p else none}, "
+        f"outline {edge('outline_color')}, box {edge('box_color')}, "
         + (f"shadow {ms['shadow_color']}, " if ms.get("shadow_color") else "")
         + (
             f"at most {p['cue_max_words']} word{'s' * (p['cue_max_words'] != 1)} at a time"
@@ -408,18 +410,17 @@ def sound_md(idx, A):
     uv = au.get("under_voice") or {}
     if uv.get("pauses") is not None and "speech_db" in uv:
         fl = [f for _, _, f, _ in uv["pauses"]]
+        reach = []
         if len(fl) > PAUSES_LISTED:  # the range and the median; every pause is in riffsheet.json
             floors = f"from {min(fl):.0f} to {max(fl):.0f} dB, median {sorted(fl)[len(fl) // 2]:.0f} dB"
-            # and where each kind lies, from its earliest pause to its latest: the verdict covers only their time
-            reach = []
+            # and, last on the line, where each kind lies, from its earliest pause to its latest: the verdict covers
+            # only their time
             kinds = (("continues", "stay up"), ("silent", "fall to near silence"), ("between", "stay in between"))
             for kind, what in kinds:
                 ps = [(a, b) for a, b, _, k in uv["pauses"] if k == kind]
                 if ps:
                     at = f"from {min(a for a, _ in ps):.2f} to {max(b for _, b in ps):.2f} s"
                     reach.append(f"{'the pauses that' if not reach else 'those that'} {what} lie {at}")
-            if reach:
-                floors += "; " + ", ".join(reach)
         else:
             floors = ", ".join(f"{a:.2f}–{b:.2f} s {f:.0f} dB" for a, b, f, _ in uv["pauses"]) or "none"
         bq = au.get("bands_in_quiet")
@@ -443,7 +444,9 @@ def sound_md(idx, A):
         L.append(
             f"- Speech: median {uv['speech_db']:.0f} dB. Under the voice: {UNDER_WORDS[uv['verdict']]} ("
             f"{uv.get('continues', 0)} of {len(uv['pauses'])} pauses stay within 20 dB of the speech, "
-            f"{uv.get('silent', 0)} fall to near silence); the quietest 20 ms of each pause: {floors}{together}{held}."
+            f"{uv.get('silent', 0)} fall to near silence); the quietest 20 ms of each pause: {floors}{together}{held}"
+            + ("; " + ", ".join(reach) if reach else "")
+            + "."
         )
     elif heard:
         L.append("- Under the voice: not measured (no pause between the words to measure it in).")

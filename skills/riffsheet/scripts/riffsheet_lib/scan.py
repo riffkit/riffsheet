@@ -826,7 +826,7 @@ def summary_text(ix, out):
     L.append("")
     au = ix.get("audio")
     if au:
-        L += sound_block(au, heard, load_sound(out))
+        L += sound_block(au, heard, load_sound(out), held_spans(ix.get("_words") or [], ix.get("voice")))
         L.append("")
     if ix.get("sound_at_cuts"):
         L += sound_at_lines(ix["sound_at_cuts"])

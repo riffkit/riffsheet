@@ -479,12 +479,27 @@ class DrawnVoice(unittest.TestCase):
         self.assertLessEqual(abs(last["from"] - 5.1), 0.01, last)
         self.assertGreaterEqual(last["to"], 9.0)
         self.assertEqual([w["continuous"] for w in said], [False] * 4 + [True])
-        (line,) = sound.under_voice_line(a, ws)
+        (line,) = sound.under_voice_line(a, ws, words)
         self.assertIn(
             f" Its pauses lie from {ps[0][0]:.2f} to {ps[-1][1]:.2f} s; the speech runs from 0.30 to 9.00 s; the "
-            f"longest stretch of words with no pause or gap: {last['id']} {last['from']:.2f}-{last['to']:.2f} s, bed "
-            f"{last['bed_db']:.0f} dB, stays up.",
+            f"longest words window (no pause or gap in it): {last['id']} {last['from']:.2f}-{last['to']:.2f} s, its "
+            f"words from {max(last['from'], words[-1]['start']):.2f} to 9.00 s, bed {last['bed_db']:.0f} dB, stays up.",
             line,
+        )
+        # every pause lies between words and inside the speech: the heading says it holds no lead-in or tail
+        self.assertIn(
+            "marked (gap), between the transcriber's words, from the first word's start to the last word's end, not a "
+            "lead-in or a tail; quote this)",
+            line,
+        )
+        # a words window that runs from a quiet stretch to well before its first word (the lead-in's gap overlapped
+        # that stretch, so it is no window of its own): the line says where its words lie in it
+        win = {"id": "sound:4", "kind": "words", "from": 4.36, "to": 7.03, "bed_db": -27.0, "continuous": True}
+        said = [{"start": 5.98, "end": 6.5}, {"start": 6.6, "end": 7.22}]
+        self.assertEqual(
+            sound.reach_text({"pauses": []}, {}, [win], said),
+            " The longest words window (no pause or gap in it): sound:4 4.36-7.03 s, its words from 5.98 to 7.03 s, "
+            "bed -27 dB, stays up.",
         )
 
     def test_the_same_mix_quieter(self):
