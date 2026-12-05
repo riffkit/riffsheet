@@ -460,10 +460,12 @@ class ShortUnresolved(Case):
             [
                 "S1: the camera's fit is unresolved over one frame, 1.000–1.033 s: a hard cut inside fast motion can "
                 "hide there; look at every frame from 0.900 to 1.134 s (`frames DIR --from 0.900 --to 1.134`, no "
-                "`--every`) and decide it as a change inside one shot or a cut (METHOD §3 Camera, §4)",
+                "`--every`) and decide it as a change inside one shot or a cut (references/METHOD.md, section 3, "
+                "Camera; section 4)",
                 "S2: the camera's fit is unresolved over two frames, 3.033–3.100 s: a hard cut inside fast motion can "
                 "hide there; look at every frame from 3.000 to 3.200 s (`frames DIR --from 3.000 --to 3.200`, no "
-                "`--every`) and decide it as a change inside one shot or a cut (METHOD §3 Camera, §4)",
+                "`--every`) and decide it as a change inside one shot or a cut (references/METHOD.md, section 3, "
+                "Camera; section 4)",
             ],
         )
 
@@ -523,7 +525,8 @@ class SoundApart(Case):
                 "13.62 to 18.95 s (UNDER THE VOICE): say in the account's Sound what lies under the voice in each "
                 "part, from the windows of SOUND WINDOWS over that part's pauses and gaps (`pause` and `sound`), and "
                 "that it changes between 10.57 and 13.62 s, or that the numbers leave a part unsettled; where the "
-                "pauses stay up, never write that nothing lies under the voice (METHOD §8)"
+                "pauses stay up, never write that nothing lies under the voice (references/METHOD.md, section 8; this "
+                "line stays listed: it is done when the account's Sound says it)"
             ],
         )
         b = self.make(idx_extra={"audio": {"under_voice": {"pauses": pauses[:5]}}})  # one that stays up

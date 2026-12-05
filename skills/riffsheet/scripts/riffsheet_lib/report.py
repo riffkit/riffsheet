@@ -270,7 +270,8 @@ def lines_table(vsegs, idx=None):
     L += [
         "",
         "Word by word, as the speech recognizer heard them (start times; ~ = not settled on the voice: the "
-        "recognizer's time, followed by the time the sound gives it where only a sound under the voice kept it; or "
+        "recognizer's time, followed by the time the sound gives it where only a sound under the voice kept it "
+        "(where a sound stays up, the voice can lie further in than that time); or "
         "the time of a sound a quiet of 0.2 s or more parts from the rest of the word, followed by every sound the "
         "word holds):",
     ]

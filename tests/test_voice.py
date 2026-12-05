@@ -20,7 +20,7 @@ from tests import clips
 from tests.clips import CLIPS, cs, ok, read
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
-from riffsheet_lib import voice  # noqa: E402
+from riffsheet_lib import report, voice  # noqa: E402
 
 # what is drawn: (kind, start, end, level dBFS, pitch Hz)
 PARTS = [
@@ -433,6 +433,16 @@ class Beat(unittest.TestCase):
             r" L0 0\.\d\d\d–~4\.360 \(sound 4\.4\d\d\) s  \[no word 0\.4\d–0\.4\d\] 0:One@0\.\d\d .*"
             r"2:three@~2\.88 \(sound 2\.9\d\) ",
         )
+        # the time the sound gives such an edge bounds nothing where the sound stays up: both legends say so
+        self.assertIn(
+            "where only a sound under the voice kept it (where a sound stays up, the voice can lie further in than T)",
+            r.stdout,
+        )
+        self.assertIn(
+            "where only a sound under the voice kept it (where a sound stays up, the voice can lie further in than "
+            "that time)",
+            "\n".join(report.lines_table([])),
+        )
 
     def test_each_edge_kept_for_the_sound_under_the_voice_is_listed_with_the_time_the_sound_gives_it(self):
         # the time each edge had before it was set against the sound under the voice: the beat's edge (the beat 5 ms
@@ -444,8 +454,9 @@ class Beat(unittest.TestCase):
         self.assertNotIn("bed_unsettled", self.ix["voice"])
         summary = read(os.path.join(SCANNED["pulse"], "summary.txt"))
         self.assertIn(
-            "edges kept from the recognizer for the sound under the voice, each with the time the sound gives it "
-            f"(where one matters, judge it on frames): One end {kept[('One', 'end')]:.3f} s (~0.880), three start "
+            "edges kept from the recognizer for the sound under the voice, each with the time the sound gives it, "
+            "which bounds nothing: the sound stays up under the voice there, so the voice can lie further in than that "
+            f"time (where one matters, judge it on frames): One end {kept[('One', 'end')]:.3f} s (~0.880), three start "
             f"{kept[('three', 'start')]:.3f} s (~2.880), four. end {kept[('four.', 'end')]:.3f} s (~4.360)\n",
             summary,
         )
@@ -580,8 +591,9 @@ class UnsettledLineEdges(unittest.TestCase):
             {"words": "12-12"},
         ]
         got = self.todo("wide", lines)
-        end = ": settle where the voice starts or ends there on frames or with the sound times and give the line its "
-        end += "`time` (METHOD §5.1), or say under Limits how far off its edge can be"
+        end = ": settle where the voice starts or ends there on frames or with the sound times; where the voice's edge "
+        end += "lies elsewhere than the printed one, give the line its `time` (references/METHOD.md, section 5, rule "
+        end += "1). The line stays listed until it has a `time`; where the printed edge stands, nothing more is needed"
         a, b = runs[(0, "start")]
         c, d = runs[(12, "end")]
         self.assertEqual(

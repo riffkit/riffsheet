@@ -463,7 +463,9 @@ def unsettled_edge_warnings(k, a_, b_, words, vr):
         return []
     return [
         f"vs{k}: " + "; ".join(parts) + ": settle where the voice starts or ends there on frames or with the sound "
-        "times and give the line its `time` (METHOD §5.1), or say under Limits how far off its edge can be"
+        "times; where the voice's edge lies elsewhere than the printed one, give the line its `time` "
+        "(references/METHOD.md, section 5, rule 1). The line stays listed until it has a `time`; where the printed "
+        "edge stands, nothing more is needed"
     ]
 
 
@@ -1238,7 +1240,7 @@ def unread_todo(b):
             )
 
 
-SHORT_UNRESOLVED_FRAMES = 2  # an unresolved stretch this short can be a hard cut inside fast motion (METHOD §3)
+SHORT_UNRESOLVED_FRAMES = 2  # an unresolved stretch this short can be a hard cut inside fast motion (METHOD, section 3)
 AROUND_FRAMES = 3  # frames on each side of it to look at
 
 
@@ -1277,7 +1279,8 @@ def short_unresolved_todo(b):
                 f"{sh['id']}: the camera's fit is unresolved over {'two frames' if n == 2 else 'one frame'}, "
                 f"{fmt_t(u['from'])}–{fmt_t(u['to'])} s: a hard cut inside fast motion can hide there; look at every "
                 f"frame from {fmt_t(lo)} to {fmt_t(hi)} s (`frames DIR --from {fmt_t(lo)} --to {fmt_t(hi)}`, no "
-                "`--every`) and decide it as a change inside one shot or a cut (METHOD §3 Camera, §4)"
+                "`--every`) and decide it as a change inside one shot or a cut (references/METHOD.md, section 3, "
+                "Camera; section 4)"
             )
 
 
@@ -1299,7 +1302,8 @@ def sound_apart_todo(b):
         f"{APART_WORDS[k2]} from {a2:.2f} to {z2:.2f} s (UNDER THE VOICE): say in the account's Sound what lies under "
         f"the voice in each part, from the windows of SOUND WINDOWS over that part's pauses and gaps (`pause` and "
         f"`sound`), and that it changes between {x:.2f} and {y:.2f} s, or that the numbers leave a part unsettled; "
-        "where the pauses stay up, never write that nothing lies under the voice (METHOD §8)"
+        "where the pauses stay up, never write that nothing lies under the voice (references/METHOD.md, section 8; "
+        "this line stays listed: it is done when the account's Sound says it)"
     )
 
 
@@ -1655,7 +1659,8 @@ def build_sheet(d, idx, words, cuts):
                 "recognizer's time, where the sound did not settle the edge (no quiet between two words, the voice "
                 "does not stand out of a sound under it there, the sound runs on past the edge further than a "
                 "recognizer errs, or no stretch of the voice holds the word), followed by '(sound T)', the time the "
-                "sound gives it, where only a sound under the voice kept it; or the time of a sound a quiet of 0.2 s "
+                "sound gives it, where only a sound under the voice kept it (where a sound stays up, the voice can "
+                "lie further in than T); or the time of a sound a quiet of 0.2 s "
                 "or more parts from the rest of the word, followed by '(sounds A–B, ...)', every sound the word holds "
                 "(one is its voice; another can be a knock, a tap, a note or the end of the word before): measure it "
                 "yourself where it matters. "

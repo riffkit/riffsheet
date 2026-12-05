@@ -693,7 +693,8 @@ def voice_lines(ix):
         elif vr.get("bed_kept"):
             L.append(
                 "  edges kept from the recognizer for the sound under the voice, each with the time the sound gives "
-                "it (where one matters, judge it on frames): " + given_times(words, vr["bed_kept"])
+                "it, which bounds nothing: the sound stays up under the voice there, so the voice can lie further in "
+                "than that time (where one matters, judge it on frames): " + given_times(words, vr["bed_kept"])
             )
     if vr.get("runs_on"):
         shown = ", ".join(
