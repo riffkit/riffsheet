@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 sys.path.insert(0, os.path.join(ROOT, "skills", "riffsheet", "scripts"))
 from riffsheet_lib.audio import RISES, onsets  # noqa: E402  (the peaks and rises the summaries count)
-from riffsheet_lib.voice import word_mark  # noqa: E402  ('~' at a word edge the recognizer's time is kept for)
+from riffsheet_lib.voice import word_mark  # noqa: E402  ('~' at a word edge not settled on the voice)
 
 # A beat as the agent's account heads it: "**1. The excuse (0.000-2.750 s).**" or "1. **Hook, 0.000–0.80 s.**"
 BEAT = re.compile(r"^(?:\*\*)?(\d+)\.\s+(?:\*\*)?(.+?)(?:,\s*|\s*\()(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?) s\b")
@@ -107,9 +107,9 @@ class Example:
 
 
 def said_by(item, key):
-    """TEAL where the tool gave an item's value (measured, or a spoken line's time kept from the speech recognizer,
-    which carries a '~'), INK where the agent gave it: its time read on frames, or a spoken line's words where it fixed
-    the transcript's spelling."""
+    """TEAL where the tool gave an item's value (measured, or a spoken line's time not settled on the voice, the speech
+    recognizer's or a `parted` sound's, which carries a '~'), INK where the agent gave it: its time read on frames, or
+    a spoken line's words where it fixed the transcript's spelling."""
     return TEAL if item["_src"].get(key) in ("measured", "recognizer") else INK
 
 
@@ -413,7 +413,7 @@ def social(ex, t, frame):
 
 
 def spoken_times(line):
-    """A spoken line's start and end, each with '~' where the tool kept the recognizer's time, as riffsheet.md
+    """A spoken line's start and end, each with '~' where the tool did not settle it on the voice, as riffsheet.md
     marks it. A time the agent gave has no such mark."""
     a, b = line["time_range"]
     words = line.get("_words")
@@ -428,7 +428,7 @@ def outfit_rules(ex, t, frame):
     p.frame(frame, 40, 40, 360, 640)
     facts = [fact for fact in ex.facts if fact != "one picture at a time"]  # nor for that one here
     marked = any("~" in spoken_times(line) for line in ex.lines)
-    heading(p, ex, facts, "~ the recognizer's time" if marked else None)
+    heading(p, ex, facts, "~ not settled on the voice" if marked else None)
     header, labels = ex.captions[0], ex.captions[1:]
     lanes = [
         ("cuts", 127, [(118, 137, [(*c["span"], TEAL) for c in ex.changes])]),

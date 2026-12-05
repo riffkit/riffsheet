@@ -52,6 +52,13 @@ EDGE_NEAR_S = 0.25
 EDGE_SLACK_S = 0.001  # times are written to the millisecond: a read time and an edge this close are one value
 
 
+def long_pauses(ws):
+    """The pauses over PAUSE_LISTED_S between a run's words: (index of the word before, length to 0.01 s), timed by
+    the words' times as they are, an edge not settled on the voice among them."""
+    gaps = [round(ws[i + 1]["start"] - ws[i]["end"], 2) for i in range(len(ws) - 1)]
+    return [(i, g) for i, g in enumerate(gaps) if g > PAUSE_LISTED_S]
+
+
 def pace_of(ws, text=None):
     """Speaking rate of a run of transcript words. Languages written without spaces are counted
     in characters (about one syllable each), others in words; thresholds per unit. `text` is the line
@@ -70,7 +77,7 @@ def pace_of(ws, text=None):
         PACE_WORDS[0] if rate < lo else PACE_WORDS[1] if rate < mid else PACE_WORDS[2] if rate < hi else PACE_WORDS[3]
     )
     gaps = [round(ws[i + 1]["start"] - ws[i]["end"], 2) for i in range(len(ws) - 1)]
-    pauses = [[round(ws[i]["end"], 2), g] for i, g in enumerate(gaps) if g > PAUSE_LISTED_S]
+    pauses = [[round(ws[i]["end"], 2), g] for i, g in long_pauses(ws)]
     trend = None
     if len(ws) >= TREND_MIN_WORDS:  # word onsets: a word's own length absorbs pauses and line-final drawl
         on = [w["start"] for w in ws]
@@ -390,6 +397,17 @@ def sentence_pause_warnings(k, a_, ws):
     return out
 
 
+def marked_pauses(ws):
+    """A line's pauses over PAUSE_LISTED_S as LINES prints them, [end of the word before, length] as `_pace` holds
+    them, with '~' before the end where that edge is not settled on the voice and before the length where either edge
+    is not."""
+    shown = []
+    for i, g in long_pauses(ws):
+        me, ms = word_mark(ws[i], "end"), word_mark(ws[i + 1], "start")
+        shown.append(f"[{me}{round(ws[i]['end'], 2)}, {me or ms}{g}]")
+    return "[" + ", ".join(shown) + "]"
+
+
 def line_fact(seg, ws, crossing, low, doubt, span, vr=None, words=()):
     """The LINES row `build` prints for one spoken line (vr, words: the scan's voice record and its words, which give a
     '~' edge what the sound gives it)."""
@@ -401,7 +419,7 @@ def line_fact(seg, ws, crossing, low, doubt, span, vr=None, words=()):
         f"  {seg['id']} {ma}{fmt_t(a)}{na}–{mb}{fmt_t(b)}{nb} s{' (read)' if read else ''} {pace['per_s']} "
         f"{pace['unit']}/s = {pace['band']}"
         + (f", {pace['trend']}" if pace["trend"] and pace["trend"] != "even" else "")
-        + (f", pauses {pace['pauses_over_0_4s']}" if pace["pauses_over_0_4s"] else "")
+        + (f", pauses {marked_pauses(ws)}" if pace["pauses_over_0_4s"] else "")
         + (f", crosses {crossing}" if crossing else "")
         + (f", low-prob: {' '.join(low)}" if low else "")
         + (
@@ -422,15 +440,16 @@ def changes_at(idx, times):
 
 def line_times_source(ws):
     """Where a line's times came from: `measured` when its first word's start and its last word's end were both
-    measured on the voice, `recognizer` when either is the speech recognizer's time (marked '~' wherever it is
-    printed; `_words[].by` says which)."""
+    measured on the voice, `recognizer` when either is not settled on the voice: the speech recognizer's time, or the
+    time of a sound only the recognizer's span gives the word (`parted`), marked '~' wherever it is printed;
+    `_words[].by` says which."""
     return "recognizer" if word_mark(ws[0], "start") or word_mark(ws[-1], "end") else "measured"
 
 
 def build_lines(b):
     """Spoken lines: the agent's word ranges with speaker, mode and spelling fixes, their times measured on the voice
-    where the sound settles them and the recognizer's where it does not (or read on frames, checked against the
-    voice's edges), and the pace."""
+    where the sound settles them and, where it does not, the recognizer's or a `parted` sound's, marked '~' (or read
+    on frames, checked against the voice's edges), and the pace."""
     words, given = b.words, b.R.get("lines")
     explicit = given is not None
     if given is None:
@@ -1485,7 +1504,8 @@ def build_sheet(d, idx, words, cuts):
         measured = (idx.get("voice") or {}).get("state") == "measured"
         print(
             f"WORDS language {tm.get('language')}: index:word@start (seconds), '?' = probability < 0.5, "
-            f"'|gap|' = pause of {LINE_PAUSE_S} s or more, '✂' = a new shot. Lines L0, L1 ... are the transcriber's, "
+            f"'|gap|' = pause of {LINE_PAUSE_S} s or more ('|~gap|': an edge of it is not settled on the voice), "
+            f"'✂' = a new shot. Lines L0, L1 ... are the transcriber's, "
             f"not yours (`mouth --line N` takes N; `mouth --words A-B` takes one of your own lines). PACE below gives "
             f"the measured band for each sentence as the transcript punctuates it"
         )
@@ -1498,7 +1518,8 @@ def build_sheet(d, idx, words, cuts):
                 "recognizer errs, or no stretch of the voice holds the word), followed by '(sound T)', the time the "
                 "sound gives it, where only a sound under the voice kept it; or the time of a sound a quiet of 0.2 s "
                 "or more parts from the rest of the word, followed by '(sounds A–B, ...)', every sound the word holds "
-                "(one is the voice; another can be a knock, a tap or a note): measure it yourself where it matters. "
+                "(one is its voice; another can be a knock, a tap, a note or the end of the word before): measure it "
+                "yourself where it matters. "
                 "'[no word A–B]' = sound the measure gives no "
                 "word to (a breath, a hum, a click, a beat, an effect, or words the transcript lacks: look before "
                 "naming it). A breath, a beat or a click just before or after a word's voice, inside the span the "
@@ -1518,9 +1539,10 @@ def build_sheet(d, idx, words, cuts):
                     parts.append(f"[no word {loose[0][0]:.2f}–{loose[0][1]:.2f}]")
                     loose.pop(0)
                 if j:
-                    g = w["start"] - words[idxs[j - 1]]["end"]
+                    p = words[idxs[j - 1]]
+                    g = w["start"] - p["end"]
                     if g >= LINE_PAUSE_S:
-                        parts.append(f"|{g:.2f}|")
+                        parts.append(f"|{word_mark(p, 'end') or word_mark(w, 'start')}{g:.2f}|")
                 for c in cuts:
                     if (words[idxs[j - 1]]["end"] if j else w["start"]) <= c < w["end"] and (j or c > w["start"]):
                         parts.append(f"✂{fmt_t(c)}")

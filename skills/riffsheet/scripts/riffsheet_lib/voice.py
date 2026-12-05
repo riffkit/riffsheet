@@ -42,8 +42,10 @@ trailing s is left out), and a word that starts weakly after a cut can start lat
   other stretch belongs to no word and is listed. Level and band cannot tell a breath as loud as speech from a
   word's first syllable: one the recognizer's span of a word holds is taken as that word's start. Where a quiet of
   0.2 s or more (longer than any inside one word) parts a word's stretches, only that span gave it the ones beyond
-  the quiet from the stretch holding its end, and the edge standing on one of them (a knock, a tap or a note as
-  likely as the voice) keeps the sound's time, marked, with every stretch the word holds listed ("parted");
+  the quiet from its home (the stretch holding its recognizer end, or the last one ending within 0.2 s before it;
+  with neither, the first voiced stretch the span gives it), and the edge standing on one of them (a knock, a tap, a
+  note or the end of the word before, as likely as its own voice) keeps the sound's time, marked, with every
+  stretch the word holds listed ("parted");
 - a word starts where the first stretch it holds starts when that stretch starts with it, and ends where the last
   one ends when that stretch ends with it. Between two words inside one stretch of sound there is no pause to
   measure: the recognizer's time is kept ("joined"). A word no stretch holds keeps the recognizer's times
@@ -466,9 +468,9 @@ def settle(tv, th, words, cuts=(), db=None):
         out[i] = (a, b, sa, sb)
         kept += [[i, side, round(t, 3)] for side, (t, by), now in zip(("start", "end"), was, (sa, sb)) if by != now]
     # a word whose stretches a quiet of REACH_S or more parts (longer than any silence inside one word) is not one
-    # voice: only its recognizer span gave it the stretches beyond that quiet from its home (the one holding its end),
-    # and the edge standing on one of them can be a knock, a tap or a note rather than the voice. Its time stays the
-    # stretch's; it is marked, and the word's stretches are listed ("parted")
+    # voice: only its recognizer span gave it the stretches beyond that quiet from its home (owners_and_homes), and the
+    # edge standing on one of them can be a knock, a tap, a note or the end of the word before rather than its voice.
+    # Its time stays the stretch's; it is marked, and the word's stretches are listed ("parted")
     parted = []
     for i, (a, b, sa, sb) in enumerate(out):
         qs = held.get(i) or []
@@ -714,8 +716,9 @@ def voice_lines(ix):
         more = f" (+{len(vr['parted']) - 8} in index.json)" if len(vr["parted"]) > 8 else ""
         L.append(
             f"  edges on a sound that a quiet of {REACH_S} s or more (longer than any inside one word) parts from the "
-            f"rest of the word: only the recognizer's span gives the word that sound, which can be a knock, a tap or a "
-            f"note rather than the voice (look on frames; the voice is one of the word's sounds): {shown}{more}"
+            f"rest of the word: only the recognizer's span gives the word that sound, which can be a knock, a tap, a "
+            f"note or the end of the word before rather than its voice (look on frames; its voice is one of the word's "
+            f"sounds): {shown}{more}"
         )
     if vr["no_word"]:
         shown = ", ".join(f"{fmt_t(a)}–{fmt_t(b)} s {k}" for a, b, k in vr["no_word"][:8])

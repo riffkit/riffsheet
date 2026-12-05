@@ -467,6 +467,13 @@ class BeatNearTheLine(unittest.TestCase):
             self.assertIn(
                 "edges kept from the recognizer only because of it, each with the time the sound gives it", summary
             )
+            # listed once, as unsettled; the build sheet prints the time the sound gives each from that list
+            self.assertNotIn("bed_kept", x["voice"], name)
+            r = cs("build", SCANNED[name])
+            ok(self, r)
+            self.assertRegex(
+                r.stdout, r" L0 0\.\d\d\d–~4\.360 \(sound 4\.4\d\d\) s .*2:three@~2\.88 \(sound 2\.9\d\) ", name
+            )
         a, b = (ix[n]["_words"] for n in ("pulse39", "pulse40"))
         self.assertEqual([(y["start"], y["end"], y["by"]) for y in a], [(y["start"], y["end"], y["by"]) for y in b])
 
@@ -709,8 +716,9 @@ class Knocks(unittest.TestCase):
         s0 = self.ix["voice"]["parted"][0][2]
         self.assertIn(
             "edges on a sound that a quiet of 0.2 s or more (longer than any inside one word) parts from the rest of "
-            "the word: only the recognizer's span gives the word that sound, which can be a knock, a tap or a note "
-            "rather than the voice (look on frames; the voice is one of the word's sounds): Milk. start "
+            "the word: only the recognizer's span gives the word that sound, which can be a knock, a tap, a note or "
+            "the end of the word before rather than its voice (look on frames; its voice is one of the word's "
+            "sounds): Milk. start "
             f"{s0[0][0]:.3f} s (its sounds {s0[0][0]:.3f}–{s0[0][1]:.3f} s voiced, {s0[1][0]:.3f}–{s0[1][1]:.3f} s "
             "voiced), Oats. end",
             summary,
@@ -943,6 +951,12 @@ class BedNearItsLine(unittest.TestCase):
                 given.update({(i, side): t for i, side, t in rec["bed_unsettled"]["edges"]})
                 self.assertEqual(given, measured, x)
                 self.assertEqual(rec["bed_unsettled"]["nearest_db"][0], round(x, 1), x)
+            # settled, each is listed as kept for the sound under the voice with the same time; unsettled, only once,
+            # under bed_unsettled
+            if state == "yes":
+                self.assertEqual(rec["bed_kept"], [[i, side, measured[(i, side)]] for i, side in kept], x)
+            else:
+                self.assertNotIn("bed_kept", rec, x)
         # the swept pause crossing its line moves nothing: the count is unsettled on both sides of it
         self.assertEqual(runs[-0.1][0], runs[0.0][0])
         self.assertEqual(runs[-0.1][1]["bed_unsettled"]["edges"], runs[0.0][1]["bed_unsettled"]["edges"])

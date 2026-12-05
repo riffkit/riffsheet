@@ -1,6 +1,8 @@
 """Unit tests for what `build` checks of the readings and how riffsheet.md says it, one part at a time, on hand-made
 scan records. No video and no ffmpeg: each test writes the few records the part reads."""
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -192,6 +194,29 @@ class Lines(Case):
             b.line_facts[1],
         )
         self.assertEqual(b.vsegs[1]["_src"]["time_range"], "recognizer")
+
+    def test_a_pause_with_an_edge_not_settled_on_the_voice_is_marked_wherever_it_is_printed(self):
+        # b starts on a knock a quiet parts from its voice (parted) and c's end is kept for a sound under the voice
+        # (bed): the pauses they bound are timed by those edges, so the LINES row, the Pauses column and the build
+        # sheet mark them; riffsheet.json's _pace keeps its numbers
+        ws = [word("a", 0.2, 0.5), word("b", 1.0, 1.3, by=("parted", "sound")),
+              word("c", 1.4, 1.6, by=("sound", "bed")), word("d", 2.2, 2.5)]  # fmt: skip
+        b = self.make({"lines": [{"words": "0-3"}]}, words=ws)
+        build.build_lines(b)
+        self.assertEqual(b.errors, [])
+        self.assertEqual(b.vsegs[0]["_pace"]["pauses_over_0_4s"], [[0.5, 0.5], [1.6, 0.6]])
+        self.assertIn(", pauses [[0.5, ~0.5], [~1.6, ~0.6]]  |", b.line_facts[0])
+        rows = [r.split(" | ") for r in report.lines_table(b.vsegs) if r.startswith("| vs")]
+        self.assertEqual(rows[0][5], "0.50–~1.00, ~1.60–2.20")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            build.build_sheet(b._cleanup, {**b.idx, "transcript_meta": {"lines": [{"i": 0}]}}, ws, [])
+        self.assertIn(" 0:a@0.20 |~0.50| 1:b@~1.00 2:c@1.40 |~0.60| 3:d@2.20\n", out.getvalue())
+        # with every edge settled on the voice, nothing is marked: as before
+        ws = [word("a", 0.2, 0.5), word("b", 1.0, 1.3)]
+        b = self.make({"lines": [{"words": "0-1"}]}, words=ws)
+        build.build_lines(b)
+        self.assertIn(", pauses [[0.5, 0.5]]  |", b.line_facts[0])
 
     def test_where_a_lines_times_and_words_came_from(self):
         # a line's times are `measured` only when its first word's start and its last word's end were both measured on
