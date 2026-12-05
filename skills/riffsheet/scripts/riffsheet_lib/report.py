@@ -282,7 +282,9 @@ def style_words(e):
         return show(p[k]) + tag
 
     ms = e["_measured_style"]
-    none = "none" if ms.get("states_measured") else "not measured"  # measured with none, or not measured at all
+    # states measured, but no value agreed on by half of them or more (a 1-2 px outline, a box behind captions that
+    # follow each other with no gap, a soft shadow can fail to separate from the picture), or not measured at all
+    none = "not found" if ms.get("states_measured") else "not measured"
     fill = (
         val("color")
         if "color" in p
@@ -298,6 +300,7 @@ def style_words(e):
         + f", size {val('approximate_size', lambda s: s.replace('_', ' '))}, fill {fill}, "
         f"outline {val('outline_color') if 'outline_color' in p else none}, "
         f"box {val('box_color') if 'box_color' in p else none}, "
+        + (f"shadow {ms['shadow_color']}, " if ms.get("shadow_color") else "")
         + (
             f"at most {p['cue_max_words']} word{'s' * (p['cue_max_words'] != 1)} at a time"
             + {"seen": " (read)"}.get(src.get("params.cue_max_words"), "")

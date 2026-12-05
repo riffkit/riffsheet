@@ -649,5 +649,32 @@ class EventsNoWord(unittest.TestCase):
         self.assertEqual(md([1]), ["- Rises and drops with no word of a spoken line under them: 5.00 s drop to -40 dB."])
 
 
+class CaptionStyleLine(unittest.TestCase):
+    """riffsheet.md's style line for a caption: an outline or box that states were measured for but no vote settled
+    is `not found`, never `none`; one never measured is `not measured`; a shadow the vote settled is given."""
+
+    def words(self, ms, **params):
+        from riffsheet_lib import report
+
+        p = dict({"position_y_ratio": 0.8, "approximate_size": "medium", "cue_max_words": 3}, **params)
+        src = {"params." + k: "measured" for k in p}
+        return report.style_words({"params": p, "_src": src, "_measured_style": ms})
+
+    def test_not_found_not_measured_and_a_shadow(self):
+        found = {"states": 6, "states_measured": 6, "fill": "#FFFFFF"}
+        self.assertEqual(
+            self.words(found),
+            "y 0.8, size medium, fill white, outline not found, box not found, at most 3 words at a time",
+        )
+        self.assertEqual(
+            self.words({"states": 6, "states_measured": 0}),
+            "y 0.8, size medium, fill not measured, outline not measured, box not measured, at most 3 words at a time",
+        )
+        self.assertEqual(
+            self.words(dict(found, shadow_color="#202020"), outline_color="#000000"),
+            "y 0.8, size medium, fill white, outline #000000, box not found, shadow #202020, at most 3 words at a time",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
