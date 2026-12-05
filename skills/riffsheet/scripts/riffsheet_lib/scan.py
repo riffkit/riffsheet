@@ -584,7 +584,9 @@ def summary_text(ix, out):
                     f"POSSIBLY NOT SPEECH: words {ii[0]}-{ii[-1]} (L{ln['i']}, {fmt_t(ln['start'])}–"
                     f"{fmt_t(ln['end'])} s), by the recognizer's own estimates (not measurements of the sound): "
                     f"{doubt}. Check the mouth before taking them as speech: {CMD} mouth {shlex.quote(out)} "
-                    f"--box x0,y0,x1,y1 --words {ii[0]}-{ii[-1]}"
+                    f"--box x0,y0,x1,y1 --words {ii[0]}-{ii[-1]}; if their language is not the on-screen text's, "
+                    f"also run {CMD} transcribe {shlex.quote(ix['video'])} --out T_xx.json --language xx --compare "
+                    f"{shlex.quote(ix['transcript'] or 'T.json')} (xx: the on-screen text's language code)"
                 )
     for line in untested_lines(stages_of(ix)):
         L.append("TRANSCRIPT: " + line)

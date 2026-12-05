@@ -1509,7 +1509,8 @@ def build_sheet(d, idx, words, cuts):
                 print(
                     f"    POSSIBLY NOT SPEECH, by the recognizer's own estimates (not measurements of the sound): "
                     f"{doubt}. Check the mouth (`mouth --words {idxs[0]}-{idxs[-1]}`) before taking these words "
-                    f"as speech"
+                    f"as speech; if their language is not the on-screen text's, also run `transcribe VIDEO --out "
+                    f"T_xx.json --language xx --compare T.json` (xx: the on-screen text's language code)"
                 )
     if words:
         # pace per sentence as the transcript punctuates it: a line is one sentence, so these are usually the lines

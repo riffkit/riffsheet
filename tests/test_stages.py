@@ -296,7 +296,8 @@ class Stages(unittest.TestCase):
 
 def fake_transcribe(t, *extra, no_speech=0.412):
     """`transcribe` on the main clip with a stand-in for faster-whisper that returns the main clip's two
-    words in one segment with the given no-speech probability, and detects a language at 0.396."""
+    words in one segment with the given no-speech probability, and detects a language at 0.396; the decode's
+    avg_logprob is -0.86 at temperature 0.2 when it detects the language, -0.43 at 0 when one is given."""
     model_dir = tempfile.mkdtemp(prefix="riffsheet-model-", dir=clips.WORK)
     argv = [TOOL, "transcribe", CLIPS["main"], "--out", t] + list(extra)
     code = (
@@ -314,7 +315,8 @@ def fake_transcribe(t, *extra, no_speech=0.412):
         "    def transcribe(s, audio, language=None, **k):\n"
         "        ws = [N(start=2.3, end=2.6, word=' hello', probability=0.9),\n"
         "              N(start=3.0, end=3.4, word=' world', probability=0.9)]\n"
-        f"        seg = N(start=2.3, end=3.4, text=' hello world', no_speech_prob={no_speech!r}, words=ws)\n"
+        f"        seg = N(start=2.3, end=3.4, text=' hello world', no_speech_prob={no_speech!r}, words=ws,\n"
+        "                avg_logprob=-0.43 if language else -0.8612, temperature=0.0 if language else 0.2)\n"
         "        return iter([seg]), N(language=language or 'en', language_probability=1 if language else 0.396)\n"
         "fw = types.ModuleType('faster_whisper')\n"
         f"fw.download_model = lambda *a, **k: {model_dir!r}\n"
@@ -335,9 +337,60 @@ class PossiblyNotSpeech(unittest.TestCase):
         self.assertEqual(list(T)[:2], ["language", "language_probability"])
         self.assertEqual((T["language"], T["language_probability"]), ("en", 0.396))
         self.assertEqual(T["segments"][0]["no_speech_prob"], 0.412)
+        # the decode's own values, next to its no-speech probability, rounded as stored
+        self.assertEqual(list(T["segments"][0])[3:6], ["no_speech_prob", "avg_logprob", "temperature"])
+        self.assertEqual((T["segments"][0]["avg_logprob"], T["segments"][0]["temperature"]), (-0.861, 0.2))
         # a language given, not detected, has no probability of its own
         ok(self, fake_transcribe(t, "--language", "en"))
-        self.assertNotIn("language_probability", json.loads(read(t)))
+        T = json.loads(read(t))
+        self.assertNotIn("language_probability", T)
+        self.assertEqual((T["segments"][0]["avg_logprob"], T["segments"][0]["temperature"]), (-0.43, 0.0))
+
+    def test_compare_prints_each_runs_values_by_stretch(self):
+        # an earlier transcript from another recognizer: one segment before this run's, one overlapping it, and
+        # neither with the decode's values; it loads as before, with nothing new in what scan reads
+        old = os.path.join(clips.WORK, "t earlier.json")
+        with open(old, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "language": "ko",
+                    "segments": [
+                        {"start": 0.5, "end": 1.0, "text": "na", "words": [{"start": 0.5, "end": 1.0, "word": " na"}]},
+                        {"start": 3.0, "end": 4.0, "words": [{"start": 3.0, "end": 4.0, "word": " world"}]},
+                    ],
+                },
+                f,
+            )
+        words, meta = transcript.load_words(old)
+        self.assertEqual(meta["lines"][1], {"i": 1, "start": 3.0, "end": 4.0, "text": ""})
+        self.assertEqual(sorted(words[0]), ["end", "prob", "seg", "start", "word"])
+        t = os.path.join(clips.WORK, "t forced.json")
+        r = fake_transcribe(t, "--language", "en", "--compare", old)
+        ok(self, r)
+        name = max(len(old), len("this run"))
+        self.assertIn(
+            "  segments of both, by stretch of overlapping time (avg_logprob: the recognizer's mean log probability "
+            "per token; temperature above 0: it decoded again after a degenerate decode; both its own values for the "
+            "decode of up to 30 s each segment came from):\n"
+            "    0.50-1.00 s\n"
+            f"      {'this run':<{name}}  no segment\n"
+            f"      {old:<{name}}  0.50-1.00  avg_logprob, temperature not given  na\n"
+            "    2.30-4.00 s\n"
+            f"      {'this run':<{name}}  2.30-3.40  avg_logprob -0.43, temperature 0.0  hello world\n"
+            f"      {old:<{name}}  3.00-4.00  avg_logprob, temperature not given  world\n",
+            r.stdout,
+        )
+        # against the run that detected the language: the same stretch, each run's own values
+        t2 = os.path.join(clips.WORK, "t detected.json")
+        ok(self, fake_transcribe(t2))
+        r = fake_transcribe(t, "--language", "en", "--compare", t2)
+        ok(self, r)
+        self.assertIn(
+            "    2.30-3.40 s\n"
+            f"      {'this run':<{len(t2)}}  2.30-3.40  avg_logprob -0.43, temperature 0.0  hello world\n"
+            f"      {t2}  2.30-3.40  avg_logprob -0.86, temperature 0.2  hello world\n",
+            r.stdout,
+        )
 
     def test_the_threshold_and_what_is_read(self):
         doubt = transcript.speech_doubt
@@ -368,7 +421,12 @@ class PossiblyNotSpeech(unittest.TestCase):
             "Check the mouth before taking them as speech: "
         )
         self.assertIn(flag, r.stdout)
-        self.assertIn(f"mouth {shlex.quote(d)} --box x0,y0,x1,y1 --words 0-1\n", r.stdout)
+        self.assertIn(
+            f"mouth {shlex.quote(d)} --box x0,y0,x1,y1 --words 0-1; if their language is not the on-screen text's, "
+            f"also run {shlex.quote(sys.executable)} -I {shlex.quote(TOOL)} transcribe {shlex.quote(CLIPS['main'])} "
+            f"--out T_xx.json --language xx --compare {shlex.quote(t)} (xx: the on-screen text's language code)\n",
+            r.stdout,
+        )
         tm = index(d)["transcript_meta"]
         self.assertEqual((tm["language_probability"], tm["lines"][0]["no_speech_prob"]), (0.396, 0.412))
         sheet = cs("build", d)
@@ -376,7 +434,9 @@ class PossiblyNotSpeech(unittest.TestCase):
         self.assertIn(
             "    POSSIBLY NOT SPEECH, by the recognizer's own estimates (not measurements of the sound): "
             "no-speech probability 0.41; language en detected with probability 0.40. Check the mouth "
-            "(`mouth --words 0-1`) before taking these words as speech\n",
+            "(`mouth --words 0-1`) before taking these words as speech; if their language is not the on-screen "
+            "text's, also run `transcribe VIDEO --out T_xx.json --language xx --compare T.json` (xx: the on-screen "
+            "text's language code)\n",
             sheet.stdout,
         )
         for args in (

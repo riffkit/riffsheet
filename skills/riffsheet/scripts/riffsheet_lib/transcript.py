@@ -69,7 +69,8 @@ def _is_prob(x):
 # holds speech carry the speech's low value (0.04 on 26 such words, measured). Its own
 # cutoff, 0.6 (no_speech_threshold), skips the whole window as silence only when the window also decoded with
 # an average log probability under -1.0, so the windows it returns are under 0.6 or were decoded confidently:
-# the phrase it returned over music where nobody speaks measured 0.41 (small model), under that cutoff. Clear
+# the stock phrase it returned over music, in a language it chose wrongly for the vocal, measured 0.41 (small
+# model), under that cutoff. Clear
 # speech to the camera measured 0.011. Half the cutoff sits under the first with a margin and far over the
 # second. Two clips: a starting value, not a calibration; a line flagged in error costs one `mouth` view.
 NO_SPEECH_DOUBT = 0.3
@@ -176,7 +177,12 @@ def _recognize(WhisperModel, path, audio, a):
                 "start": round(sg.start, 2),
                 "end": round(sg.end, 2),
                 "text": sg.text.strip(),
+                # the recognizer's own values for the decode (up to 30 s) the segment came from, the same on every
+                # segment of it: its mean log probability per token, and the temperature of the decode it kept
+                # (above 0: the first decode looked degenerate and it decoded again, sampling)
                 "no_speech_prob": round(sg.no_speech_prob, 3),
+                "avg_logprob": round(sg.avg_logprob, 3),
+                "temperature": round(sg.temperature, 2),
                 "words": [
                     {
                         "start": round(w.start, 2),
@@ -297,6 +303,54 @@ def cmd_transcribe(a):
         print(
             f"  words that differ from {a.compare} ({len(diffs)}):" + ("".join("\n    " + x for x in diffs) or " none")
         )
+        print(
+            "  segments of both, by stretch of overlapping time (avg_logprob: the recognizer's mean log probability "
+            "per token; temperature above 0: it decoded again after a degenerate decode; both its own values for "
+            "the decode of up to 30 s each segment came from):"
+        )
+        print("\n".join(segment_stretches([("this run", segments_of(a.out)), (a.compare, segments_of(a.compare))])))
+
+
+def segments_of(path):
+    """A transcript's segments as `--compare` prints them: times, text and the recognizer's avg_logprob and
+    temperature where the transcript gives them (None where it does not). The file was read by load_words first."""
+    d = read_json(path, "transcript")
+    segs = d.get("segments", []) if isinstance(d, dict) else d
+    out = []
+    for s in segs:
+        ws = s.get("words") or []
+        text = str(s.get("text", "")).strip() or join_words([str(w.get("word", "")).strip() for w in ws])
+        lp, tp = s.get("avg_logprob"), s.get("temperature")
+        num = all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (lp, tp))
+        out.append((float(s["start"]), float(s["end"]), text, (float(lp), float(tp)) if num else None))
+    return out
+
+
+def segment_stretches(runs):
+    """Lines for `--compare`: the segments of runs [(name, segments_of(...)), ...] grouped into stretches, each a run
+    of segments of either that overlap in time, with each run's segments in it or `no segment`."""
+    tagged = sorted(((s, k) for k, (_, segs) in enumerate(runs) for s in segs), key=lambda x: (x[0][:2], x[1]))
+    groups = []
+    for s, k in tagged:
+        if groups and s[0] < groups[-1][1]:
+            groups[-1][1] = max(groups[-1][1], s[1])
+            groups[-1][2].append((s, k))
+        else:
+            groups.append([s[0], s[1], [(s, k)]])
+    if not groups:
+        return ["    none: neither run has a segment"]
+    width = max(len(name) for name, _ in runs)
+    L = []
+    for a, b, members in groups:
+        L.append(f"    {a:.2f}-{b:.2f} s")
+        for k, (name, _) in enumerate(runs):
+            mine = [s for s, j in members if j == k]
+            if not mine:
+                L.append(f"      {name:<{width}}  no segment")
+            for s0, s1, text, v in mine:
+                vals = f"avg_logprob {v[0]:.2f}, temperature {v[1]:.1f}" if v else "avg_logprob, temperature not given"
+                L.append(f"      {name:<{width}}  {s0:.2f}-{s1:.2f}  {vals}  {text}")
+    return L
 
 
 def counts_by_character(ch):
