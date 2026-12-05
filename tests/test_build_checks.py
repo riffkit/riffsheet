@@ -446,6 +446,47 @@ class DrawnElements(Case):
         self.assertEqual((b.errors, [t for t in b.todo if "G1" in t]), ([], []))
 
 
+class ShortUnresolved(Case):
+    def test_a_camera_stretch_unresolved_over_one_or_two_frames_is_left_to_do(self):
+        # S1: one frame at 1.000-1.033 s and five at 2.000-2.167 s; S2: two frames right after its start
+        b = self.make()
+        b.idx["shots"][0]["camera"] = {
+            "unresolved": [{"from": 1.0, "to": 1.033, "why": "x"}, {"from": 2.0, "to": 2.167, "why": "x"}]
+        }
+        b.idx["shots"][1]["camera"] = {"unresolved": [{"from": 3.033, "to": 3.1, "why": "x"}]}
+        build.short_unresolved_todo(b)
+        self.assertEqual(
+            b.todo,
+            [
+                "S1: the camera's fit is unresolved over one frame, 1.000–1.033 s: a hard cut inside fast motion can "
+                "hide there; look at every frame from 0.900 to 1.133 s (`frames DIR --from 0.900 --to 1.133`, no "
+                "`--every`) and decide it as a change inside one shot or a cut (METHOD §3 Camera, §4)",
+                "S2: the camera's fit is unresolved over two frames, 3.033–3.100 s: a hard cut inside fast motion can "
+                "hide there; look at every frame from 3.000 to 3.200 s (`frames DIR --from 3.000 --to 3.200`, no "
+                "`--every`) and decide it as a change inside one shot or a cut (METHOD §3 Camera, §4)",
+            ],
+        )
+
+    def test_a_frames_run_that_shows_every_frame_around_it_settles_it(self):
+        def frames(window, every=1):
+            n = len(build.frames_between(b.pts, *window)[::every])
+            return {"cmd": "frames", "window": window, "box": None, "images": [{"path": "look/f.jpg", "cells": n}]}
+
+        b = self.make()
+        b.idx["shots"][0]["camera"] = {"unresolved": [{"from": 1.0, "to": 1.033, "why": "x"}]}
+        for runs, left in (
+            ([frames([0.9, 1.133])], 0),  # the printed window, every frame
+            ([frames([0.96, 1.07])], 0),  # one frame before it to one after
+            ([frames([0.6, 1.4], every=4)], 1),  # every fourth frame: 1.033 is not shown
+            ([frames([0.99, 1.2])], 1),  # from the stretch's own first frame: the frame before it is not shown
+            ([{**frames([0.9, 1.133]), "cmd": "mouth"}], 1),  # mouth shows the mouth's frames only
+        ):
+            b.todo = []
+            b.idx["followups"] = runs
+            build.short_unresolved_todo(b)
+            self.assertEqual(len(b.todo), left, runs)
+
+
 class SoundApart(Case):
     def test_the_two_kinds_of_pause_lying_apart_in_time_are_left_to_do(self):
         pauses = [[3.64, 4.05, -62.2, "silent"], [5.06, 5.31, -57.9, "silent"], [9.84, 10.04, -46.6, "between"],

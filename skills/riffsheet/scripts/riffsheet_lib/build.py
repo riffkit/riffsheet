@@ -32,7 +32,7 @@ from .constants import (
 from .layers import _near, withdrawn
 from .picture import FLASHES
 from .report import PLACEHOLDERS, report_md
-from .scandir import load_dir
+from .scandir import frames_between, load_dir
 from .schema import ANALYSIS_SCHEMA, validate
 from .sound import APART_WORDS, load_sound, pauses_apart
 from .transcript import counts_by_character, is_unspaced_script, join_words, speech_doubt
@@ -1166,6 +1166,38 @@ def unread_todo(b):
             )
 
 
+SHORT_UNRESOLVED_FRAMES = 2  # an unresolved stretch this short can be a hard cut inside fast motion (METHOD §3)
+AROUND_FRAMES = 3  # frames on each side of it to look at
+
+
+def short_unresolved_todo(b):
+    """Each stretch over which the scan's camera fit is unresolved for SHORT_UNRESOLVED_FRAMES frames or fewer, with
+    the frames to look at around it, until a `frames` run shows every frame from one frame before it to one after."""
+    fi = b.frame_s
+    runs = [f for f in b.idx.get("followups") or [] if f.get("cmd") == "frames" and f.get("window")]
+
+    def every_frame(f, a, z):
+        w = f["window"]
+        shown = sum(im.get("cells") or 0 for im in f.get("images") or [] if isinstance(im, dict))
+        return w[0] <= a + 1e-6 and w[1] >= z - 1e-6 and shown == len(frames_between(b.pts, *w))
+
+    for sh in b.idx["shots"]:
+        for u in (sh.get("camera") or {}).get("unresolved") or []:
+            n = round((u["to"] - u["from"]) / fi)
+            if n > SHORT_UNRESOLVED_FRAMES:
+                continue
+            if any(every_frame(f, u["from"] - fi, u["to"] + fi) for f in runs):
+                continue
+            lo = max(sh["start"], u["from"] - AROUND_FRAMES * fi)
+            hi = min(sh["end"], u["to"] + AROUND_FRAMES * fi)
+            b.todo.append(
+                f"{sh['id']}: the camera's fit is unresolved over {'two frames' if n == 2 else 'one frame'}, "
+                f"{fmt_t(u['from'])}–{fmt_t(u['to'])} s: a hard cut inside fast motion can hide there; look at every "
+                f"frame from {fmt_t(lo)} to {fmt_t(hi)} s (`frames DIR --from {fmt_t(lo)} --to {fmt_t(hi)}`, no "
+                "`--every`) and decide it as a change inside one shot or a cut (METHOD §3 Camera, §4)"
+            )
+
+
 def sound_apart_todo(b):
     """Where UNDER THE VOICE's two kinds of pause lie apart in time (sound.pauses_apart): what lies under the voice is
     said for each part apart. Nothing in the readings or the account settles it, so it stays listed."""
@@ -1373,6 +1405,7 @@ def built(d, idx, pts, words, R, account=None):
         stage(b)
     caption_word_prompts(b)
     unread_todo(b)
+    short_unresolved_todo(b)
     sound_apart_todo(b)
     if account is None:
         b.todo.append("no account (--account): riffsheet.md holds the measured tables only")
