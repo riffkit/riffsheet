@@ -31,7 +31,7 @@ Times to 0.01 s, measured on the voice (~ = not settled on the voice: the speech
 | vs3 | 00:04.25–00:05.82 | the woman trying on the four outfits | on camera | 2.55 words/s, measured | none | “ajustado con ajustado, sí,” |
 | vs4 | 00:06.38–00:07.83 | the woman trying on the four outfits | on camera | 2.77 words/s, measured | ~7.22–7.54 | “holgado con holgado, sí.” |
 
-Word by word, as the speech recognizer heard them (start times; ~ = not settled on the voice: the recognizer's time, followed by the time the sound gives it where only a sound under the voice kept it; or the time of a sound a quiet of 0.2 s or more parts from the rest of the word, followed by every sound the word holds):
+Word by word, as the speech recognizer heard them (start times; ~ = not settled on the voice: the recognizer's time, followed by the time the sound gives it where only a sound under the voice kept it (where a sound stays up, the voice can lie further in than that time); or the time of a sound a quiet of 0.2 s or more parts from the rest of the word, followed by every sound the word holds):
 - vs1: Acuérdate, 0.24 · ajustado 0.90 · con ~1.32 · olado, ~1.48 · sí, 1.94
 - vs2: olvado 2.56 · con ~2.84 · ajustado, ~3.00 · no, 3.77
 - vs3: ajustado 4.25 · con ~4.70 · ajustado, ~4.86 · sí, 5.52
