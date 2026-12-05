@@ -459,7 +459,7 @@ class ShortUnresolved(Case):
             b.todo,
             [
                 "S1: the camera's fit is unresolved over one frame, 1.000–1.033 s: a hard cut inside fast motion can "
-                "hide there; look at every frame from 0.900 to 1.133 s (`frames DIR --from 0.900 --to 1.133`, no "
+                "hide there; look at every frame from 0.900 to 1.134 s (`frames DIR --from 0.900 --to 1.134`, no "
                 "`--every`) and decide it as a change inside one shot or a cut (METHOD §3 Camera, §4)",
                 "S2: the camera's fit is unresolved over two frames, 3.033–3.100 s: a hard cut inside fast motion can "
                 "hide there; look at every frame from 3.000 to 3.200 s (`frames DIR --from 3.000 --to 3.200`, no "
@@ -475,16 +475,38 @@ class ShortUnresolved(Case):
         b = self.make()
         b.idx["shots"][0]["camera"] = {"unresolved": [{"from": 1.0, "to": 1.033, "why": "x"}]}
         for runs, left in (
-            ([frames([0.9, 1.133])], 0),  # the printed window, every frame
+            ([frames([0.9, 1.134])], 0),  # the printed window, every frame
             ([frames([0.96, 1.07])], 0),  # one frame before it to one after
             ([frames([0.6, 1.4], every=4)], 1),  # every fourth frame: 1.033 is not shown
             ([frames([0.99, 1.2])], 1),  # from the stretch's own first frame: the frame before it is not shown
-            ([{**frames([0.9, 1.133]), "cmd": "mouth"}], 1),  # mouth shows the mouth's frames only
+            ([{**frames([0.9, 1.134]), "cmd": "mouth"}], 1),  # mouth shows the mouth's frames only
         ):
             b.todo = []
             b.idx["followups"] = runs
             build.short_unresolved_todo(b)
             self.assertEqual(len(b.todo), left, runs)
+
+    def test_a_run_of_the_printed_command_settles_its_line(self):
+        # one stretch inside a shot, and one at the first frame and one at the last of a shot, where the window stops
+        # at the shot's edge; 4.067 and 4.033 s round the frames at 4.0667 and 4.0333 s inward, so the printed times
+        # are rounded outward
+        b = self.make(cuts=(3.0, 4.067, 5.033))
+        for k, us in ((0, [(1.0, 1.033)]), (1, [(3.0, 3.033), (4.0, 4.033)]), (2, [(4.067, 4.1), (4.967, 5.0)])):
+            b.idx["shots"][k]["camera"] = {"unresolved": [{"from": a, "to": z, "why": "x"} for a, z in us]}
+        build.short_unresolved_todo(b)
+        printed = [t.split("`frames DIR --from ")[1].split("`")[0].split(" --to ") for t in b.todo]
+        self.assertEqual(
+            printed,
+            [["0.900", "1.134"], ["3.000", "3.134"], ["3.900", "4.034"], ["4.066", "4.200"], ["4.866", "5.000"]],
+        )
+        lines = list(b.todo)
+        for line, (a, z) in zip(lines, printed):
+            window = [float(a), float(z)]
+            n = len(build.frames_between(b.pts, *window))
+            b.todo = []
+            b.idx["followups"] = [{"cmd": "frames", "window": window, "images": [{"path": "f.jpg", "cells": n}]}]
+            build.short_unresolved_todo(b)
+            self.assertEqual(b.todo, [x for x in lines if x != line], window)
 
 
 class SoundApart(Case):
@@ -499,14 +521,27 @@ class SoundApart(Case):
             [
                 "sound under the voice: the pauses that fall lie from 3.64 to 11.02 s and those that stay up from "
                 "13.62 to 18.95 s (UNDER THE VOICE): say in the account's Sound what lies under the voice in each "
-                "part, from that part's pause windows in SOUND WINDOWS, and that it changes between 11.02 and 13.62 "
-                "s, or that the numbers leave a part unsettled; where the pauses stay up, never write that nothing "
-                "lies under the voice (METHOD §8)"
+                "part, from the windows of SOUND WINDOWS over that part's pauses and gaps (`pause` and `sound`), and "
+                "that it changes between 10.57 and 13.62 s, or that the numbers leave a part unsettled; where the "
+                "pauses stay up, never write that nothing lies under the voice (METHOD §8)"
             ],
         )
         b = self.make(idx_extra={"audio": {"under_voice": {"pauses": pauses[:5]}}})  # one that stays up
         build.sound_apart_todo(b)
         self.assertEqual(b.todo, [])
+
+    def test_the_change_lies_inside_the_pause_that_falls_next_to_the_other_kind(self):
+        # a pause falls where its quietest 20 ms does: the sound can stay up into the first one that falls (here to
+        # 23.94 s), so the change lies before that pause's end, not its start
+        pauses = [[8.23, 8.64, -52.7, "continues"], [22.60, 23.11, -58.8, "continues"],
+                  [23.71, 24.48, -120.0, "silent"], [27.14, 27.78, -120.0, "silent"]]  # fmt: skip
+        b = self.make(idx_extra={"audio": {"under_voice": {"pauses": pauses}}})
+        build.sound_apart_todo(b)
+        self.assertEqual(len(b.todo), 1)
+        self.assertIn(
+            "the pauses that stay up lie from 8.23 to 23.11 s and those that fall from 23.71 to 27.78 s", b.todo[0]
+        )
+        self.assertIn("and that it changes between 23.11 and 24.48 s,", b.todo[0])
 
 
 class Withdraw(Case):

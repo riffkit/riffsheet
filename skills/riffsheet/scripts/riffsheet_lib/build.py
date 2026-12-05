@@ -32,7 +32,7 @@ from .constants import (
 from .layers import _near, withdrawn
 from .picture import FLASHES
 from .report import PLACEHOLDERS, report_md
-from .scandir import frames_between, load_dir
+from .scandir import frames_between, load_dir, nearest_frame
 from .schema import ANALYSIS_SCHEMA, validate
 from .sound import APART_WORDS, load_sound, pauses_apart
 from .transcript import counts_by_character, is_unspaced_script, join_words, speech_doubt
@@ -403,10 +403,10 @@ EDGE_CLUES = (RUNS_ON, BED, PARTED)
 
 def unsettled_edge_warnings(k, a_, b_, words, vr):
     """For a line with no `time` (words a_ to b_ of `words`; vr: the scan's voice record): its first word's start and
-    its last word's end where they are `~` for a sound (a sound runs on into the edge, stays up under the voice there,
-    or a quiet parts it from the rest of the word), with what the sound gives each, and a voiced sound no word holds,
-    FRICATIVE_MIN_S or longer, that starts within REACH_S after the line's end or ends within REACH_S before its start
-    (its own last or first syllable can lie there); one TO DO line, or none."""
+    its last word's end where they are `~` for a sound (a sound runs on into the edge, stays up under the voice there
+    or may, or a quiet parts it from the rest of the word), with what the sound gives each, and a voiced sound no word
+    holds, FRICATIVE_MIN_S or longer, that starts within REACH_S after the line's end or ends within REACH_S before its
+    start (its own last or first syllable can lie there); one TO DO line, or none."""
     vr = vr or {}
     parts = []
     for i, side in ((a_, "start"), (b_, "end")):
@@ -424,6 +424,14 @@ def unsettled_edge_warnings(k, a_, b_, words, vr):
                 else f"a sound runs on out of it, {fmt_t(x0)}–{fmt_t(x1)} s"
             )
             parts.append(f"its {side} ~{fmt_t(w[side])} s is the recognizer's ({why})")
+        elif by == BED and vr.get("bed_unsettled"):  # the edges are set against the sound as if it stays up
+            note = sound_note(vr, words, w, side, fmt_t).strip()[1:-1]  # "sound T"
+            parts.append(
+                f"its {side} ~{fmt_t(w[side])} s is the recognizer's ("
+                + (f"{note} s, which holds if nothing lies under the voice there; " if note else "")
+                + "whether a sound stays up under the voice is unsettled, and where one does the voice can lie "
+                "further in)"
+            )
         elif by == BED:
             note = sound_note(vr, words, w, side, fmt_t).strip()[1:-1]  # "sound T"
             parts.append(
@@ -1236,24 +1244,35 @@ AROUND_FRAMES = 3  # frames on each side of it to look at
 
 def short_unresolved_todo(b):
     """Each stretch over which the scan's camera fit is unresolved for SHORT_UNRESOLVED_FRAMES frames or fewer, with
-    the frames to look at around it, until a `frames` run shows every frame from one frame before it to one after."""
-    fi = b.frame_s
+    the frames to look at around it (AROUND_FRAMES on each side, within the shot), until a `frames` run shows every
+    frame from one frame before it to one after, within the shot. Frames are compared by index, and the times printed
+    are rounded outward to the ms, so a run of the printed command shows every frame it names."""
+    fi, pts = b.frame_s, b.pts
     runs = [f for f in b.idx.get("followups") or [] if f.get("cmd") == "frames" and f.get("window")]
 
-    def every_frame(f, a, z):
-        w = f["window"]
-        shown = sum(im.get("cells") or 0 for im in f.get("images") or [] if isinstance(im, dict))
-        return w[0] <= a + 1e-6 and w[1] >= z - 1e-6 and shown == len(frames_between(b.pts, *w))
+    def shown(f):
+        """The frames a `frames` run showed: every frame of its window, or none where it skipped some (`--every`)."""
+        sel = frames_between(pts, *f["window"])
+        cells = sum(im.get("cells") or 0 for im in f.get("images") or [] if isinstance(im, dict))
+        return set(sel) if cells == len(sel) else set()
+
+    def outward(i, side):
+        """Frame i's time rounded to the ms away from the frames it bounds (side -1: before them, 1: after)."""
+        t = round(pts[i], 3)
+        return t - 0.001 if side < 0 and t > pts[i] + 1e-6 else t + 0.001 if side > 0 and t < pts[i] - 1e-6 else t
 
     for sh in b.idx["shots"]:
+        s0, s1 = sh["frames"]
         for u in (sh.get("camera") or {}).get("unresolved") or []:
             n = round((u["to"] - u["from"]) / fi)
             if n > SHORT_UNRESOLVED_FRAMES:
                 continue
-            if any(every_frame(f, u["from"] - fi, u["to"] + fi) for f in runs):
+            i0, i1 = nearest_frame(pts, u["from"]), nearest_frame(pts, u["to"])
+            need = set(range(max(s0, i0 - 1), min(s1, i1 + 1) + 1))
+            if any(need <= shown(f) for f in runs):
                 continue
-            lo = max(sh["start"], u["from"] - AROUND_FRAMES * fi)
-            hi = min(sh["end"], u["to"] + AROUND_FRAMES * fi)
+            lo = outward(max(s0, i0 - AROUND_FRAMES), -1)
+            hi = outward(min(s1, i1 + AROUND_FRAMES), 1)
             b.todo.append(
                 f"{sh['id']}: the camera's fit is unresolved over {'two frames' if n == 2 else 'one frame'}, "
                 f"{fmt_t(u['from'])}–{fmt_t(u['to'])} s: a hard cut inside fast motion can hide there; look at every "
@@ -1264,17 +1283,23 @@ def short_unresolved_todo(b):
 
 def sound_apart_todo(b):
     """Where UNDER THE VOICE's two kinds of pause lie apart in time (sound.pauses_apart): what lies under the voice is
-    said for each part apart. Nothing in the readings or the account settles it, so it stays listed."""
-    runs = pauses_apart(((b.idx.get("audio") or {}).get("under_voice") or {}).get("pauses") or [])
+    said for each part apart. Nothing in the readings or the account settles it, so it stays listed. A pause that stays
+    up does so throughout (its quietest 20 ms does), and one that falls does somewhere inside it, so the change lies
+    between the start of the last pause that falls and that of the first that stays up, or between the end of the last
+    that stays up and that of the first that falls."""
+    pauses = ((b.idx.get("audio") or {}).get("under_voice") or {}).get("pauses") or []
+    runs = pauses_apart(pauses)
     if not runs:
         return
-    (k1, _, a1, z1), (k2, _, a2, z2) = runs
+    (k1, n1, a1, z1), (k2, _, a2, z2) = runs
+    last, first = sorted(p for p in pauses if p[3] in APART_WORDS)[n1 - 1 : n1 + 1]
+    x, y = (last[0], first[0]) if k1 == "silent" else (last[1], first[1])
     b.todo.append(
         f"sound under the voice: the pauses that {APART_WORDS[k1]} lie from {a1:.2f} to {z1:.2f} s and those that "
         f"{APART_WORDS[k2]} from {a2:.2f} to {z2:.2f} s (UNDER THE VOICE): say in the account's Sound what lies under "
-        f"the voice in each part, from that part's pause windows in SOUND WINDOWS, and that it changes between "
-        f"{z1:.2f} and {a2:.2f} s, or that the numbers leave a part unsettled; where the pauses stay up, never write "
-        "that nothing lies under the voice (METHOD §8)"
+        f"the voice in each part, from the windows of SOUND WINDOWS over that part's pauses and gaps (`pause` and "
+        f"`sound`), and that it changes between {x:.2f} and {y:.2f} s, or that the numbers leave a part unsettled; "
+        "where the pauses stay up, never write that nothing lies under the voice (METHOD §8)"
     )
 
 

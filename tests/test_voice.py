@@ -137,10 +137,12 @@ KNOCKS_WORDS = [
     ("Figs.", [("Figs.", 4.98, 5.72)]),
 ]
 # a voiced sound no word holds 0.07 s after One.'s voice (its own last syllable, a breath or a laugh can lie there),
-# and an unvoiced tick of 0.03 s 0.07 s after Two.'s (too short to be a fricative)
+# an unvoiced hiss of 0.08 s no word holds 0.12 s before Two.'s, and an unvoiced tick of 0.03 s 0.07 s after Two.'s
+# (too short to be a fricative)
 TAIL = [
     ("voiced", 0.50, 0.90, -20, 150),  # One.
     ("voiced", 0.97, 1.12, -26, 120),  # no word
+    ("hiss", 1.50, 1.58, -30, None),  # no word
     ("voiced", 1.70, 2.10, -20, 160),  # Two.
     ("hiss", 2.17, 2.20, -30, None),  # a tick
 ]
@@ -547,9 +549,10 @@ class BedChangesAtTheEdge(unittest.TestCase):
 
 class UnsettledLineEdges(unittest.TestCase):
     """`build` lists under TO DO, for a line with no `time`, a start or end kept `~` for a sound it can be settled by (a
-    sound runs on into it, a sound stays up under the voice there, or a quiet parts it from the rest of its word) and
-    a voiced sound no word holds, 0.05 s or longer, within 0.2 s past the line's end or before its start; a line given
-    its `time` is not listed, and neither is a beat or a tick too short to be a syllable."""
+    sound runs on into it, a sound stays up under the voice there or may, or a quiet parts it from the rest of its
+    word) and a voiced sound no word holds, 0.05 s or longer, within 0.2 s past the line's end or before its start; a
+    line given its `time` is not listed, and neither is a beat or a tick too short to be a syllable, or an unvoiced
+    sound."""
 
     def todo(self, name, lines):
         """The TO DO lines build prints for the readings' lines, those about a spoken line's edges."""
@@ -615,6 +618,22 @@ class UnsettledLineEdges(unittest.TestCase):
         )
         self.assertEqual(self.todo("pulse", [{"words": "0-3", "time": [0.5, 4.4]}]), [])
 
+    def test_an_edge_kept_where_whether_a_sound_stays_up_is_unsettled(self):
+        # the chord 19 and 20 dB under the voice: whether it stays up is unsettled (in 5 of 5 pauses, then 0 of 5), so
+        # the line says so, and that the time the sound gives the edge holds if nothing lies under the voice there
+        for name in ("pulse39", "pulse40"):
+            (kept,) = [t for i, side, t in index(name)["voice"]["bed_unsettled"]["edges"] if (i, side) == (3, "end")]
+            got = self.todo(name, [{"words": "0-3"}])
+            self.assertEqual(len(got), 1, got)
+            self.assertTrue(
+                got[0].startswith(
+                    f"vs1: its end ~4.360 s is the recognizer's (sound {kept:.3f} s, which holds if nothing lies under "
+                    "the voice there; whether a sound stays up under the voice is unsettled, and where one does the "
+                    "voice can lie further in): settle"
+                ),
+                (name, got),
+            )
+
     def test_an_edge_on_a_sound_a_quiet_parts_from_its_word(self):
         # Milk. starts on a knock 0.36 s before its voice; Oats. ends on a knock 0.30 s after it
         got = self.todo("knocks", [{"words": f"{k}-{k}"} for k in range(4)])
@@ -628,14 +647,26 @@ class UnsettledLineEdges(unittest.TestCase):
     def test_a_voiced_sound_right_after_the_line(self):
         ix = index("tail")
         one, two = ix["_words"]
-        tail, tick = ix["voice"]["no_word"]
-        for got, want in ((one["end"], 0.90), (tail[0], 0.97), (tail[1], 1.12), (tick[0], 2.17), (tick[1], 2.20)):
+        tail, hiss, tick = ix["voice"]["no_word"]
+        for got, want in (
+            (one["end"], 0.90),
+            (tail[0], 0.97),
+            (tail[1], 1.12),
+            (hiss[0], 1.50),
+            (hiss[1], 1.58),
+            (two["start"], 1.70),
+            (tick[0], 2.17),
+            (tick[1], 2.20),
+        ):
             self.assertAlmostEqual(got, want, delta=TOL)
-        self.assertEqual((tail[2], tick[2]), ("voiced", "unvoiced"))
+        self.assertEqual((tail[2], hiss[2], tick[2]), ("voiced", "unvoiced", "unvoiced"))
+        self.assertEqual(two["by"], ["sound", "sound"])
         got = self.todo("tail", [{"words": "0-0"}, {"words": "1-1"}])
         gap = tail[0] - one["end"]
         self.assertAlmostEqual(gap, 0.07, delta=2 * TOL)
-        self.assertEqual(len(got), 1, got)  # nothing for Two.: the tick after it is unvoiced and 0.03 s long
+        # nothing for Two.: the hiss before it is unvoiced (0.08 s long, ending 0.12 s before its start), and the tick
+        # after it unvoiced and 0.03 s long
+        self.assertEqual(len(got), 1, got)
         self.assertTrue(
             got[0].startswith(
                 f"vs1: a voiced sound no word holds, {tail[0]:.3f}–{tail[1]:.3f} s, starts {gap:.3f} s after its end "

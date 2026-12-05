@@ -1703,8 +1703,8 @@
   },
   "todo": [
    "text region cap: 6 state(s) no caption or graphic reads (T5, T6, T7, T8, T9, T10): read each that shows a caption; leave those that show only the picture behind",
-   "S1: the camera's fit is unresolved over two frames, 3.167–3.250 s: a hard cut inside fast motion can hide there; look at every frame from 3.042 to 3.375 s (`frames DIR --from 3.042 --to 3.375`, no `--every`) and decide it as a change inside one shot or a cut (METHOD §3 Camera, §4)",
-   "S1: the camera's fit is unresolved over one frame, 4.167–4.208 s: a hard cut inside fast motion can hide there; look at every frame from 4.042 to 4.250 s (`frames DIR --from 4.042 --to 4.250`, no `--every`) and decide it as a change inside one shot or a cut (METHOD §3 Camera, §4)"
+   "S1: the camera's fit is unresolved over two frames, 3.167–3.250 s: a hard cut inside fast motion can hide there; look at every frame from 3.041 to 3.375 s (`frames DIR --from 3.041 --to 3.375`, no `--every`) and decide it as a change inside one shot or a cut (METHOD §3 Camera, §4)",
+   "S1: the camera's fit is unresolved over one frame, 4.167–4.208 s: a hard cut inside fast motion can hide there; look at every frame from 4.041 to 4.209 s (`frames DIR --from 4.041 --to 4.209`, no `--every`) and decide it as a change inside one shot or a cut (METHOD §3 Camera, §4)"
   ]
  }
 }
