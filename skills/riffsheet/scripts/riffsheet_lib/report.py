@@ -410,6 +410,16 @@ def sound_md(idx, A):
         fl = [f for _, _, f, _ in uv["pauses"]]
         if len(fl) > PAUSES_LISTED:  # the range and the median; every pause is in riffsheet.json
             floors = f"from {min(fl):.0f} to {max(fl):.0f} dB, median {sorted(fl)[len(fl) // 2]:.0f} dB"
+            # and where each kind lies, from its earliest pause to its latest: the verdict covers only their time
+            reach = []
+            kinds = (("continues", "stay up"), ("silent", "fall to near silence"), ("between", "stay in between"))
+            for kind, what in kinds:
+                ps = [(a, b) for a, b, _, k in uv["pauses"] if k == kind]
+                if ps:
+                    at = f"from {min(a for a, _ in ps):.2f} to {max(b for _, b in ps):.2f} s"
+                    reach.append(f"{'the pauses that' if not reach else 'those that'} {what} lie {at}")
+            if reach:
+                floors += "; " + ", ".join(reach)
         else:
             floors = ", ".join(f"{a:.2f}–{b:.2f} s {f:.0f} dB" for a, b, f, _ in uv["pauses"]) or "none"
         bq = au.get("bands_in_quiet")

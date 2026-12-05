@@ -676,5 +676,35 @@ class CaptionStyleLine(unittest.TestCase):
         )
 
 
+class UnderTheVoiceLine(unittest.TestCase):
+    """riffsheet.md's line for UNDER THE VOICE: past 8 pauses, the floors' range and median, and where the pauses of
+    each kind lie, from the earliest to the latest."""
+
+    def test_where_each_kind_lies(self):
+        from riffsheet_lib import report
+
+        def md(pauses):
+            uv = {"speech_db": -20.0, "verdict": "unclear", "pauses": pauses, "continues": 0, "silent": 0}
+            A = {
+                "audio": {"sound": {"under_voice": uv}, "voice_segments": []},
+                "_local": {"stages": {"speech_recognition": {"state": "ran"}}},
+            }
+            (line,) = [x for x in report.sound_md({"facts": {"has_audio": True}}, A) if x.startswith("- Speech")]
+            return line
+
+        falls = [[0.5 * k, 0.5 * k + 0.2, -50.0, "silent"] for k in range(1, 7)]  # 0.50-0.70 ... 3.00-3.20 s
+        up = [[11.0, 11.3, -25.0, "continues"], [12.0, 12.2, -26.0, "continues"]]
+        between = [[4.0, 4.3, -40.0, "between"]]
+        self.assertIn(
+            "the quietest 20 ms of each pause: from -50 to -25 dB, median -50 dB; the pauses that stay up lie from "
+            "11.00 to 12.20 s, those that fall to near silence lie from 0.50 to 3.20 s, those that stay in between "
+            "lie from 4.00 to 4.30 s.",
+            md(falls + between + up),
+        )
+        # 8 pauses or fewer: each is listed, with nothing more
+        self.assertIn("the quietest 20 ms of each pause: 0.50–0.70 s -50 dB, ", md(falls[:2]))
+        self.assertNotIn(" lie from ", md(falls[:2]))
+
+
 if __name__ == "__main__":
     unittest.main()

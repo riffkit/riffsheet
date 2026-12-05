@@ -461,6 +461,32 @@ class DrawnVoice(unittest.TestCase):
         self.assertGreaterEqual(min(w["harmonic_ratio"] for w in ws), 0.5)
         self.assertGreaterEqual(statistics.median(w["pitch_stability"] for w in ws), 0.5)
 
+    def test_a_bed_that_comes_in_under_a_stretch_with_no_pause(self):
+        """A chord that comes in at 5.1 s, with a phrase of 3.9 s that has no pause in it, after four phrases with
+        pauses between them: UNDER THE VOICE's pauses all fall to near silence, and the line says that they lie
+        from 0.96 to 5.10 s while the speech runs to 9.00 s, and names the long phrase's window, whose bed stays up
+        where every other stretch of words falls."""
+        phrases = [(0.3, 1.0), (1.5, 2.2), (2.7, 3.4), (3.9, 4.6), (5.1, 9.0)]
+        p, words = voice_track("a bed under the last phrase", phrases, f"{self.CHORD}*gte(t,5.1)", dur=9.4)
+        a = audio.measure_audio(p, words)
+        ws = sound.measure_sound(p, words, a["quiet"]["stretches"])
+        self.assertEqual(a["under_voice"]["verdict"], "no_continuous_bed")
+        ps = a["under_voice"]["pauses"]
+        self.assertLessEqual(abs(ps[0][0] - 1.0), 0.05, ps)
+        self.assertLessEqual(abs(ps[-1][1] - 5.1), 0.01, ps)
+        said = [w for w in ws if w["kind"] == "words"]
+        last = max(said, key=lambda w: w["to"] - w["from"])
+        self.assertLessEqual(abs(last["from"] - 5.1), 0.01, last)
+        self.assertGreaterEqual(last["to"], 9.0)
+        self.assertEqual([w["continuous"] for w in said], [False] * 4 + [True])
+        (line,) = sound.under_voice_line(a, ws)
+        self.assertIn(
+            f" Its pauses lie from {ps[0][0]:.2f} to {ps[-1][1]:.2f} s; the speech runs from 0.30 to 9.00 s; the "
+            f"longest stretch of words with no pause or gap: {last['id']} {last['from']:.2f}-{last['to']:.2f} s, bed "
+            f"{last['bed_db']:.0f} dB, stays up.",
+            line,
+        )
+
     def test_the_same_mix_quieter(self):
         """The same voice and bed 25 dB quieter (about -50 LUFS): the same rises to 10 ms, the same verdict under the
         voice and the same pulse; the voice alone 25 dB quieter still falls to near silence in its pauses. Every
@@ -634,6 +660,18 @@ class Scan(unittest.TestCase):
             text = sound.window_text(w, mono=True)
             self.assertIn(f"{w['id']:<9} {w['kind']:<7} {w['from']:.2f}–{w['to']:.2f} s  {text}", block)
         self.assertIn("SOUND WINDOWS", read(os.path.join(d, "summary.txt")))
+        # UNDER THE VOICE's pauses here are the three gaps (the tone stays up in each): each listed apart with its
+        # own window's numbers, the tone's 440 Hz period among them
+        gaps = "; ".join(
+            f"{w['id']} {w['from']:.2f}-{w['to']:.2f} s pitch stability 1.00, harmonic ratio 1.00, period 440-440 Hz "
+            "(middle half)"
+            for w in ws[::2]
+        )
+        self.assertIn(
+            f"Gaps among the pauses that stay up, apart (a breath or words the recognizer missed can hold a gap up): "
+            f"{gaps}.\n",
+            r.stdout,
+        )
         # a scan of a video with no audio into the same folder leaves no sound windows behind
         ok(self, cs("scan", CLIPS["split"], "--out", d))
         self.assertFalse(os.path.exists(os.path.join(d, "sound.json")))

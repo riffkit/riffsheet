@@ -662,7 +662,58 @@ def under_voice_line(au, wins=None):
         + "."
         + together
         + held_text(wins, stretches)
+        + reach_text(uv, q, wins)
+        + gaps_up_text(uv, q, wins)
     ]
+
+
+def reach_text(uv, q, wins):
+    """What time the verdict covers: from its first pause to its last, against where the speech runs, and the longest
+    stretch of words with no pause or gap in it, by its SOUND WINDOWS window's own bed and whether it stays up there
+    (no new measurement: the verdict says nothing of the time between its pauses)."""
+    out = []
+    if uv["pauses"]:
+        a, b = min(p[0] for p in uv["pauses"]), max(p[1] for p in uv["pauses"])
+        out.append(f"its pauses lie from {a:.2f} to {b:.2f} s")
+    if q.get("speech_span"):
+        out.append(f"the speech runs from {q['speech_span'][0]:.2f} to {q['speech_span'][1]:.2f} s")
+    words = [w for w in wins or [] if w["kind"] == "words"]
+    if words:
+        w = max(words, key=lambda w: w["to"] - w["from"])
+        bed = "bed –" if w["bed_db"] is None else f"bed {w['bed_db']:.0f} dB, {CONTINUOUS_WORDS[w['continuous']]}"
+        span = f"{w['from']:.2f}-{w['to']:.2f} s"
+        out.append(f"the longest stretch of words with no pause or gap: {w['id']} {span}, {bed}")
+    if not out:
+        return ""
+    text = "; ".join(out)
+    return " " + text[0].upper() + text[1:] + "."
+
+
+def gaps_up_text(uv, q, wins):
+    """The gaps between the transcriber's words that the verdict counts among the pauses that stay up, each with its
+    own window's pitch stability, harmonic ratio and period range, apart from the quiet stretches' (a breath or words
+    the recognizer missed can hold a gap up, so their numbers are not pooled with the stretches')."""
+    gaps = {x["from"] for x in q.get("gaps") or []}
+    up = [(a, b) for a, b, _, k in uv["pauses"] if k == "continues" and a in gaps]
+    if not up:
+        return ""
+    by_from = {w["from"]: w for w in wins or [] if w["kind"] == "sound"}
+    parts = []
+    for a, b in up:
+        w = by_from.get(a)
+        if w is None:
+            parts.append(f"{a:.2f}-{b:.2f} s (no window: the track did not decode as SOUND WINDOWS measures it)")
+            continue
+        ps = "–" if w["pitch_stability"] is None else f"{w['pitch_stability']:.2f}"
+        hr = "–" if w["harmonic_ratio"] is None else f"{w['harmonic_ratio']:.2f}"
+        p = w.get("pitch_hz")
+        per = f"period {p[2]}-{p[3]} Hz (middle half)" if p and len(p) > 3 else "no period"
+        parts.append(f"{w['id']} {w['from']:.2f}-{w['to']:.2f} s pitch stability {ps}, harmonic ratio {hr}, {per}")
+    return (
+        " Gaps among the pauses that stay up, apart (a breath or words the recognizer missed can hold a gap up): "
+        + "; ".join(parts)
+        + "."
+    )
 
 
 def held_text(wins, used):

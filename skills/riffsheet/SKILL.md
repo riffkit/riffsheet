@@ -61,7 +61,7 @@ The tool reports facts and measures. You judge what this analysis needs and choo
 
 ## Sound
 
-The tool cannot hear. It measures the sound on 10 ms levels, in bands: loudness, where each sound starts and stops, where the voice pauses and what the sound holds there (QUIET STRETCHES, UNDER THE VOICE), whether onsets repeat at a beat (PULSE), how the track ends (END), and numbers over each stretch (SOUND WINDOWS). Infer what the sound is from these numbers (nothing under the voice, the recording's own noise, a music bed, an added effect) and say it is inferred, with the numbers it rests on (`references/METHOD.md`, section 8); do not leave it unjudged where the numbers settle it. Write that you heard a sound only if your own model received the sound itself: what you believe about your abilities is not evidence, and a sound the picture makes you expect is not heard.
+The tool cannot hear. It measures the sound on 10 ms levels, in bands: loudness, where each sound starts and stops, where the voice pauses and what the sound holds there (QUIET STRETCHES, UNDER THE VOICE, whose verdict covers only the time its pauses lie in), whether onsets repeat at a beat (PULSE), how the track ends (END), and numbers over each stretch (SOUND WINDOWS). Infer what the sound is from these numbers (nothing under the voice, the recording's own noise, a music bed, an added effect) and say it is inferred, with the numbers it rests on (`references/METHOD.md`, section 8); do not leave it unjudged where the numbers settle it. Write that you heard a sound only if your own model received the sound itself: what you believe about your abilities is not evidence, and a sound the picture makes you expect is not heard.
 
 ## How to do it
 
