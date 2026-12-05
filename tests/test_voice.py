@@ -136,6 +136,15 @@ KNOCKS_WORDS = [
     ("Nuts.", [("Nuts.", 3.60, 4.38)]),
     ("Figs.", [("Figs.", 4.98, 5.72)]),
 ]
+# a voiced sound no word holds 0.07 s after One.'s voice (its own last syllable, a breath or a laugh can lie there),
+# and an unvoiced tick of 0.03 s 0.07 s after Two.'s (too short to be a fricative)
+TAIL = [
+    ("voiced", 0.50, 0.90, -20, 150),  # One.
+    ("voiced", 0.97, 1.12, -26, 120),  # no word
+    ("voiced", 1.70, 2.10, -20, 160),  # Two.
+    ("hiss", 2.17, 2.20, -30, None),  # a tick
+]
+TAIL_WORDS = [("One.", [("One.", 0.45, 0.88)]), ("Two.", [("Two.", 1.65, 2.08)])]
 # a music bed whose level changes at the voice's edges, under TALK: the voice's own spans (TALK_SPANS)
 TALK_SPANS = [(0.50, 1.30), (1.80, 2.30), (2.90, 3.40), (3.70, 4.10)]
 
@@ -177,6 +186,7 @@ NAMES = (
     "pulse39",
     "pulse40",
     "knocks",
+    "tail",
 )
 
 
@@ -203,6 +213,7 @@ def setUpModule():
     clips.speech_clip("pulse39", PULSE, 5.2, PULSE_WORDS, bed_db=-39)
     clips.speech_clip("pulse40", PULSE, 5.2, PULSE_WORDS, bed_db=-40)
     clips.speech_clip("knocks", KNOCKS, 6.2, KNOCKS_WORDS)
+    clips.speech_clip("tail", TAIL, 2.6, TAIL_WORDS)
     for name in NAMES:
         SCANNED[name] = clips.scan(name, "--transcript", CLIPS[name + "_transcript"])
 
@@ -532,6 +543,107 @@ class BedChangesAtTheEdge(unittest.TestCase):
         self.assertEqual((w["Hello"]["by"][0], w["now."]["by"][1]), ("sound", "sound"))
         self.assertAlmostEqual(w["Hello"]["start"], 0.38, delta=TOL)
         self.assertAlmostEqual(w["now."]["end"], 4.25, delta=TOL)
+
+
+class UnsettledLineEdges(unittest.TestCase):
+    """`build` lists under TO DO, for a line with no `time`, a start or end kept `~` for a sound it can be settled by (a
+    sound runs on into it, a sound stays up under the voice there, or a quiet parts it from the rest of its word) and
+    a voiced sound no word holds, 0.05 s or longer, within 0.2 s past the line's end or before its start; a line given
+    its `time` is not listed, and neither is a beat or a tick too short to be a syllable."""
+
+    def todo(self, name, lines):
+        """The TO DO lines build prints for the readings' lines, those about a spoken line's edges."""
+        R = os.path.join(clips.WORK, f"edges {name}.json")
+        with open(R, "w", encoding="utf-8") as f:
+            json.dump({"lines": lines, "language": "en"}, f)
+        r = cs("build", SCANNED[name], "--readings", R, "--out", os.path.join(clips.WORK, f"edges {name} out"))
+        ok(self, r)
+        todo = r.stdout.split("\nTO DO (")[1].split("\n")[1:] if "\nTO DO (" in r.stdout else []
+        return [t[4:] for t in todo if t.startswith("  - vs") and "give the line its `time`" in t]
+
+    def test_a_sound_that_runs_on_into_an_edge(self):
+        # music from the track's start runs into Hello. and on from under Bag. to the track's end; a voice no word
+        # holds lies right after the second Yes. and 0.09 s before Bag.
+        ix = index("wide")
+        runs = {(i, side): (a, b) for i, side, a, b in ix["voice"]["runs_on"]}
+        (nw,) = ix["voice"]["no_word"]
+        self.assertAlmostEqual(nw[0], 8.20, delta=TOL_WIDE)
+        self.assertAlmostEqual(nw[1], 8.30, delta=TOL_WIDE)
+        w = ix["_words"]
+        lines = [{"words": f"{k}-{k}"} for k in (0, 1)] + [{"words": "2-3"}, {"words": "4-5"}]
+        lines += [{"words": f"{k}-{k}"} for k in (6, 7, 8)] + [
+            {"words": "9-10"},
+            {"words": "11-11"},
+            {"words": "12-12"},
+        ]
+        got = self.todo("wide", lines)
+        end = ": settle where the voice starts or ends there on frames or with the sound times and give the line its "
+        end += "`time` (METHOD §5.1), or say under Limits how far off its edge can be"
+        a, b = runs[(0, "start")]
+        c, d = runs[(12, "end")]
+        self.assertEqual(
+            got,
+            [
+                f"vs1: its start ~0.260 s is the recognizer's (a sound runs on {a:.3f}–{b:.3f} s into it)" + end,
+                f"vs9: a voiced sound no word holds, {nw[0]:.3f}–{nw[1]:.3f} s, starts {nw[0] - w[11]['end']:.3f} s "
+                f"after its end ({w[11]['end']:.3f} s): it can be the line's last syllable or consonant, or a breath, "
+                "a laugh or a click" + end,
+                f"vs10: its end ~8.680 s is the recognizer's (a sound runs on out of it, {c:.3f}–{d:.3f} s); a voiced "
+                f"sound no word holds, {nw[0]:.3f}–{nw[1]:.3f} s, ends {w[12]['start'] - nw[1]:.3f} s before its "
+                f"start ({w[12]['start']:.3f} s): it can be the line's first syllable or consonant, or a breath, a "
+                "laugh or a click" + end,
+            ],
+        )
+        self.assertEqual((a, round(w[12]["start"] - nw[1], 2)), (0.0, 0.09))
+        # each line given its time: nothing left
+        for ln in lines:
+            ln["time"] = [0.3, 9.4]
+        self.assertEqual(self.todo("wide", [lines[0], lines[8], lines[9]]), [])
+
+    def test_an_edge_kept_for_a_sound_under_the_voice(self):
+        # four.'s end is the recognizer's (a beat touches it under a chord): the line prints the time the sound gives
+        # it; the beats in the pauses (0.04 s) are too short to be a syllable, and One's end is inside the line
+        (kept,) = [t for i, side, t in index("pulse")["voice"]["bed_kept"] if (i, side) == (3, "end")]
+        got = self.todo("pulse", [{"words": "0-3"}])
+        self.assertEqual(len(got), 1, got)
+        self.assertTrue(
+            got[0].startswith(
+                f"vs1: its end ~4.360 s is the recognizer's (sound {kept:.3f} s; a sound stays up under the voice "
+                "there, so the voice can lie further in): settle"
+            ),
+            got,
+        )
+        self.assertEqual(self.todo("pulse", [{"words": "0-3", "time": [0.5, 4.4]}]), [])
+
+    def test_an_edge_on_a_sound_a_quiet_parts_from_its_word(self):
+        # Milk. starts on a knock 0.36 s before its voice; Oats. ends on a knock 0.30 s after it
+        got = self.todo("knocks", [{"words": f"{k}-{k}"} for k in range(4)])
+        self.assertEqual([g.split(":")[0] for g in got], ["vs1", "vs2", "vs4"])
+        self.assertRegex(
+            got[0],
+            r"^vs1: its start ~0\.\d{3} s stands on a sound a quiet of 0\.2 s or more parts from the rest of the word "
+            r"\(sounds 0\.\d{3}–0\.\d{3}, 0\.9\d\d–1\.4\d\d s\): settle",
+        )
+
+    def test_a_voiced_sound_right_after_the_line(self):
+        ix = index("tail")
+        one, two = ix["_words"]
+        tail, tick = ix["voice"]["no_word"]
+        for got, want in ((one["end"], 0.90), (tail[0], 0.97), (tail[1], 1.12), (tick[0], 2.17), (tick[1], 2.20)):
+            self.assertAlmostEqual(got, want, delta=TOL)
+        self.assertEqual((tail[2], tick[2]), ("voiced", "unvoiced"))
+        got = self.todo("tail", [{"words": "0-0"}, {"words": "1-1"}])
+        gap = tail[0] - one["end"]
+        self.assertAlmostEqual(gap, 0.07, delta=2 * TOL)
+        self.assertEqual(len(got), 1, got)  # nothing for Two.: the tick after it is unvoiced and 0.03 s long
+        self.assertTrue(
+            got[0].startswith(
+                f"vs1: a voiced sound no word holds, {tail[0]:.3f}–{tail[1]:.3f} s, starts {gap:.3f} s after its end "
+                f"({one['end']:.3f} s): "
+            ),
+            got,
+        )
+        self.assertEqual(self.todo("tail", [{"words": "0-0", "time": [0.5, 1.12]}, {"words": "1-1"}]), [])
 
 
 class NoAudio(unittest.TestCase):

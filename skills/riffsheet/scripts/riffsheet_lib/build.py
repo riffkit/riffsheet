@@ -37,7 +37,7 @@ from .schema import ANALYSIS_SCHEMA, validate
 from .sound import APART_WORDS, load_sound, pauses_apart
 from .transcript import counts_by_character, is_unspaced_script, join_words, speech_doubt
 from .util import die, fmt_t, private, private_doc, read_json, weighted_median, write_json, write_text
-from .voice import SOUND, held_spans, sound_note, word_mark
+from .voice import BED, FRICATIVE_MIN_S, PARTED, REACH_S, RUNS_ON, SOUND, held_spans, sound_note, word_mark
 
 PAUSE_LISTED_S = 0.4  # pauses longer than this are listed with a line's pace (a breath, not a word gap)
 TREND_MIN_WORDS = 7  # a speed-up or slow-down is judged only on lines this long: halves of 3+ words each
@@ -397,6 +397,68 @@ def sentence_pause_warnings(k, a_, ws):
     return out
 
 
+# a `~` line edge with a sound to settle it by (JOINED and NO_SOUND edges have none)
+EDGE_CLUES = (RUNS_ON, BED, PARTED)
+
+
+def unsettled_edge_warnings(k, a_, b_, words, vr):
+    """For a line with no `time` (words a_ to b_ of `words`; vr: the scan's voice record): its first word's start and
+    its last word's end where they are `~` for a sound (a sound runs on into the edge, stays up under the voice there,
+    or a quiet parts it from the rest of the word), with what the sound gives each, and a voiced sound no word holds,
+    FRICATIVE_MIN_S or longer, that starts within REACH_S after the line's end or ends within REACH_S before its start
+    (its own last or first syllable can lie there); one TO DO line, or none."""
+    vr = vr or {}
+    parts = []
+    for i, side in ((a_, "start"), (b_, "end")):
+        w = words[i]
+        by = (w.get("by") or [None, None])[0 if side == "start" else 1]
+        if by not in EDGE_CLUES:
+            continue
+        if by == RUNS_ON:
+            x0, x1 = next(((x0, x1) for j, s, x0, x1 in vr.get("runs_on") or [] if (j, s) == (i, side)), (None, None))
+            why = (
+                "a sound runs on past the recognizer's reach"
+                if x0 is None
+                else f"a sound runs on {fmt_t(x0)}–{fmt_t(x1)} s into it"
+                if side == "start"
+                else f"a sound runs on out of it, {fmt_t(x0)}–{fmt_t(x1)} s"
+            )
+            parts.append(f"its {side} ~{fmt_t(w[side])} s is the recognizer's ({why})")
+        elif by == BED:
+            note = sound_note(vr, words, w, side, fmt_t).strip()[1:-1]  # "sound T"
+            parts.append(
+                f"its {side} ~{fmt_t(w[side])} s is the recognizer's ("
+                + (f"{note} s; " if note else "")
+                + "a sound stays up under the voice there, so the voice can lie further in)"
+            )
+        else:
+            note = sound_note(vr, words, w, side, fmt_t).strip()[1:-1]  # "sounds A–B, C–D"
+            parts.append(
+                f"its {side} ~{fmt_t(w[side])} s stands on a sound a quiet of {REACH_S} s or more parts from the rest "
+                f"of the word" + (f" ({note} s)" if note else "")
+            )
+    t0, t1 = words[a_]["start"], words[b_]["end"]
+    for x0, x1, kind in vr.get("no_word") or []:
+        if kind != "voiced" or x1 - x0 < FRICATIVE_MIN_S - 1e-9:
+            continue
+        if 0 <= x0 - t1 < REACH_S:
+            parts.append(
+                f"a voiced sound no word holds, {fmt_t(x0)}–{fmt_t(x1)} s, starts {x0 - t1:.3f} s after its end "
+                f"({fmt_t(t1)} s): it can be the line's last syllable or consonant, or a breath, a laugh or a click"
+            )
+        if 0 <= t0 - x1 < REACH_S:
+            parts.append(
+                f"a voiced sound no word holds, {fmt_t(x0)}–{fmt_t(x1)} s, ends {t0 - x1:.3f} s before its start "
+                f"({fmt_t(t0)} s): it can be the line's first syllable or consonant, or a breath, a laugh or a click"
+            )
+    if not parts:
+        return []
+    return [
+        f"vs{k}: " + "; ".join(parts) + ": settle where the voice starts or ends there on frames or with the sound "
+        "times and give the line its `time` (METHOD §5.1), or say under Limits how far off its edge can be"
+    ]
+
+
 def marked_pauses(ws):
     """A line's pauses over PAUSE_LISTED_S as LINES prints them, [end of the word before, length] as `_pace` holds
     them, with '~' before the end where that edge is not settled on the voice and before the length where either edge
@@ -537,6 +599,8 @@ def build_lines(b):
         if notes:
             seg["_notes"] = notes
         b.todo += sentence_pause_warnings(k, a_, ws)
+        if "time" not in ln:
+            b.todo += unsettled_edge_warnings(k, a_, b_, words, b.idx.get("voice"))
         b.vsegs.append(seg)
         b.line_words[seg["id"]] = ws
         tm = b.idx.get("transcript_meta") or {}
