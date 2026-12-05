@@ -148,6 +148,51 @@ class Lines(Case):
         self.assertEqual(words, ["- vs1: one 1.00", "- vs2: two ~1.30 · three ~2.00"])
         self.assertEqual(build.word_mark(ws[0], "start") + build.word_mark({"word": "x"}, "end"), "~")  # not measured
 
+    def test_an_edge_on_a_parted_sound_or_kept_for_a_bed_prints_what_the_sound_gives_it(self):
+        # milk starts on a knock a quiet of 0.2 s or more parts from its voice (parted: the sound's time, marked, with
+        # the word's sounds); blend's end is kept from the recognizer for the sound under the voice (bed_kept: the time
+        # the sound gives it); a pause edge that is such an edge is marked too
+        ws = [word("banana", 0.17, 0.54), word("milk", 0.71, 1.82, by=("parted", "sound")),
+              word("now", 2.30, 2.60), word("blend", 2.70, 3.00, by=("sound", "bed"))]  # fmt: skip
+        voice = {
+            "state": "measured",
+            "parted": [[1, "start", [[0.707, 1.013, "voiced"], [1.215, 1.266, "voiced"], [1.636, 1.816, "voiced"]]]],
+            "bed_kept": [[3, "end", 3.104]],
+        }
+        R = {"lines": [{"words": "0-1"}, {"words": "2-3", "time": [2.3, 3.1]}]}
+        b = self.make(R, words=ws, idx_extra={"voice": voice, "_words": ws})
+        build.build_lines(b)
+        self.assertEqual(b.errors, [])
+        words = [r for r in report.lines_table(b.vsegs, b.idx) if r.startswith("- vs")]
+        self.assertEqual(words, ["- vs1: banana 0.17 · milk ~0.71 (sounds 0.71–1.01, 1.22–1.27, 1.64–1.82)",
+                                 "- vs2: now 2.30 · blend 2.70"])  # fmt: skip
+        rows = [r.split(" | ") for r in report.lines_table(b.vsegs, b.idx) if r.startswith("| vs")]
+        self.assertEqual((rows[0][1], rows[0][5]), ("00:00.17–00:01.82", "0.54–~0.71"))
+        self.assertTrue(b.line_facts[0].startswith("  vs1 0.170–1.820 s "), b.line_facts[0])
+        self.assertEqual(b.vsegs[0]["_src"]["time_range"], "measured")  # its first start and last end are the voice's
+        self.assertTrue(b.line_facts[1].startswith("  vs2 2.300–3.100 s (read) "), b.line_facts[1])
+        # the line's end read on frames is set against no measured edge: blend's end was not settled on the voice
+        end = next(c for c in b.checks if c["item"] == "vs2" and c["what"] == "end")
+        self.assertEqual((end["state"], end["why"]), ("not measured", "no measured edge of this item"))
+        # the same words with milk first in its line: its start prints the sounds in the LINES row, and the line's
+        # time is not set against the knock's start
+        R = {"lines": [{"words": "0-0"}, {"words": "1-1", "time": [1.6, 1.82]}, {"words": "2-3"}]}
+        b = self.make(R, words=ws, idx_extra={"voice": voice, "_words": ws})
+        build.build_lines(b)
+        self.assertEqual(b.errors, [])
+        self.assertTrue(b.line_facts[2].startswith("  vs3 2.300–~3.000 (sound 3.104) s "), b.line_facts[2])
+        self.assertEqual(b.vsegs[1]["_src"]["time_range"], "seen")
+        start = next(c for c in b.checks if c["item"] == "vs2" and c["what"] == "start")
+        self.assertEqual((start["state"], start["why"]), ("not measured", "no measured edge of this item"))
+        R = {"lines": [{"words": "0-0"}, {"words": "1-1"}, {"words": "2-3"}]}
+        b = self.make(R, words=ws, idx_extra={"voice": voice, "_words": ws})
+        build.build_lines(b)
+        self.assertTrue(
+            b.line_facts[1].startswith("  vs2 ~0.710 (sounds 0.707–1.013, 1.215–1.266, 1.636–1.816)–1.820 s "),
+            b.line_facts[1],
+        )
+        self.assertEqual(b.vsegs[1]["_src"]["time_range"], "recognizer")
+
     def test_where_a_lines_times_and_words_came_from(self):
         # a line's times are `measured` only when its first word's start and its last word's end were both measured on
         # the voice (edges inside it do not count); `recognizer` when either keeps the recognizer's time, or the voice

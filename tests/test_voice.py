@@ -116,6 +116,26 @@ WIDE_WORDS = [
     ("Yes.", [("Yes.", 7.65, 7.96)]),
     ("Bag.", [("Bag.", 8.45, 8.68)]),
 ]
+# a voiceover's words over a cook's knocks: 40 ms voiced knocks (110 Hz, as loud as the voice) in the silences the
+# recognizer stretches its words over. Milk.: a knock 0.36 s before the voice, the span from 0.40; Oats.: a knock
+# 0.30 s after the voice, the span ending in the silence after it; Nuts.: a knock 0.11 s before the voice (as near as
+# a stop's closure); Figs.: a knock 0.30 s after the voice that holds the recognizer's end
+KNOCKS = [
+    ("voiced", 0.60, 0.64, -20, 110),  # a knock
+    ("voiced", 1.00, 1.40, -20, 150),  # Milk.
+    ("voiced", 2.00, 2.40, -20, 150),  # Oats.
+    ("voiced", 2.70, 2.74, -20, 110),  # a knock
+    ("voiced", 3.85, 3.89, -20, 110),  # a knock
+    ("voiced", 4.00, 4.40, -20, 150),  # Nuts.
+    ("voiced", 5.00, 5.40, -20, 150),  # Figs.
+    ("voiced", 5.70, 5.74, -20, 110),  # a knock
+]
+KNOCKS_WORDS = [
+    ("Milk.", [("Milk.", 0.40, 1.38)]),
+    ("Oats.", [("Oats.", 1.98, 3.00)]),
+    ("Nuts.", [("Nuts.", 3.60, 4.38)]),
+    ("Figs.", [("Figs.", 4.98, 5.72)]),
+]
 # a music bed whose level changes at the voice's edges, under TALK: the voice's own spans (TALK_SPANS)
 TALK_SPANS = [(0.50, 1.30), (1.80, 2.30), (2.90, 3.40), (3.70, 4.10)]
 
@@ -156,6 +176,7 @@ NAMES = (
     "swells",
     "pulse39",
     "pulse40",
+    "knocks",
 )
 
 
@@ -181,6 +202,7 @@ def setUpModule():
     # line 20 dB under the speech, or under it
     clips.speech_clip("pulse39", PULSE, 5.2, PULSE_WORDS, bed_db=-39)
     clips.speech_clip("pulse40", PULSE, 5.2, PULSE_WORDS, bed_db=-40)
+    clips.speech_clip("knocks", KNOCKS, 6.2, KNOCKS_WORDS)
     for name in NAMES:
         SCANNED[name] = clips.scan(name, "--transcript", CLIPS[name + "_transcript"])
 
@@ -394,7 +416,25 @@ class Beat(unittest.TestCase):
         r = cs("build", SCANNED["pulse"])
         ok(self, r)
         self.assertRegex(
-            r.stdout, r" L0 0\.\d\d\d–~4\.360 s  \[no word 0\.4\d–0\.4\d\] 0:One@0\.\d\d .*2:three@~2\.88 "
+            r.stdout,
+            r" L0 0\.\d\d\d–~4\.360 \(sound 4\.4\d\d\) s  \[no word 0\.4\d–0\.4\d\] 0:One@0\.\d\d .*"
+            r"2:three@~2\.88 \(sound 2\.9\d\) ",
+        )
+
+    def test_each_edge_kept_for_the_sound_under_the_voice_is_listed_with_the_time_the_sound_gives_it(self):
+        # the time each edge had before it was set against the sound under the voice: the beat's edge (the beat 5 ms
+        # from the voice joins it), which the summary and the build sheet print beside the recognizer's time
+        kept = {(self.ix["_words"][i]["word"], side): t for i, side, t in self.ix["voice"]["bed_kept"]}
+        self.assertEqual(set(kept), {("One", "end"), ("three", "start"), ("four.", "end")})
+        for edge, t in ((("One", "end"), 0.945), (("three", "start"), 2.905), (("four.", "end"), 4.445)):
+            self.assertAlmostEqual(kept[edge], t, delta=TOL, msg=edge)
+        self.assertNotIn("bed_unsettled", self.ix["voice"])
+        summary = read(os.path.join(SCANNED["pulse"], "summary.txt"))
+        self.assertIn(
+            "edges kept from the recognizer for the sound under the voice, each with the time the sound gives it "
+            f"(where one matters, judge it on frames): One end {kept[('One', 'end')]:.3f} s (~0.880), three start "
+            f"{kept[('three', 'start')]:.3f} s (~2.880), four. end {kept[('four.', 'end')]:.3f} s (~4.360)\n",
+            summary,
         )
 
 
@@ -443,7 +483,9 @@ class LoudBed(unittest.TestCase):
             self.assertNotIn("sound", w["by"], w["word"])
         r = cs("build", SCANNED["loud_bed"])
         ok(self, r)
-        self.assertIn(" L1 ~1.400–~2.060 s  2:Yes.@~1.40", r.stdout)
+        self.assertRegex(
+            r.stdout, r" L1 ~1\.400 \(sound 1\.\d+\)–~2\.060 \(sound 2\.\d+\) s  2:Yes\.@~1\.40 \(sound 1\.\d\d\)\n"
+        )
 
 
 class BedChangesAtTheEdge(unittest.TestCase):
@@ -611,6 +653,83 @@ class Wide(unittest.TestCase):
         ok(self, r)
         self.assertRegex(r.stdout, r"\n L0 ~0\.260–0\.7\d\d s  0:Hello\.@~0\.26\n")
         self.assertRegex(r.stdout, r"\n L9 8\.\d+–~8\.680 s  ")
+
+
+class Knocks(unittest.TestCase):
+    """A voiceover's words over a cook's knocks in the silences the recognizer stretches the words over (KNOCKS). A
+    knock the word's span holds is the word's by the voiced-span rule, so it is still the word's start or end, as in
+    0.4.0; where a quiet of 0.2 s or more (longer than any inside one word) parts it from the stretch holding the
+    word's end, the edge on it is marked `parted` and every sound the word holds is listed. A knock 0.11 s from the
+    voice, as near as a stop's closure, is the word's sound, unmarked."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ix = index("knocks")
+        cls.w = {x["word"]: x for x in cls.ix["_words"]}
+
+    def edge(self, word, side):
+        w = self.w[word]
+        return w[side], w["by"][0 if side == "start" else 1]
+
+    def test_the_times_stay_and_the_far_edges_are_marked(self):
+        for word, side, t, by in (
+            ("Milk.", "start", 0.60, "parted"),  # the knock 0.36 s before the voice, the span from 0.40
+            ("Milk.", "end", 1.40, "sound"),
+            ("Oats.", "start", 2.00, "sound"),
+            ("Oats.", "end", 2.74, "parted"),  # the knock 0.30 s after the voice, the span to 3.00 past it
+            ("Nuts.", "start", 3.85, "sound"),  # the knock 0.11 s before the voice: as near as a closure
+            ("Nuts.", "end", 4.40, "sound"),
+            # the knock after the voice holds the recognizer's end: its stretch is the word's, so the voice's start
+            # is the edge marked and the knock's end stands
+            ("Figs.", "start", 5.00, "parted"),
+            ("Figs.", "end", 5.74, "sound"),
+        ):
+            got, how = self.edge(word, side)
+            self.assertAlmostEqual(got, t, delta=TOL, msg=(word, side))
+            self.assertEqual(how, by, (word, side))
+
+    def test_each_marked_edge_lists_the_words_sounds(self):
+        parted = self.ix["voice"]["parted"]
+        self.assertEqual([(i, side) for i, side, _ in parted], [(0, "start"), (1, "end"), (3, "start")])
+        drawn = {0: [(0.60, 0.64), (1.00, 1.40)], 1: [(2.00, 2.40), (2.70, 2.74)], 3: [(5.00, 5.40), (5.70, 5.74)]}
+        for i, _, sounds in parted:
+            self.assertEqual([k for _, _, k in sounds], ["voiced", "voiced"])
+            for (a, b, _), (x, y) in zip(sounds, drawn[i]):
+                self.assertAlmostEqual(a, x, delta=TOL)
+                self.assertAlmostEqual(b, y, delta=TOL)
+        self.assertEqual(self.ix["voice"]["no_word"], [])
+
+    def test_the_summary_and_the_build_sheet_say_so(self):
+        summary = read(os.path.join(SCANNED["knocks"], "summary.txt"))
+        self.assertIn(
+            "Edges of the lines' first and last words: 5 of 8 measured; 3 on a sound a quiet of 0.2 s or more parts "
+            "from the rest of the word\n",
+            summary,
+        )
+        s0 = self.ix["voice"]["parted"][0][2]
+        self.assertIn(
+            "edges on a sound that a quiet of 0.2 s or more (longer than any inside one word) parts from the rest of "
+            "the word: only the recognizer's span gives the word that sound, which can be a knock, a tap or a note "
+            "rather than the voice (look on frames; the voice is one of the word's sounds): Milk. start "
+            f"{s0[0][0]:.3f} s (its sounds {s0[0][0]:.3f}–{s0[0][1]:.3f} s voiced, {s0[1][0]:.3f}–{s0[1][1]:.3f} s "
+            "voiced), Oats. end",
+            summary,
+        )
+        r = cs("build", SCANNED["knocks"])
+        ok(self, r)
+        self.assertRegex(
+            r.stdout, r"\n L0 ~0\.5\d\d \(sounds 0\.5\d\d–0\.6\d\d, 0\.99\d–1\.4\d\d\)–1\.4\d\d s  0:Milk\.@~0\.60 "
+        )
+        self.assertRegex(
+            r.stdout, r"\n L1 1\.99\d–~2\.7\d\d \(sounds 1\.99\d–2\.4\d\d, 2\.69\d–2\.7\d\d\) s  1:Oats\.@2\.00\n"
+        )
+        self.assertRegex(r.stdout, r"\n L2 3\.8\d\d–4\.4\d\d s  2:Nuts\.@3\.85\n")
+
+    def test_no_other_drawn_clip_has_a_parted_edge(self):
+        # so every other clip's words keep 0.4.0's settling, which the tests above pin
+        for name in NAMES:
+            if name != "knocks":
+                self.assertNotIn("parted", index(name)["voice"], name)
 
 
 def levels(*runs):

@@ -37,7 +37,7 @@ from .schema import ANALYSIS_SCHEMA, validate
 from .sound import load_sound
 from .transcript import counts_by_character, is_unspaced_script, join_words, speech_doubt
 from .util import die, fmt_t, private, private_doc, read_json, weighted_median, write_json, write_text
-from .voice import SOUND, held_spans, word_mark
+from .voice import SOUND, held_spans, sound_note, word_mark
 
 PAUSE_LISTED_S = 0.4  # pauses longer than this are listed with a line's pace (a breath, not a word gap)
 TREND_MIN_WORDS = 7  # a speed-up or slow-down is judged only on lines this long: halves of 3+ words each
@@ -390,13 +390,15 @@ def sentence_pause_warnings(k, a_, ws):
     return out
 
 
-def line_fact(seg, ws, crossing, low, doubt, span):
-    """The LINES row `build` prints for one spoken line."""
+def line_fact(seg, ws, crossing, low, doubt, span, vr=None, words=()):
+    """The LINES row `build` prints for one spoken line (vr, words: the scan's voice record and its words, which give a
+    '~' edge what the sound gives it)."""
     pace, (a, b) = seg["_pace"], seg["time_range"]
     read = seg["_src"].get("time_range") == "seen"
+    ma, na = ("", "") if read else (word_mark(ws[0], "start"), sound_note(vr, words, ws[0], "start", fmt_t))
+    mb, nb = ("", "") if read else (word_mark(ws[-1], "end"), sound_note(vr, words, ws[-1], "end", fmt_t))
     return (
-        f"  {seg['id']} {'' if read else word_mark(ws[0], 'start')}{fmt_t(a)}–"
-        f"{'' if read else word_mark(ws[-1], 'end')}{fmt_t(b)} s{' (read)' if read else ''} {pace['per_s']} "
+        f"  {seg['id']} {ma}{fmt_t(a)}{na}–{mb}{fmt_t(b)}{nb} s{' (read)' if read else ''} {pace['per_s']} "
         f"{pace['unit']}/s = {pace['band']}"
         + (f", {pace['trend']}" if pace["trend"] and pace["trend"] != "even" else "")
         + (f", pauses {pace['pauses_over_0_4s']}" if pace["pauses_over_0_4s"] else "")
@@ -522,7 +524,7 @@ def build_lines(b):
         doubts = [t for t in tm.get("lines", []) if t["i"] in {w["seg"] for w in ws} and speech_doubt(t, tm)]
         doubt = speech_doubt(max(doubts, key=lambda t: t["no_speech_prob"]), tm) if doubts else None
         crossing = changes_at(b.idx, crosses) if crosses else ""
-        b.line_facts.append(line_fact(seg, ws, crossing, low, doubt, f"{a_}-{b_}"))
+        b.line_facts.append(line_fact(seg, ws, crossing, low, doubt, f"{a_}-{b_}", b.idx.get("voice"), words))
     music = b.R.get("music_words") or []
     if not isinstance(music, list):
         b.errors.append('music_words: give a list, [{"words": "40-52", "why": "..."}]')
@@ -1373,7 +1375,7 @@ def print_report(b):
     for line in untested_lines(stages_of(b.idx)):
         print("OUTSIDE THE TESTED PATH: " + line + " riffsheet.md says so with the spoken lines.")
     if b.line_facts:
-        print("LINES (measured: times on the voice, '~' the recognizer's; pace, shot changes crossed)")
+        print("LINES (measured: times on the voice, '~' not settled on the voice; pace, shot changes crossed)")
         print("\n".join(b.line_facts))
     if b.cap_report:
         print("CAPTIONS (style measured from pixels; a value of yours replaces it only after looking)")
@@ -1490,16 +1492,21 @@ def build_sheet(d, idx, words, cuts):
         if measured:
             print(
                 "  Times and pauses are measured on the sound where the voice rises out of a quiet stretch or falls "
-                "back into one, or out of a sound that stays up under it. '~' = the recognizer's, where the sound did "
-                "not settle the edge (no quiet between two words, the voice does not stand out of a sound under it "
-                "there, the sound runs on past the edge further than a recognizer errs, or no stretch of the voice "
-                "holds the word): measure it yourself where it matters. '[no word A–B]' = sound the measure gives no "
+                "back into one, or out of a sound that stays up under it. '~' = not settled on the voice: the "
+                "recognizer's time, where the sound did not settle the edge (no quiet between two words, the voice "
+                "does not stand out of a sound under it there, the sound runs on past the edge further than a "
+                "recognizer errs, or no stretch of the voice holds the word), followed by '(sound T)', the time the "
+                "sound gives it, where only a sound under the voice kept it; or the time of a sound a quiet of 0.2 s "
+                "or more parts from the rest of the word, followed by '(sounds A–B, ...)', every sound the word holds "
+                "(one is the voice; another can be a knock, a tap or a note): measure it yourself where it matters. "
+                "'[no word A–B]' = sound the measure gives no "
                 "word to (a breath, a hum, a click, a beat, an effect, or words the transcript lacks: look before "
                 "naming it). A breath, a beat or a click just before or after a word's voice, inside the span the "
                 "recognizer gives the word or touching the voice, reads as the word's start or end, and so does music "
                 "swelling into or out of a word, or an effect on a cut, where a sound stays up under the voice"
             )
-        loose = list((idx.get("voice") or {}).get("no_word", []))
+        vr = idx.get("voice")
+        loose = list((vr or {}).get("no_word", []))
         for ln in tm.get("lines", []):
             idxs = [i for i, w in enumerate(words) if w["seg"] == ln["i"]]
             if not idxs:
@@ -1518,13 +1525,15 @@ def build_sheet(d, idx, words, cuts):
                     if (words[idxs[j - 1]]["end"] if j else w["start"]) <= c < w["end"] and (j or c > w["start"]):
                         parts.append(f"✂{fmt_t(c)}")
                 q = "?" if w.get("prob") is not None and w["prob"] < LOW_PROB else ""
-                parts.append(f"{i}:{w['word']}{q}@{word_mark(w, 'start')}{w['start']:.2f}")
+                parts.append(
+                    f"{i}:{w['word']}{q}@{word_mark(w, 'start')}{w['start']:.2f}{sound_note(vr, words, w, 'start')}"
+                )
             if ln is tm["lines"][-1]:
                 parts += [f"[no word {a:.2f}–{z:.2f}]" for a, z, _ in loose]
             a, z = words[idxs[0]], words[idxs[-1]]
             print(
-                f" L{ln['i']} {word_mark(a, 'start')}{fmt_t(a['start'])}–{word_mark(z, 'end')}{fmt_t(z['end'])} s  "
-                + " ".join(parts)
+                f" L{ln['i']} {word_mark(a, 'start')}{fmt_t(a['start'])}{sound_note(vr, words, a, 'start', fmt_t)}–"
+                f"{word_mark(z, 'end')}{fmt_t(z['end'])}{sound_note(vr, words, z, 'end', fmt_t)} s  " + " ".join(parts)
             )
             doubt = speech_doubt(ln, tm)
             if doubt:

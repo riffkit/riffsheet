@@ -18,8 +18,9 @@ _STRS = {"type": "array", "items": {"type": "string"}}
 _SRC = {
     "type": "object",
     "description": "where a value came from: measured by the tool, seen (read by the agent on frames), inferred "
-    "(taken from a measured caption of the same region), recognizer (a spoken line's times, where its start, its end "
-    "or both are the speech recognizer's), default, or not_measured",
+    "(taken from a measured caption of the same region), recognizer (a spoken line's times, where the sound did not "
+    "settle its start, its end or both on the voice: the speech recognizer's, or a sound's only the recognizer's span "
+    "gives the word), default, or not_measured",
     "additionalProperties": {"enum": ["measured", "seen", "inferred", "recognizer", "default", "not_measured"]},
 }
 _NOTES = {"type": "array", "description": "free notes: corrections, why a value is missing"}
@@ -134,8 +135,9 @@ ANALYSIS_SCHEMA = {
                 "time_range": {
                     **_PAIR,
                     "description": "its first word's start and its last word's end: measured on the voice "
-                    "(_src.time_range measured), the speech recognizer's where the sound did not settle one of them or "
-                    "both (recognizer; _words[].by says which), or read by the agent (seen, checked under "
+                    "(_src.time_range measured), not settled on the voice where the sound did not settle one of them "
+                    "or both (recognizer: the speech recognizer's time, or the time of a sound only the recognizer's "
+                    "span gives the word; _words[].by says which and why), or read by the agent (seen, checked under "
                     "_local.checks)",
                 },
                 "text": {
@@ -167,7 +169,9 @@ ANALYSIS_SCHEMA = {
                 "_words": {
                     "type": "array",
                     "description": "the line's words as the speech recognizer heard them, each with its start and end "
-                    "(by: how each was settled, `sound` measured on the voice; absent when the voice was not measured)",
+                    "(by: how each was settled, `sound` measured on the voice; `parted` the time of a sound a quiet "
+                    "of 0.2 s or more parts from the rest of the word, which only the recognizer's span gives it; any "
+                    "other value the recognizer's time, and why; absent when the voice was not measured)",
                     "items": {
                         "type": "object",
                         "required": ["word", "start", "end"],
