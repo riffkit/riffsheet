@@ -446,6 +446,28 @@ class DrawnElements(Case):
         self.assertEqual((b.errors, [t for t in b.todo if "G1" in t]), ([], []))
 
 
+class SoundApart(Case):
+    def test_the_two_kinds_of_pause_lying_apart_in_time_are_left_to_do(self):
+        pauses = [[3.64, 4.05, -62.2, "silent"], [5.06, 5.31, -57.9, "silent"], [9.84, 10.04, -46.6, "between"],
+                  [10.57, 11.02, -54.3, "silent"], [13.62, 13.79, -37.0, "continues"],
+                  [18.46, 18.95, -34.5, "continues"]]  # fmt: skip
+        b = self.make(idx_extra={"audio": {"under_voice": {"pauses": pauses}}})
+        build.sound_apart_todo(b)
+        self.assertEqual(
+            b.todo,
+            [
+                "sound under the voice: the pauses that fall lie from 3.64 to 11.02 s and those that stay up from "
+                "13.62 to 18.95 s (UNDER THE VOICE): say in the account's Sound what lies under the voice in each "
+                "part, from that part's pause windows in SOUND WINDOWS, and that it changes between 11.02 and 13.62 "
+                "s, or that the numbers leave a part unsettled; where the pauses stay up, never write that nothing "
+                "lies under the voice (METHOD §8)"
+            ],
+        )
+        b = self.make(idx_extra={"audio": {"under_voice": {"pauses": pauses[:5]}}})  # one that stays up
+        build.sound_apart_todo(b)
+        self.assertEqual(b.todo, [])
+
+
 class Withdraw(Case):
     def test_shot_changes_and_events(self):
         b = self.make({"withdraw": [{"id": "S2", "why": "a push-in"}, {"id": "E9", "why": "x"}, {"id": "S2"}]})

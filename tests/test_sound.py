@@ -25,7 +25,7 @@ from tests import clips
 from tests.clips import CLIPS, cs, ok, read
 
 sys.path.insert(0, os.path.join(clips.SKILL, "scripts"))
-from riffsheet_lib import audio, sound  # noqa: E402
+from riffsheet_lib import audio, report, sound  # noqa: E402
 
 SOUNDS = {}  # name -> path of a drawn sound
 CHORD = "0.2*sin(2*PI*261.63*t)+0.2*sin(2*PI*329.63*t)+0.2*sin(2*PI*392*t)"  # C major, held
@@ -500,6 +500,67 @@ class DrawnVoice(unittest.TestCase):
             sound.reach_text({"pauses": []}, {}, [win], said),
             " The longest words window (no pause or gap in it): sound:4 4.36-7.03 s, its words from 5.98 to 7.03 s, "
             "bed -27 dB, stays up.",
+        )
+
+    APART = [(0.3, 1.0), (1.5, 2.2), (2.7, 3.4), (3.9, 4.6), (5.1, 5.8), (6.3, 7.0), (7.5, 8.2)]
+
+    def apart(self, name, bed):
+        """The voice in seven phrases with `bed` under it: UNDER THE VOICE as scan measures it, its line, and the
+        riffsheet.md sound line."""
+        p, words = voice_track(name, self.APART, bed, dur=8.6)
+        a = audio.measure_audio(p, words)
+        (line,) = sound.under_voice_line(a, sound.measure_sound(p, words, a["quiet"]["stretches"]), words)
+        A = {"audio": {"sound": a, "voice_segments": []}, "_local": {"stages": {}}}
+        (md,) = [x for x in report.sound_md({"facts": {"has_audio": True}, "_words": []}, A) if "Under the voice" in x]
+        return a["under_voice"], line, md
+
+    def test_a_bed_that_comes_in_after_pauses_that_fall(self):
+        """The chord comes in at 4.0 s, inside the fourth phrase: the three pauses before it fall to near silence
+        (quiet stretches from the last syllable before each to the first after it) and the three after it stay up
+        (gaps between the phrases, 0.03 s in from each): the two kinds lie apart in time, and both the summary's line
+        and riffsheet.md say where each lies."""
+        uv, line, md = self.apart("apart: a bed from 4.0 s", f"{self.CHORD}*gte(t,4.0)")
+        ((k1, n1, a1, b1), (k2, n2, a2, b2)) = sound.pauses_apart(uv["pauses"])
+        self.assertEqual((k1, n1, k2, n2), ("silent", 3, "continues", 3))
+        for got, want in ((a1, syllables(0.3, 1.0)[-1][1]), (b1, 3.9), (a2, 4.6 + 0.03), (b2, 7.5 - 0.03)):
+            self.assertAlmostEqual(got, want, delta=0.02)
+        clause = f"apart in time: the 3 that fall lie from {a1:.2f} to {b1:.2f} s, the 3 that stay up from {a2:.2f} to "
+        clause += f"{b2:.2f} s"
+        self.assertIn(f"in 3 of 6 the level stays up; {clause}. Speech median", line)
+        self.assertIn(f"3 of 6 pauses stay within 20 dB of the speech, 3 fall to near silence; {clause}); ", md)
+
+    def test_a_bed_that_comes_and_goes_or_one_pause_apart(self):
+        """The chord on and off in turn, so the pauses that stay up and those that fall interleave; and the chord only
+        from 6.6 s, so only the last pause stays up (one pause is no part: the s of a last word stays up as well):
+        neither line says the kinds lie apart."""
+        on_off = "+".join(f"between(t,{a},{b})" for a, b in ((0.6, 1.6), (2.4, 3.6), (4.4, 5.4), (6.2, 7.2)))
+        for name, bed, kinds in (
+            ("apart: a bed on and off", f"{self.CHORD}*({on_off})", "csscss"),
+            ("apart: a bed from 6.6 s", f"{self.CHORD}*gte(t,6.6)", "sssssc"),
+        ):
+            uv, line, md = self.apart(name, bed)
+            self.assertEqual("".join(p[3][0] for p in uv["pauses"]), kinds, uv)
+            self.assertIsNone(sound.pauses_apart(uv["pauses"]))
+            self.assertNotIn("apart in time", line + md)
+
+    def test_which_pause_lists_lie_apart(self):
+        def p(*kinds):
+            return [[k, k + 0.5, -40.0, kind] for k, kind in enumerate(kinds)]
+
+        self.assertEqual(
+            sound.pauses_apart(p("continues", "continues", "silent", "silent")),
+            [("continues", 2, 0, 1.5), ("silent", 2, 2, 3.5)],
+        )
+        self.assertEqual(
+            sound.pauses_apart(p("silent", "between", "silent", "between", "continues", "continues")),
+            [("silent", 2, 0, 2.5), ("continues", 2, 4, 5.5)],
+        )  # those in between are left out
+        self.assertIsNone(sound.pauses_apart(p("silent", "continues", "continues", "continues")))  # 1 and 3
+        self.assertIsNone(sound.pauses_apart(p("silent", "continues", "silent", "continues")))  # interleaved
+        self.assertIsNone(sound.pauses_apart(p("silent", "silent", "silent")))  # one kind
+        self.assertEqual(
+            sound.apart_text(p("continues", "continues", "silent", "silent")),
+            "; apart in time: the 2 that stay up lie from 0.00 to 1.50 s, the 2 that fall from 2.00 to 3.50 s",
         )
 
     def test_the_same_mix_quieter(self):

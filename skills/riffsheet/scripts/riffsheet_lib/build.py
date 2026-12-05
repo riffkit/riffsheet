@@ -34,7 +34,7 @@ from .picture import FLASHES
 from .report import PLACEHOLDERS, report_md
 from .scandir import load_dir
 from .schema import ANALYSIS_SCHEMA, validate
-from .sound import load_sound
+from .sound import APART_WORDS, load_sound, pauses_apart
 from .transcript import counts_by_character, is_unspaced_script, join_words, speech_doubt
 from .util import die, fmt_t, private, private_doc, read_json, weighted_median, write_json, write_text
 from .voice import SOUND, held_spans, sound_note, word_mark
@@ -1166,6 +1166,22 @@ def unread_todo(b):
             )
 
 
+def sound_apart_todo(b):
+    """Where UNDER THE VOICE's two kinds of pause lie apart in time (sound.pauses_apart): what lies under the voice is
+    said for each part apart. Nothing in the readings or the account settles it, so it stays listed."""
+    runs = pauses_apart(((b.idx.get("audio") or {}).get("under_voice") or {}).get("pauses") or [])
+    if not runs:
+        return
+    (k1, _, a1, z1), (k2, _, a2, z2) = runs
+    b.todo.append(
+        f"sound under the voice: the pauses that {APART_WORDS[k1]} lie from {a1:.2f} to {z1:.2f} s and those that "
+        f"{APART_WORDS[k2]} from {a2:.2f} to {z2:.2f} s (UNDER THE VOICE): say in the account's Sound what lies under "
+        f"the voice in each part, from that part's pause windows in SOUND WINDOWS, and that it changes between "
+        f"{z1:.2f} and {a2:.2f} s, or that the numbers leave a part unsettled; where the pauses stay up, never write "
+        "that nothing lies under the voice (METHOD §8)"
+    )
+
+
 def covered(spans, a, z):
     """How much of a to z the spans ([on, off]) cover together."""
     out, end = 0.0, a
@@ -1357,6 +1373,7 @@ def built(d, idx, pts, words, R, account=None):
         stage(b)
     caption_word_prompts(b)
     unread_todo(b)
+    sound_apart_todo(b)
     if account is None:
         b.todo.append("no account (--account): riffsheet.md holds the measured tables only")
     else:

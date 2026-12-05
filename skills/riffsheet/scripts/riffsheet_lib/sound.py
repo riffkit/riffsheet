@@ -647,7 +647,7 @@ def under_voice_line(au, wins=None, words=()):
         f"ratio and PULSE are the evidence): in {uv['continues']} of {n} the level stays up",
         "unclear": f"UNCLEAR: {uv['continues']} of {n} stay up, {uv['silent']} fall to near silence",
         "too_few_pauses": f"NOT MEASURABLE: only {n} quiet stretch(es) or gaps while the voice speaks",
-    }[uv["verdict"]]
+    }[uv["verdict"]] + apart_text(uv["pauses"])
     bq = au.get("bands_in_quiet")
     together = ""
     if bq:
@@ -671,6 +671,41 @@ def under_voice_line(au, wins=None, words=()):
         + reach_text(uv, q, wins, words)
         + gaps_up_text(uv, q, wins)
     ]
+
+
+APART_MIN = 2  # pauses of each kind: with 1, the s of a last word staying up after pauses that fall reads as a change
+APART_WORDS = {"silent": "fall", "continues": "stay up"}
+
+
+def pauses_apart(pauses):
+    """[(kind, n, first start, last end), (kind, n, first start, last end)] in time order when every pause of one kind
+    ("silent": it falls to near silence; "continues": it stays up) lies before every pause of the other and each kind
+    has APART_MIN or more; else None. Pauses that lie in between are left out. pauses: UNDER THE VOICE's
+    [(from, to, quietest 20 ms, kind)]."""
+    runs = []
+    for a, b, _, kind in sorted(p for p in pauses if p[3] in APART_WORDS):
+        if runs and runs[-1][0] == kind:
+            runs[-1][1] += 1
+            runs[-1][3] = b
+        else:
+            runs.append([kind, 1, a, b])
+    if len(runs) != 2 or min(r[1] for r in runs) < APART_MIN:
+        return None
+    return [tuple(r) for r in runs]
+
+
+def apart_text(pauses):
+    """The clause that says where the two kinds of pause lie when they lie apart in time (pauses_apart), in the order
+    they lie: "; apart in time: the 5 that fall lie from 3.64 to 11.02 s, the 2 that stay up from 13.62 to 18.95 s";
+    else ""."""
+    runs = pauses_apart(pauses)
+    if not runs:
+        return ""
+    (k1, n1, a1, b1), (k2, n2, a2, b2) = runs
+    return (
+        f"; apart in time: the {n1} that {APART_WORDS[k1]} lie from {a1:.2f} to {b1:.2f} s, the {n2} that "
+        f"{APART_WORDS[k2]} from {a2:.2f} to {b2:.2f} s"
+    )
 
 
 def reach_text(uv, q, wins, words=()):

@@ -11,7 +11,7 @@ import re
 from .audio import SOUND_WORDS
 from .capabilities import stage_lines, untested_lines
 from .constants import CLOSING_QUOTES, LINE_PAUSE_S
-from .sound import event_text
+from .sound import apart_text, event_text
 from .util import mmss
 from .voice import sound_note, word_mark
 
@@ -461,9 +461,8 @@ def sound_md(idx, A):
         L.append(
             f"- Speech: median {uv['speech_db']:.0f} dB. Under the voice: {UNDER_WORDS[uv['verdict']]} ("
             f"{uv.get('continues', 0)} of {len(uv['pauses'])} pauses stay within 20 dB of the speech, "
-            f"{uv.get('silent', 0)} fall to near silence); the quietest 20 ms of each pause: {floors}{together}{held}"
-            + ("; " + ", ".join(reach) if reach else "")
-            + "."
+            f"{uv.get('silent', 0)} fall to near silence{apart_text(uv['pauses'])}); the quietest 20 ms of each pause: "
+            f"{floors}{together}{held}" + ("; " + ", ".join(reach) if reach else "") + "."
         )
     elif heard:
         L.append("- Under the voice: not measured (no pause between the words to measure it in).")
