@@ -82,7 +82,18 @@ trailing s is left out), and a word that starts weakly after a cut can start lat
 import sys
 from array import array
 
-from .audio import BED_UP_DB, WORD_EDGE_S, WORD_GAP_MIN_S, block_levels, block_of, mono_16k, speech_level, track_end
+from .audio import (
+    BAND_WINDOW_MS,
+    BED_UP_DB,
+    ONSET_BLOCK_S,
+    WORD_EDGE_S,
+    WORD_GAP_MIN_S,
+    block_levels,
+    block_of,
+    mono_16k,
+    speech_level,
+    track_end,
+)
 from .media import run
 from .sound import SR, Track
 from .util import fmt_t
@@ -92,6 +103,7 @@ HIGH_HZ = 4000  # the high band: above the vowels' formants, where fricatives (s
 HIGH_SR = 48000  # ... up to 24 kHz: the high band is decoded at 48 kHz (an s holds much of its energy above 8 kHz)
 WIN = SR // 100  # a window: 10 ms (a low voice's pitch period is about 12 ms at most; a window does not flicker)
 STEP = SR // 1000  # windows every 1 ms
+HALF_WIN_S = WIN / 2 / SR  # a window's time is its middle (at): a sound that starts inside it starts up to this after
 DIGITAL_SILENCE_DB = -100  # below the 16-bit quantization noise (about -101 dBFS): digital silence, not a floor
 FLOOR_SHARE = 0.05  # the floor: the level the quietest twentieth of the track's windows stays under
 LOUD_SHARE = 0.10  # the loud level: the level a tenth of the windows inside the words exceed
@@ -751,11 +763,13 @@ def word_mark(w, side):
     return "" if by == SOUND else "~"
 
 
-def sound_note(vr, words, w, side, show=lambda t: f"{t:.2f}"):
+def sound_note(vr, words, w, side, show=lambda t: f"{t:.2f}", audio=None):
     """What the sound gives a '~' edge of word w (one of `words`, index.json's _words, or a line's word taken from
     it), after its time: " (sound 0.71)" for an edge kept from the recognizer only for a sound under the voice
-    (bed_kept, bed_unsettled), " (sounds 0.71–1.01, 1.64–1.82)" for one on a sound a quiet parts from the rest of the
-    word, every sound the word holds (parted); '' otherwise."""
+    (bed_kept, bed_unsettled), with what that time falls on where it falls on a rise or band peak the scan lists with
+    no word under it (audio: index.json's; sounds_at), " (sound 0.71: on the rise 0.66–0.74 s (low +23), with no word
+    under it)"; " (sounds 0.71–1.01, 1.64–1.82)" for one on a sound a quiet parts from the rest of the word, every
+    sound the word holds (parted); '' otherwise."""
     vr = vr or {}
     if not word_mark(w, side) or not (vr.get("parted") or vr.get("bed_kept") or vr.get("bed_unsettled")):
         return ""
@@ -766,7 +780,42 @@ def sound_note(vr, words, w, side, show=lambda t: f"{t:.2f}"):
     for j, s, sounds in vr.get("parted") or []:
         if (j, s) == (i, side):
             return " (sounds " + ", ".join(f"{show(a)}–{show(b)}" for a, b, _ in sounds) + ")"
+    t = kept_time(vr, i, side)
+    if t is None:
+        return ""
+    on = sounds_at(audio, t)
+    return f" (sound {show(t)}" + (f": {on}" if on else "") + ")"
+
+
+def kept_time(vr, i, side):
+    """The time the sound gives the edge `side` of word i where it was kept from the recognizer only for a sound under
+    the voice (vr: the voice record's bed_kept or bed_unsettled), or None."""
     for j, s, t in (vr.get("bed_kept") or []) + ((vr.get("bed_unsettled") or {}).get("edges") or []):
         if (j, s) == (i, side):
-            return f" (sound {show(t)})"
-    return ""
+            return t
+    return None
+
+
+def sounds_at(audio, t):
+    """The rises and band peaks the scan lists with no word under them (audio: index.json's) that time t falls on, in
+    words, "on the rise 15.85–15.96 s (low +23), with no word under it", or ''. A rise covers its climb, from the 10 ms
+    step it is timed at to the end of its loudest 10 ms (until_t), printed so; as t is a window's middle (at), it can
+    lie up to HALF_WIN_S before the onset its window holds, so a rise is taken from that much before its step. A band's
+    peak covers the window its level is taken over (BAND_WINDOW_MS, ending with its 10 ms step). Neither says whether
+    it is the voice: a voice's own onset can be a rise with no recognized word under it."""
+    on = []
+    for e in (audio or {}).get("events") or []:
+        if e["type"] != "cliff_rise" or e["during_speech"]:
+            continue
+        a, b = e["t"], max(e["t"], e.get("until_t") or e["t"]) + ONSET_BLOCK_S
+        if a - HALF_WIN_S - 1e-9 <= t <= b + 1e-9:
+            bands = ", ".join(f"{k} {v[0]:+.0f}" for k, v in e["bands"].items())
+            on.append(f"the rise {a:.2f}–{b:.2f} s ({bands})")
+    for band, peaks in ((audio or {}).get("band_peaks") or {}).items():
+        for p, _, under in peaks:
+            if not under and p + ONSET_BLOCK_S - BAND_WINDOW_MS[band] / 1000 - 1e-9 <= t <= p + ONSET_BLOCK_S + 1e-9:
+                on.append(f"the {band} band's peak at {p:.2f} s")
+    if not on:
+        return ""
+    listed = on[0] if len(on) == 1 else ", ".join(on[:-1]) + " and " + on[-1]
+    return f"on {listed}, with no word under {'it' if len(on) == 1 else 'them'}"

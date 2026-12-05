@@ -17,7 +17,7 @@ import statistics
 
 from . import FORMAT_VERSION
 from .audio import PLURALS, change_noun, sound_at_picture, sound_at_summary, speech_test, under_voice_stretches
-from .capabilities import stage_lines, stages_of, untested_lines
+from .capabilities import model_option, stage_lines, stages_of, untested_lines
 from .constants import (
     CLOSING_QUOTES,
     DESCENDERS,
@@ -37,7 +37,19 @@ from .schema import ANALYSIS_SCHEMA, validate
 from .sound import APART_WORDS, load_sound, pauses_apart
 from .transcript import counts_by_character, is_unspaced_script, join_words, speech_doubt
 from .util import die, fmt_t, private, private_doc, read_json, weighted_median, write_json, write_text
-from .voice import BED, FRICATIVE_MIN_S, PARTED, REACH_S, RUNS_ON, SOUND, held_spans, sound_note, word_mark
+from .voice import (
+    BED,
+    FRICATIVE_MIN_S,
+    PARTED,
+    REACH_S,
+    RUNS_ON,
+    SOUND,
+    held_spans,
+    kept_time,
+    sound_note,
+    sounds_at,
+    word_mark,
+)
 
 PAUSE_LISTED_S = 0.4  # pauses longer than this are listed with a line's pace (a breath, not a word gap)
 TREND_MIN_WORDS = 7  # a speed-up or slow-down is judged only on lines this long: halves of 3+ words each
@@ -401,12 +413,12 @@ def sentence_pause_warnings(k, a_, ws):
 EDGE_CLUES = (RUNS_ON, BED, PARTED)
 
 
-def unsettled_edge_warnings(k, a_, b_, words, vr):
-    """For a line with no `time` (words a_ to b_ of `words`; vr: the scan's voice record): its first word's start and
-    its last word's end where they are `~` for a sound (a sound runs on into the edge, stays up under the voice there
-    or may, or a quiet parts it from the rest of the word), with what the sound gives each, and a voiced sound no word
-    holds, FRICATIVE_MIN_S or longer, that starts within REACH_S after the line's end or ends within REACH_S before its
-    start (its own last or first syllable can lie there); one TO DO line, or none."""
+def unsettled_edge_warnings(k, a_, b_, words, vr, audio=None):
+    """For a line with no `time` (words a_ to b_ of `words`; vr, audio: the scan's voice record and sound measures):
+    its first word's start and its last word's end where they are `~` for a sound (a sound runs on into the edge, stays
+    up under the voice there or may, or a quiet parts it from the rest of the word), with what the sound gives each,
+    and a voiced sound no word holds, FRICATIVE_MIN_S or longer, that starts within REACH_S after the line's end or
+    ends within REACH_S before its start (its own last or first syllable can lie there); one TO DO line, or none."""
     vr = vr or {}
     parts = []
     for i, side in ((a_, "start"), (b_, "end")):
@@ -414,6 +426,9 @@ def unsettled_edge_warnings(k, a_, b_, words, vr):
         by = (w.get("by") or [None, None])[0 if side == "start" else 1]
         if by not in EDGE_CLUES:
             continue
+        t = kept_time(vr, i, side) if by == BED else None  # the time the sound gives it, and what that falls on
+        on = sounds_at(audio, t) if t is not None else ""
+        given = "" if t is None else f"sound {fmt_t(t)} s" + (f": {on}" if on else "")
         if by == RUNS_ON:
             x0, x1 = next(((x0, x1) for j, s, x0, x1 in vr.get("runs_on") or [] if (j, s) == (i, side)), (None, None))
             why = (
@@ -425,18 +440,20 @@ def unsettled_edge_warnings(k, a_, b_, words, vr):
             )
             parts.append(f"its {side} ~{fmt_t(w[side])} s is the recognizer's ({why})")
         elif by == BED and vr.get("bed_unsettled"):  # the edges are set against the sound as if it stays up
-            note = sound_note(vr, words, w, side, fmt_t).strip()[1:-1]  # "sound T"
             parts.append(
                 f"its {side} ~{fmt_t(w[side])} s is the recognizer's ("
-                + (f"{note} s, which holds if nothing lies under the voice there; " if note else "")
+                + (
+                    f"{given}{'; that time holds' if on else ', which holds'} if nothing lies under the voice there; "
+                    if given
+                    else ""
+                )
                 + "whether a sound stays up under the voice is unsettled, and where one does the voice can lie "
                 "further in)"
             )
         elif by == BED:
-            note = sound_note(vr, words, w, side, fmt_t).strip()[1:-1]  # "sound T"
             parts.append(
                 f"its {side} ~{fmt_t(w[side])} s is the recognizer's ("
-                + (f"{note} s; " if note else "")
+                + (f"{given}; " if given else "")
                 + "a sound stays up under the voice there, so the voice can lie further in)"
             )
         else:
@@ -480,13 +497,13 @@ def marked_pauses(ws):
     return "[" + ", ".join(shown) + "]"
 
 
-def line_fact(seg, ws, crossing, low, doubt, span, vr=None, words=()):
-    """The LINES row `build` prints for one spoken line (vr, words: the scan's voice record and its words, which give a
-    '~' edge what the sound gives it)."""
+def line_fact(seg, ws, crossing, low, doubt, span, vr=None, words=(), audio=None):
+    """The LINES row `build` prints for one spoken line (vr, words, audio: the scan's voice record, its words and its
+    sound measures, which give a '~' edge what the sound gives it)."""
     pace, (a, b) = seg["_pace"], seg["time_range"]
     read = seg["_src"].get("time_range") == "seen"
-    ma, na = ("", "") if read else (word_mark(ws[0], "start"), sound_note(vr, words, ws[0], "start", fmt_t))
-    mb, nb = ("", "") if read else (word_mark(ws[-1], "end"), sound_note(vr, words, ws[-1], "end", fmt_t))
+    ma, na = ("", "") if read else (word_mark(ws[0], "start"), sound_note(vr, words, ws[0], "start", fmt_t, audio))
+    mb, nb = ("", "") if read else (word_mark(ws[-1], "end"), sound_note(vr, words, ws[-1], "end", fmt_t, audio))
     return (
         f"  {seg['id']} {ma}{fmt_t(a)}{na}–{mb}{fmt_t(b)}{nb} s{' (read)' if read else ''} {pace['per_s']} "
         f"{pace['unit']}/s = {pace['band']}"
@@ -561,15 +578,17 @@ def build_lines(b):
         src, notes = {"time_range": line_times_source(ws), "text": "measured"}, []
         fix = ln.get("fix") or {}
         if not isinstance(fix, dict):
-            b.errors.append(f'{what}.fix: give {{"as the transcript has it": "as the caption writes it"}}')
+            b.errors.append(
+                f'{what}.fix: give {{"as the transcript has it": "as the caption writes it, or as you read it"}}'
+            )
             fix = {}
         for old, new in fix.items():
             if old not in text:
                 b.errors.append(f"vs{k}: fix '{old}' is not in the line's transcript text '{text}'")
                 continue
             text = text.replace(old, new, 1)
-            src["text"] = "seen"  # the agent's spelling, read off a caption
-            notes.append(f"transcript '{old}' -> '{new}' (as a caption writes it)")
+            src["text"] = "seen"  # the agent's spelling (references/METHOD.md, section 5, rule 2)
+            notes.append(f"transcript '{old}' -> '{new}' (the agent's fix)")
         mode = ln.get("mode")
         if mode is not None and mode not in SPEAKING_MODES:
             b.errors.append(f"vs{k}: mode '{mode}' is not one of {', '.join(SPEAKING_MODES)}")
@@ -610,14 +629,16 @@ def build_lines(b):
             seg["_notes"] = notes
         b.todo += sentence_pause_warnings(k, a_, ws)
         if "time" not in ln:
-            b.todo += unsettled_edge_warnings(k, a_, b_, words, b.idx.get("voice"))
+            b.todo += unsettled_edge_warnings(k, a_, b_, words, b.idx.get("voice"), b.idx.get("audio"))
         b.vsegs.append(seg)
         b.line_words[seg["id"]] = ws
         tm = b.idx.get("transcript_meta") or {}
         doubts = [t for t in tm.get("lines", []) if t["i"] in {w["seg"] for w in ws} and speech_doubt(t, tm)]
         doubt = speech_doubt(max(doubts, key=lambda t: t["no_speech_prob"]), tm) if doubts else None
         crossing = changes_at(b.idx, crosses) if crosses else ""
-        b.line_facts.append(line_fact(seg, ws, crossing, low, doubt, f"{a_}-{b_}", b.idx.get("voice"), words))
+        b.line_facts.append(
+            line_fact(seg, ws, crossing, low, doubt, f"{a_}-{b_}", b.idx.get("voice"), words, b.idx.get("audio"))
+        )
     music = b.R.get("music_words") or []
     if not isinstance(music, list):
         b.errors.append('music_words: give a list, [{"words": "40-52", "why": "..."}]')
@@ -1660,8 +1681,10 @@ def build_sheet(d, idx, words, cuts):
                 "does not stand out of a sound under it there, the sound runs on past the edge further than a "
                 "recognizer errs, or no stretch of the voice holds the word), followed by '(sound T)', the time the "
                 "sound gives it, where only a sound under the voice kept it (where a sound stays up, the voice can "
-                "lie further in than T); or the time of a sound a quiet of 0.2 s "
-                "or more parts from the rest of the word, followed by '(sounds A–B, ...)', every sound the word holds "
+                "lie further in than T); where T falls on a rise or band peak the scan lists with no word under it, "
+                "what it falls on follows (the voice or another sound: set their bands against the line's words "
+                "windows in SOUND WINDOWS); or the time of a sound a quiet of 0.2 s or more parts from the rest of the "
+                "word, followed by '(sounds A–B, ...)', every sound the word holds "
                 "(one is its voice; another can be a knock, a tap, a note or the end of the word before): measure it "
                 "yourself where it matters. "
                 "'[no word A–B]' = sound the measure gives no "
@@ -1670,7 +1693,7 @@ def build_sheet(d, idx, words, cuts):
                 "recognizer gives the word or touching the voice, reads as the word's start or end, and so does music "
                 "swelling into or out of a word, or an effect on a cut, where a sound stays up under the voice"
             )
-        vr = idx.get("voice")
+        vr, au = idx.get("voice"), idx.get("audio")
         loose = list((vr or {}).get("no_word", []))
         for ln in tm.get("lines", []):
             idxs = [i for i, w in enumerate(words) if w["seg"] == ln["i"]]
@@ -1692,14 +1715,16 @@ def build_sheet(d, idx, words, cuts):
                         parts.append(f"✂{fmt_t(c)}")
                 q = "?" if w.get("prob") is not None and w["prob"] < LOW_PROB else ""
                 parts.append(
-                    f"{i}:{w['word']}{q}@{word_mark(w, 'start')}{w['start']:.2f}{sound_note(vr, words, w, 'start')}"
+                    f"{i}:{w['word']}{q}@{word_mark(w, 'start')}{w['start']:.2f}"
+                    + sound_note(vr, words, w, "start", audio=au)
                 )
             if ln is tm["lines"][-1]:
                 parts += [f"[no word {a:.2f}–{z:.2f}]" for a, z, _ in loose]
             a, z = words[idxs[0]], words[idxs[-1]]
             print(
-                f" L{ln['i']} {word_mark(a, 'start')}{fmt_t(a['start'])}{sound_note(vr, words, a, 'start', fmt_t)}–"
-                f"{word_mark(z, 'end')}{fmt_t(z['end'])}{sound_note(vr, words, z, 'end', fmt_t)} s  " + " ".join(parts)
+                f" L{ln['i']} {word_mark(a, 'start')}{fmt_t(a['start'])}{sound_note(vr, words, a, 'start', fmt_t, au)}–"
+                f"{word_mark(z, 'end')}{fmt_t(z['end'])}{sound_note(vr, words, z, 'end', fmt_t, au)} s  "
+                + " ".join(parts)
             )
             doubt = speech_doubt(ln, tm)
             if doubt:
@@ -1707,7 +1732,8 @@ def build_sheet(d, idx, words, cuts):
                     f"    POSSIBLY NOT SPEECH, by the recognizer's own estimates (not measurements of the sound): "
                     f"{doubt}. Check the mouth (`mouth --words {idxs[0]}-{idxs[-1]}`) before taking these words "
                     f"as speech; if their language is not the on-screen text's, also run `transcribe VIDEO --out "
-                    f"T_xx.json --language xx --compare T.json` (xx: the on-screen text's language code)"
+                    f"T_xx.json --language xx{model_option(idx)} --compare T.json` (xx: the on-screen text's language "
+                    "code)"
                 )
     if words:
         # pace per sentence as the transcript punctuates it: a line is one sentence, so these are usually the lines

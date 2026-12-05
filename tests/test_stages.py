@@ -380,6 +380,7 @@ class PossiblyNotSpeech(unittest.TestCase):
             f"      {old:<{name}}  3.00-4.00  avg_logprob, temperature not given  world\n",
             r.stdout,
         )
+        self.assertNotIn("compares decodes of one model only", r.stdout)  # the earlier one names no model
         # against the run that detected the language: the same stretch, each run's own values
         t2 = os.path.join(clips.WORK, "t detected.json")
         ok(self, fake_transcribe(t2))
@@ -391,6 +392,47 @@ class PossiblyNotSpeech(unittest.TestCase):
             f"      {t2}  2.30-3.40  avg_logprob -0.86, temperature 0.2  hello world\n",
             r.stdout,
         )
+        self.assertNotIn("compares decodes of one model only", r.stdout)  # both by the same model
+
+    def test_compare_says_when_another_model_or_a_hint_made_one_of_the_two(self):
+        # avg_logprob is a model's own value for a decode, and a hint biases the decode toward its words: a smaller
+        # model's and a larger one's do not compare, nor a hinted run's and a plain one's, so where the two
+        # transcripts name different models or hints the comparison says so before the segments' values
+        small = os.path.join(clips.WORK, "t small.json")
+        ok(self, fake_transcribe(small))
+        t = os.path.join(clips.WORK, "t large.json")
+        r = fake_transcribe(t, "--model", "large-v3", "--compare", small)
+        ok(self, r)
+        self.assertEqual(json.loads(read(t))["model"], "faster-whisper large-v3 (int8, cpu)")
+        rules = "(which words to take: references/METHOD.md, section 5, rules 2 and 3)\n"
+        self.assertIn(
+            f"  words that differ from {small} (0): none\n"
+            f"  this run was made by faster-whisper large-v3 (int8, cpu) and {small} by faster-whisper small (int8, "
+            "cpu): avg_logprob compares decodes of one model only, so these values do not say which run heard better "
+            + rules
+            + "  segments of both, by stretch",
+            r.stdout,
+        )
+        r = fake_transcribe(t, "--hint", "hello world", "--compare", small)
+        ok(self, r)
+        self.assertIn(
+            f"  this run was made with a hint and {small} without one: a hint biases the decode toward its words, so "
+            "these values do not say which run heard better " + rules,
+            r.stdout,
+        )
+        r = fake_transcribe(small, "--model", "medium", "--hint", "hello", "--compare", t)
+        ok(self, r)
+        self.assertIn(
+            f"  this run was made by faster-whisper medium (int8, cpu) with a hint and {t} by faster-whisper small "
+            "(int8, cpu) with another: avg_logprob compares decodes of one model only, and a hint biases the decode "
+            "toward its words, so these values do not say which run heard better " + rules,
+            r.stdout,
+        )
+        # the same model and no hint on either (the --language case): nothing is said
+        ok(self, fake_transcribe(t))
+        r = fake_transcribe(small, "--language", "en", "--compare", t)
+        ok(self, r)
+        self.assertNotIn("this run was made", r.stdout)
 
     def test_the_threshold_and_what_is_read(self):
         doubt = transcript.speech_doubt
@@ -438,6 +480,16 @@ class PossiblyNotSpeech(unittest.TestCase):
             "text's, also run `transcribe VIDEO --out T_xx.json --language xx --compare T.json` (xx: the on-screen "
             "text's language code)\n",
             sheet.stdout,
+        )
+        # a transcript `transcribe` made with another model: the run in another language is made with the same one
+        tm_ = os.path.join(clips.WORK, "t doubted medium.json")
+        ok(self, fake_transcribe(tm_, "--model", "medium"))
+        dm = os.path.join(clips.WORK, "scan main doubted medium")
+        r = cs("scan", CLIPS["main"], "--out", dm, "--transcript", tm_)
+        ok(self, r)
+        self.assertIn(f"--out T_xx.json --language xx --model medium --compare {shlex.quote(tm_)} (xx: ", r.stdout)
+        self.assertIn(
+            "`transcribe VIDEO --out T_xx.json --language xx --model medium --compare T.json`", cs("build", dm).stdout
         )
         for args in (
             ("text", d, "--box", "0.05,0.75,0.95,0.88", "--name", "cap"),

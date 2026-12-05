@@ -237,8 +237,8 @@ def lines_md(idx, A):
 
 def lines_table(vsegs, idx=None):
     """The spoken lines: their times, speaker, mode, rate, pauses and words, then each line word by word (idx: the
-    scan's index, whose voice record gives a '~' edge what the sound gives it)."""
-    vr, words = (idx or {}).get("voice"), (idx or {}).get("_words") or []
+    scan's index, whose voice record and sound measures give a '~' edge what the sound gives it)."""
+    vr, words, au = (idx or {}).get("voice"), (idx or {}).get("_words") or [], (idx or {}).get("audio")
     L = []
     L += [
         "Times to 0.01 s, measured on the voice (~ = not settled on the voice: the speech recognizer's time, where the "
@@ -271,16 +271,18 @@ def lines_table(vsegs, idx=None):
         "",
         "Word by word, as the speech recognizer heard them (start times; ~ = not settled on the voice: the "
         "recognizer's time, followed by the time the sound gives it where only a sound under the voice kept it "
-        "(where a sound stays up, the voice can lie further in than that time); or "
-        "the time of a sound a quiet of 0.2 s or more parts from the rest of the word, followed by every sound the "
-        "word holds):",
+        "(where a sound stays up, the voice can lie further in than that time); where that time falls on a rise or "
+        "band peak the scan lists with no word under it, what it falls on follows (the voice's own start or another "
+        "sound); or the time of a sound a quiet of 0.2 s or more parts from the rest of the word, followed by every "
+        "sound the word holds):",
     ]
     for v in vsegs:
         ws = v.get("_words") or []
         L.append(
             f"- {v['id']}: "
             + " · ".join(
-                f"{w['word'].strip()} {word_mark(w, 'start')}{w['start']:.2f}{sound_note(vr, words, w, 'start')}"
+                f"{w['word'].strip()} {word_mark(w, 'start')}{w['start']:.2f}"
+                + sound_note(vr, words, w, "start", audio=au)
                 for w in ws
             )
         )

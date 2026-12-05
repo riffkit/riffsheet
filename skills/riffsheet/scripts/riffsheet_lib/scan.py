@@ -17,7 +17,7 @@ from .audio import (
     sound_at_summary,
 )
 from .camera import HOLD_S, MOVE_MIN, SHAKE, TURN, camera_words, measure_camera
-from .capabilities import STAGE_RECORDS, stage_lines, stages_of, untested_lines
+from .capabilities import STAGE_RECORDS, model_option, stage_lines, stages_of, untested_lines
 from .constants import LONG_VIDEO_S, REGION_SETTLE_MIN, STEP_X, STILL_LOCKED
 from .elements import element_candidates, element_line, element_record, find_panes
 from .framing import LINE_MARGIN, LINE_MIN, PLACE_ROWS, framing_words
@@ -585,8 +585,9 @@ def summary_text(ix, out):
                     f"{fmt_t(ln['end'])} s), by the recognizer's own estimates (not measurements of the sound): "
                     f"{doubt}. Check the mouth before taking them as speech: {CMD} mouth {shlex.quote(out)} "
                     f"--box x0,y0,x1,y1 --words {ii[0]}-{ii[-1]}; if their language is not the on-screen text's, "
-                    f"also run {CMD} transcribe {shlex.quote(ix['video'])} --out T_xx.json --language xx --compare "
-                    f"{shlex.quote(ix['transcript'] or 'T.json')} (xx: the on-screen text's language code)"
+                    f"also run {CMD} transcribe {shlex.quote(ix['video'])} --out T_xx.json --language xx"
+                    f"{model_option(ix)} --compare {shlex.quote(ix['transcript'] or 'T.json')} (xx: the on-screen "
+                    "text's language code)"
                 )
     for line in untested_lines(stages_of(ix)):
         L.append("TRANSCRIPT: " + line)

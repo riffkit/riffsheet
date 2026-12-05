@@ -17,7 +17,8 @@ _HEX = {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
 _STRS = {"type": "array", "items": {"type": "string"}}
 _SRC = {
     "type": "object",
-    "description": "where a value came from: measured by the tool, seen (read by the agent on frames), inferred "
+    "description": "where a value came from: measured by the tool, seen (read by the agent: on frames, or a word it "
+    "fixed), inferred "
     "(taken from a measured caption of the same region), recognizer (a spoken line's times, where the sound did not "
     "settle its start, its end or both on the voice: the speech recognizer's, or a sound's only the recognizer's span "
     "gives the word), default, or not_measured",
@@ -143,7 +144,7 @@ ANALYSIS_SCHEMA = {
                 "text": {
                     "type": "string",
                     "description": "the transcript's words (_src.text measured), or with the agent's spelling fixes "
-                    "read off a caption (seen; _notes lists each)",
+                    "(seen; _notes lists each)",
                 },
                 "mode": {
                     "description": "on_camera_dialogue, voiceover or no_dialogue, as the agent judged it; null: not "

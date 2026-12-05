@@ -305,12 +305,39 @@ def cmd_transcribe(a):
         print(
             f"  words that differ from {a.compare} ({len(diffs)}):" + ("".join("\n    " + x for x in diffs) or " none")
         )
+        caveat = compare_caveat(res, read_json(a.compare, "transcript"), a.compare)
+        if caveat:
+            print("  " + caveat)
         print(
             "  segments of both, by stretch of overlapping time (avg_logprob: the recognizer's mean log probability "
             "per token; temperature above 0: it decoded again after a degenerate decode; both its own values for "
             "the decode of up to 30 s each segment came from):"
         )
         print("\n".join(segment_stretches([("this run", segments_of(a.out)), (a.compare, segments_of(a.compare))])))
+
+
+def compare_caveat(new, old, name):
+    """Why the avg_logprob values `--compare` prints do not say which run heard better, or '': the two transcripts
+    (new: this run's; old: the earlier one, read from `name`) name different models (`model`), or were made with
+    different hints (`hint`, which `transcribe` records, null for none). What the earlier one does not record is not
+    said."""
+    old = old if isinstance(old, dict) else {}
+    model = bool(old.get("model")) and old["model"] != new["model"]
+    hint = "hint" in old and (old["hint"] or None) != (new["hint"] or None)
+    if not (model or hint):
+        return ""
+    this, that, why = "this run was made", name, []
+    if model:
+        this, that = f"{this} by {new['model']}", f"{that} by {old['model']}"
+        why.append("avg_logprob compares decodes of one model only")
+    if hint:
+        this += " with a hint" if new["hint"] else " with no hint"
+        that += (" with another" if new["hint"] else " with one") if old["hint"] else " without one"
+        why.append("a hint biases the decode toward its words")
+    return (
+        f"{this} and {that}: {', and '.join(why)}, so these values do not say which run heard better (which words "
+        "to take: references/METHOD.md, section 5, rules 2 and 3)"
+    )
 
 
 def segments_of(path):

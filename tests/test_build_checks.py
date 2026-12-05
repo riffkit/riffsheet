@@ -118,6 +118,11 @@ class Lines(Case):
                 "vs2: mode 'shouted' is not one of on_camera_dialogue, voiceover, no_dialogue",
             ],
         )
+        b = self.make({"lines": [{"words": "0-1", "fix": "word"}]}, words=ws)
+        build.build_lines(b)  # the form METHOD.md, section 6, gives
+        self.assertEqual(
+            b.errors, ['lines[0].fix: give {"as the transcript has it": "as the caption writes it, or as you read it"}']
+        )
 
     def test_a_line_time_read_is_set_against_the_voice(self):
         ws = [word("hello", 1.0, 1.3), word("world", 1.4, 1.8, by=("sound", "bed"))]
@@ -195,6 +200,110 @@ class Lines(Case):
         )
         self.assertEqual(b.vsegs[1]["_src"]["time_range"], "recognizer")
 
+    def test_the_time_the_sound_gives_an_edge_names_a_rise_or_band_peak_with_no_word_under_it_that_it_falls_on(self):
+        # a voiceover over a bed: "Download" starts after a boom in the pause before it, and the time the sound gives
+        # its start kept for the bed (1.496) falls on the boom's rise (from its step, 1.43, to the end of its loudest
+        # 10 ms, 1.55-1.56) and on the sub band's peak (its 40 ms window, 1.47-1.51), neither with a word under it;
+        # the rise of Download's own voice (under the word), a drop, a loudness peak, a rise that ends before the time
+        # and a peak of another band's window are not named. "pitcher."'s end, kept for the bed too, falls on none
+        ws = [word("the", 0.20, 0.50), word("pitcher.", 0.50, 1.20, by=("sound", "bed")),
+              word("Download", 1.60, 1.80, seg=1, by=("bed", "joined")),
+              word("Outlier,", 1.80, 2.30, seg=1, by=("joined", "sound"))]  # fmt: skip
+        voice = {"state": "measured", "bed_kept": [[1, "end", 1.25], [2, "start", 1.496]]}
+
+        def rise(t, until, bands, under=False):
+            return {"t": t, "type": "cliff_rise", "db": -11.0, "delta_db": 23.0, "during_speech": under,
+                    "onset_t": t, "until_t": until, "bands": bands}  # fmt: skip
+
+        audio = {
+            "events": [
+                rise(1.30, 1.40, {"high": [20.4, -30.0]}),
+                rise(1.43, 1.55, {"low": [23.1, -13.8]}),
+                rise(1.49, 1.49, {"mid": [24.4, -11.4]}, under=True),
+                {
+                    "t": 1.49,
+                    "type": "cliff_drop",
+                    "db": -30.0,
+                    "delta_db": -20.0,
+                    "during_speech": False,
+                    "onset_t": 1.49,
+                    "until_t": 1.52,
+                    "bands": {"high": [-20.0, -50.0]},
+                },
+                {"t": 1.5, "type": "peak", "db": -9.3, "delta_db": 15.7, "during_speech": False, "onset_t": 1.48},
+            ],
+            "band_peaks": {
+                "sub": [[0.30, -20.4, True], [1.50, -24.6, False]],
+                "low": [[1.50, -8.1, True]],
+                "mid": [[1.53, -9.0, False]],
+            },
+        }
+        R = {"lines": [{"words": "0-1"}, {"words": "2-3"}]}
+        b = self.make(R, words=ws, idx_extra={"voice": voice, "_words": ws, "audio": audio})
+        build.build_lines(b)
+        self.assertEqual(b.errors, [])
+        on = "on the rise 1.43–1.56 s (low +23) and the sub band's peak at 1.50 s, with no word under them"
+        self.assertTrue(b.line_facts[0].startswith("  vs1 0.200–~1.200 (sound 1.250) s "), b.line_facts[0])
+        self.assertTrue(b.line_facts[1].startswith(f"  vs2 ~1.600 (sound 1.496: {on})–2.300 s "), b.line_facts[1])
+        self.assertIn(
+            f"vs2: its start ~1.600 s is the recognizer's (sound 1.496 s: {on}; a sound stays up under the voice "
+            "there, so the voice can lie further in): settle",
+            "\n".join(b.todo),
+        )
+        self.assertIn(
+            "vs1: its end ~1.200 s is the recognizer's (sound 1.250 s; a sound stays up under the voice there",
+            "\n".join(b.todo),
+        )
+        table = report.lines_table(b.vsegs, b.idx)
+        words = [r for r in table if r.startswith("- vs")]
+        self.assertEqual(words[1], f"- vs2: Download ~1.60 (sound 1.50: {on}) · Outlier, ~1.80")
+        self.assertIn(
+            "where that time falls on a rise or band peak the scan lists with no word under it, what it falls on "
+            "follows (the voice's own start or another sound)",
+            "\n".join(table),
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            build.build_sheet(b._cleanup, {**b.idx, "transcript_meta": {"lines": [{"i": 0}, {"i": 1}]}}, ws, [])
+        self.assertIn(f" L1 ~1.600 (sound 1.496: {on})–2.300 s  2:Download@~1.60 (sound 1.50: {on}) 3:", out.getvalue())
+        self.assertIn(
+            "where T falls on a rise or band peak the scan lists with no word under it, what it falls on follows (the "
+            "voice or another sound: set their bands against the line's words windows in SOUND WINDOWS)",
+            out.getvalue(),
+        )
+        # where whether a sound stays up is unsettled, the same; a rise is taken from half a 10 ms window before its
+        # step (an edge's time is its window's middle) to the end of its loudest 10 ms, a band's peak over the window
+        # its level is taken on
+        voice = {"state": "measured", "bed_unsettled": {"edges": [[2, "start", 1.496]]}}
+        audio = {"events": [rise(1.43, 1.55, {"low": [23.1, -13.8]})]}
+        b = self.make(R, words=ws, idx_extra={"voice": voice, "_words": ws, "audio": audio})
+        build.build_lines(b)
+        self.assertIn(
+            "vs2: its start ~1.600 s is the recognizer's (sound 1.496 s: on the rise 1.43–1.56 s (low +23), with no "
+            "word under it; that time holds if nothing lies under the voice there; whether a sound stays up under "
+            "the voice is unsettled",
+            "\n".join(b.todo),
+        )
+        sounds_at = build.sounds_at
+        audio["band_peaks"] = {"sub": [[1.50, -24.6, False]]}
+        self.assertEqual([bool(sounds_at(audio, t)) for t in (1.424, 1.426, 1.56, 1.561)], [False, True, True, False])
+        # a rise whose loudest 10 ms is the step's own, and two rises and a peak named together
+        lone = rise(1.49, 1.49, {"mid": [24.4, -11.4]})
+        self.assertEqual(
+            sounds_at({"events": [lone]}, 1.496), "on the rise 1.49–1.50 s (mid +24), with no word under it"
+        )
+        self.assertEqual(
+            sounds_at({"events": audio["events"] + [lone], "band_peaks": audio["band_peaks"]}, 1.496),
+            "on the rise 1.43–1.56 s (low +23), the rise 1.49–1.50 s (mid +24) and the sub band's peak at 1.50 s, "
+            "with no word under them",
+        )
+        audio["events"] = []
+        self.assertEqual(
+            [sounds_at(audio, t) for t in (1.469, 1.47, 1.51, 1.511)],
+            ["", "on the sub band's peak at 1.50 s, with no word under it", "on the sub band's peak at 1.50 s, with "
+             "no word under it", ""],
+        )  # fmt: skip
+
     def test_a_pause_on_an_edge_not_settled_on_the_voice_is_marked_in_lines_md_and_build_sheet(self):
         # b starts on a knock a quiet parts from its voice (parted) and c's end is kept for a sound under the voice
         # (bed): the pauses they bound are timed by those edges, so the LINES row, the Pauses column and the build
@@ -222,7 +331,7 @@ class Lines(Case):
         # a line's times are `measured` only when its first word's start and its last word's end were both measured on
         # the voice (edges inside it do not count); `recognizer` when either keeps the recognizer's time, or the voice
         # was not measured at all: the same edges riffsheet.md marks '~'. Its words are the agent's (`seen`) once it
-        # fixes their spelling from a caption.
+        # fixes their spelling, from a caption or its own reading alike.
         ws = [word("one", 1.0, 1.3, by=("sound", "joined")), word("two", 1.3, 1.7, by=("joined", "sound")),
               word("three", 2.0, 2.3, by=("sound", "bed")), word("four", 2.6, 2.9, by=("runs_on", "sound")),
               {"word": "five", "start": 3.2, "end": 3.5, "seg": 0}]  # fmt: skip
@@ -236,6 +345,7 @@ class Lines(Case):
             [("measured", "measured", "one two"), ("recognizer", "seen", "tree"),
              ("recognizer", "measured", "four"), ("recognizer", "measured", "five")],
         )  # fmt: skip
+        self.assertEqual(b.vsegs[1]["_notes"], ["transcript 'three' -> 'tree' (the agent's fix)"])
         rows = [r.split(" | ")[1] for r in report.lines_table(b.vsegs) if r.startswith("| vs")]
         self.assertEqual(rows, ["00:01.00–00:01.70", "00:02.00–~00:02.30", "~00:02.60–00:02.90", "~00:03.20–~00:03.50"])
 
