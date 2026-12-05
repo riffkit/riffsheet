@@ -22,16 +22,16 @@ S3 (4.125–6.167 s). A hard cut, again the same framing, same size (14 blocks i
 S4 (6.167–8.042 s). A hard cut, the same framing, same size (19 blocks in place), the camera locked (shake 0.0000). The woman, in the same spot of the same white room, wears an oversized light heather-gray crewneck sweatshirt with a large multicolored vintage racing-style graphic (a blue arched word legible as far as "BHANSON?" behind the caption, a small "PHECTOR?" above it, a yellow-to-orange word "CEIANID?" below it, smaller lines not legible) and loose light-wash wide-leg jeans: loose on top and below. Both her thumbs are up from the first frame of the shot to the last, at chest height on the cut, dipping to her hips by 6.375 s and back up at shoulder height by 7.5 s; she smiles and talks with her mouth open, then at "sí" (7.54 s) smiles broadly with her teeth showing. The caption "holgado con holgado" appears on the cut itself, 6.167 s; the check-mark emoji pops in at 7.083 s, 0.46 s before "sí", and holds with the caption to the last frame at 8.042 s.
 
 ## Spoken lines
-Times to 0.01 s, measured on the voice (~ = the speech recognizer's time, where the sound did not settle the edge: no quiet between two words, or a sound under or touching the voice; read = the analysis's own, read on frames). Rate over each line's words, counted on the line as it reads.
+Times to 0.01 s, measured on the voice (~ = not settled on the voice: the speech recognizer's time, where the sound did not settle the edge, with no quiet between two words or a sound under or touching the voice; or the time of a sound a quiet of 0.2 s or more parts from the rest of its word; read = the analysis's own, read on frames). Rate over each line's words, counted on the line as it reads.
 
 | Line | Time | Speaker | Mode | Rate | Pauses | Words |
 |---|---|---|---|---|---|---|
 | vs1 | 00:00.24–00:02.23 | the woman trying on the four outfits | on camera | 2.52 words/s, measured | none | “Acuérdate, ajustado con holgado, sí,” |
 | vs2 | 00:02.56–~00:03.96 | the woman trying on the four outfits | on camera | 2.86 words/s, measured | none | “holgado con ajustado, no,” |
 | vs3 | 00:04.25–00:05.82 | the woman trying on the four outfits | on camera | 2.55 words/s, measured | none | “ajustado con ajustado, sí,” |
-| vs4 | 00:06.38–00:07.83 | the woman trying on the four outfits | on camera | 2.77 words/s, measured | 7.22–7.54 | “holgado con holgado, sí.” |
+| vs4 | 00:06.38–00:07.83 | the woman trying on the four outfits | on camera | 2.77 words/s, measured | ~7.22–7.54 | “holgado con holgado, sí.” |
 
-Word by word, as the speech recognizer heard them (start times; ~ = the recognizer's):
+Word by word, as the speech recognizer heard them (start times; ~ = not settled on the voice: the recognizer's time, followed by the time the sound gives it where only a sound under the voice kept it; or the time of a sound a quiet of 0.2 s or more parts from the rest of the word, followed by every sound the word holds):
 - vs1: Acuérdate, 0.24 · ajustado 0.90 · con ~1.32 · olado, ~1.48 · sí, 1.94
 - vs2: olvado 2.56 · con ~2.84 · ajustado, ~3.00 · no, 3.77
 - vs3: ajustado 4.25 · con ~4.70 · ajustado, ~4.86 · sí, 5.52
