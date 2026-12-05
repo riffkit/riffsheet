@@ -741,7 +741,10 @@ def summary_text(ix, out):
                 else ""
             )
         )
-    L.append("Not found = not proven absent: same-background outfit swaps, composites and slow dissolves can slip.")
+    L.append(
+        "Not found = not proven absent: same-background outfit swaps, composites, slow dissolves and a hard cut inside "
+        "fast handheld motion can slip."
+    )
     L.append("")
     L.append("TEXT-LIKE REGIONS (areas that keep changing on their own; read them with `text`)")
     if not ix["text_regions"]:
