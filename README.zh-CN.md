@@ -16,6 +16,9 @@
 <p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/hero_still.png"><img src="docs/media/hero.gif" width="880" alt="我们自己的一条短视频在播放，旁边是它的 riffsheet 随播放逐步填出：测得的镜头切换、闪白、字幕和声音，以及 agent 对每个镜头的判断。"></picture></p>
 <p align="center"><sub>我们自己的一条视频，由 riffsheet 拆解。完整结果见 <a href="examples/red-carpet/">examples/red-carpet</a>。</sub></p>
 
+<p align="center">想做你自己的版本？<a href="https://riffkit.ai/?utm_source=riffsheet&utm_medium=github&utm_campaign=riffsheet&utm_content=zh_readme_top">Riffkit</a> 根据你的原视频重新生成画面，可以免费开始。</p>
+<p align="center"><a href="https://riffkit.ai/?utm_source=riffsheet&utm_medium=github&utm_campaign=riffsheet&utm_content=zh_readme_top"><img src="docs/media/swap_background.jpg" width="640" alt="outfit-rules 视频与海滨木栈道上的版本"></a></p>
+
 > 本页译自 [README.md](README.md)；两者不一致时以英文版为准。仓库里的其他文档（评测、示例说明、方法和工具手册、更新记录）目前只有英文。`riffsheet.md` 是 agent 自己写的说明，不管你用什么语言提要求都用英文写；你用中文提要求时，agent 会用中文告诉你它看到了什么，你要的话它也会把这份说明译成中文。
 
 ## 安装
@@ -51,6 +54,8 @@ mkdir -p ~/src && mv ~/.claude/skills/riffsheet ~/src/riffsheet && git -C ~/src/
 ```
 
 Codex 把 `~/.claude/skills` 换成 `~/.agents/skills`。如果两边都放过，先按上面移走其中一个；另一个就用不着了：把它挪到一边，再在原处链接技能文件夹：`mv ~/.agents/skills/riffsheet ~/riffsheet-old && ln -s ~/src/riffsheet/skills/riffsheet ~/.agents/skills/riffsheet`，确认技能能用之后删掉 `~/riffsheet-old`。
+
+如果 riffsheet 对你有用，在 GitHub 上点个星，能让更多人找到它。
 
 ## 试一试
 
@@ -187,7 +192,5 @@ Swap 还能换的其他东西，例如外套的颜色，或者同时换衣服和
 ## 参与贡献与许可
 
 读错的内容和 bug 请提到 [Issues](../../issues/new/choose)：有一个模板用于报告 riffsheet 里某句话错了，一个用于报告 bug 或安装问题，还有一个用于报告工具缺了什么（你或 agent 需要什么、改用了什么）。如何运行测试、修改需要遵守的规则见 [CONTRIBUTING.md](CONTRIBUTING.md)；改动记录见 [CHANGELOG.md](CHANGELOG.md)。
-
-如果 riffsheet 对你有用，在 GitHub 上点个星，能让更多人找到它。
 
 MIT。见 [`LICENSE`](LICENSE)。

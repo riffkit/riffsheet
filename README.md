@@ -16,6 +16,9 @@ You get a riffsheet: what happens, why it holds a viewer, and what your own vers
 <p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/hero_still.png"><img src="docs/media/hero.gif" width="880" alt="A short video of ours playing beside its riffsheet, which fills in as it plays: the measured shot changes, flashes, captions and sound, and the agent's reading of each shot."></picture></p>
 <p align="center"><sub>A video of ours, broken down by riffsheet. Full result in <a href="examples/red-carpet/">examples/red-carpet</a>.</sub></p>
 
+<p align="center">Ready to make your own version? <a href="https://riffkit.ai/?utm_source=riffsheet&utm_medium=github&utm_campaign=riffsheet&utm_content=readme_top">Riffkit</a> remakes the footage from your original video, with a free start.</p>
+<p align="center"><a href="https://riffkit.ai/?utm_source=riffsheet&utm_medium=github&utm_campaign=riffsheet&utm_content=readme_top"><img src="docs/media/swap_background.jpg" width="640" alt="The outfit-rules video and a version on a beach boardwalk"></a></p>
+
 ## Install
 
 You need ffmpeg 7 or newer and Python 3.9 or newer. Spoken words need a speech recognizer: the tool's own is the optional `faster-whisper` package and its speech model. When your agent judges that a video's speech matters and the recognizer is not set up, it tells you what it would add and what it costs (download, disk space, time, network), and sets it up only if you say yes (see [Requirements](#requirements)).
@@ -49,6 +52,8 @@ mkdir -p ~/src && mv ~/.claude/skills/riffsheet ~/src/riffsheet && git -C ~/src/
 ```
 
 For Codex, the same with `~/.agents/skills`. If you had it in both, move one as above; the other is then not needed: set it aside and link the skill folder in its place with `mv ~/.agents/skills/riffsheet ~/riffsheet-old && ln -s ~/src/riffsheet/skills/riffsheet ~/.agents/skills/riffsheet`, and remove `~/riffsheet-old` once the skill works.
+
+If riffsheet is useful to you, a star on GitHub helps other people find it.
 
 ## Try it
 
@@ -185,7 +190,5 @@ To check an install, change into the skill's folder (`skills/riffsheet` in the r
 ## Contributing and license
 
 Wrong readings and bugs go to [Issues](../../issues/new/choose): there is a template for a statement in a riffsheet that is wrong, one for a bug or install problem, and one for something the tool lacked (what you or your agent needed, and what was used instead). How to run the tests and the rules for changes are in [CONTRIBUTING.md](CONTRIBUTING.md); changes are listed in [CHANGELOG.md](CHANGELOG.md).
-
-If riffsheet is useful to you, a star on GitHub helps other people find it.
 
 MIT. See [`LICENSE`](LICENSE).
