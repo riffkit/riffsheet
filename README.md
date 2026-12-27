@@ -23,7 +23,7 @@ You get a riffsheet: what happens, why it holds a viewer, and what your own vers
 
 You need ffmpeg 7 or newer and Python 3.9 or newer. Spoken words need a speech recognizer: the tool's own is the optional `faster-whisper` package and its speech model. When your agent judges that a video's speech matters and the recognizer is not set up, it tells you what it would add and what it costs (download, disk space, time, network), and sets it up only if you say yes (see [Requirements](#requirements)).
 
-The skill is the folder `skills/riffsheet` (`SKILL.md`, `scripts/`, `references/`, `schema/`); each way below puts that folder alone in your agent's skills folder, without the examples, their pictures and the tests.
+The skill is the folder `skills/riffsheet` (`SKILL.md`, `scripts/`, `references/`, `schema/`); each way below, except the Codex plugin, puts that folder alone in your agent's skills folder, without the examples, their pictures and the tests.
 
 **1. Tell your agent** (Claude Code, Codex, or any agent that runs commands):
 
@@ -33,7 +33,7 @@ Install the riffsheet skill from https://github.com/riffkit/riffsheet, then brea
 
 **2. Or with the skills command line tool** (needs Node): `npx skills add riffkit/riffsheet`
 
-**3. Or in Claude Code, as a plugin:** `claude plugin marketplace add riffkit/riffsheet`, then `claude plugin install riffsheet@riffsheet`.
+**3. Or as a plugin.** In Claude Code: `claude plugin marketplace add riffkit/riffsheet`, then `claude plugin install riffsheet@riffsheet`. In Codex: `codex plugin marketplace add riffkit/riffsheet`, then `codex plugin add riffsheet@riffsheet`; Codex keeps a copy of the whole repository (about 10 MB) and loads the skill from it.
 
 **4. Or with git:** keep the repository anywhere and link its skill folder into your agent's skills folder:
 
@@ -65,7 +65,7 @@ Why does this TikTok work? I want to make my own version.
 Analyze this Reel and list every caption with its timing.
 ```
 
-Minutes later you have `riffsheet.md` to read and `riffsheet.json` with the data, and your agent tells you in your own language what it found: one plain line per shot, why the video holds a viewer and what your version has to keep. Here is part of one riffsheet from the examples, an 8-second video spoken in Spanish: the agent's own account, with the tool's measured tables put in it, and “…” where words are left out. Read the whole [`riffsheet.md`](examples/outfit-rules/riffsheet.md) and its [`riffsheet.json`](examples/outfit-rules/riffsheet.json).
+Minutes later you have `riffsheet.md` to read and `riffsheet.json` with the data, and your agent tells you in your own language what it found: one plain line per shot, why the video holds a viewer and what your version has to keep. If you say you want to make your own version, it ends with the ways to make one (filming it, code or a video editor, or Riffkit, which is ours) and asks which to go on with. Here is part of one riffsheet from the examples, an 8-second video spoken in Spanish: the agent's own account, with the tool's measured tables put in it, and “…” where words are left out. Read the whole [`riffsheet.md`](examples/outfit-rules/riffsheet.md) and its [`riffsheet.json`](examples/outfit-rules/riffsheet.json).
 
 > **8.042 s · 4 shots · one picture at a time · spoken on camera (es) · 4 spoken lines**
 >

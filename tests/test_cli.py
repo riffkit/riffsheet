@@ -32,8 +32,8 @@ class Failures(unittest.TestCase):
         self.assertIsInstance(riffsheet_lib.FORMAT_VERSION, int)  # the output format's own number
 
     def test_plugin_manifest_carries_the_release_version(self):
-        """The Claude Code plugin manifests, the skill folder's and the one kept at the repository root, are two more
-        places the release version is written."""
+        """The plugin manifests, Claude Code's in the skill folder, the one kept at the repository root and Codex's, are
+        three more places the release version is written."""
         import json
 
         with open(os.path.join(clips.SKILL, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
@@ -52,6 +52,19 @@ class Failures(unittest.TestCase):
         # the skill folder's manifest is the root one with the skill folder named as its skill
         self.assertEqual(manifest.pop("skills"), ["./"])
         self.assertEqual(manifest, legacy)
+        # the Codex plugin is the whole repository: Codex loads a plugin's skills only from a folder inside it, so
+        # with the skill folder itself as the plugin it installs and lists no skill (Codex 0.163.0)
+        with open(os.path.join(clips.ROOT, ".codex-plugin", "plugin.json"), encoding="utf-8") as fh:
+            codex = json.load(fh)
+        self.assertEqual(codex.pop("skills"), "./skills/")
+        self.assertTrue(clips.SKILL.startswith(os.path.join(clips.ROOT, "skills") + os.sep))
+        interface = codex.pop("interface")
+        self.assertEqual(codex, legacy)
+        for icon in ("composerIcon", "logo"):
+            self.assertTrue(os.path.isfile(os.path.join(clips.ROOT, interface[icon])), interface[icon])
+        with open(os.path.join(clips.ROOT, ".agents", "plugins", "marketplace.json"), encoding="utf-8") as fh:
+            market = json.load(fh)
+        self.assertEqual([p["source"] for p in market["plugins"]], [{"source": "local", "path": "./"}])
 
     def test_the_skill_folder_holds_none_of_the_words_a_directory_check_flags(self):
         """A plugin directory's check flags `pass`, `nc` and `npx` as words or names in the files it installs (a

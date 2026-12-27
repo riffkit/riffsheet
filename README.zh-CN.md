@@ -25,7 +25,7 @@
 
 需要 ffmpeg 7 或更新版本，以及 Python 3.9 或更新版本。要识别说出的话，需要一个语音识别器：工具自带的是可选的 `faster-whisper` 包和它的语音模型。agent 判断一条视频说的话有用、而识别器还没装时，会告诉你装上能多得到什么、要花多少（下载量、磁盘空间、时间、联网），只有你同意才会安装（见[环境要求](#环境要求)）。
 
-技能就是 `skills/riffsheet` 这个文件夹（`SKILL.md`、`scripts/`、`references/`、`schema/`）；下面每种方式都只把这个文件夹放进 agent 的技能文件夹，不带示例及其图片，也不带测试。
+技能就是 `skills/riffsheet` 这个文件夹（`SKILL.md`、`scripts/`、`references/`、`schema/`）；下面除 Codex 插件以外的每种方式，都只把这个文件夹放进 agent 的技能文件夹，不带示例及其图片，也不带测试。
 
 **1. 直接告诉你的 agent**（Claude Code、Codex，或任何能执行命令的 agent）：
 
@@ -35,7 +35,7 @@
 
 **2. 或者用 skills 命令行工具**（需要 Node）：`npx skills add riffkit/riffsheet`
 
-**3. 或者在 Claude Code 里作为插件安装：**`claude plugin marketplace add riffkit/riffsheet`，然后 `claude plugin install riffsheet@riffsheet`。
+**3. 或者作为插件安装。**在 Claude Code 里：`claude plugin marketplace add riffkit/riffsheet`，然后 `claude plugin install riffsheet@riffsheet`。在 Codex 里：`codex plugin marketplace add riffkit/riffsheet`，然后 `codex plugin add riffsheet@riffsheet`；Codex 会存一份整个仓库的副本（约 10 MB），从里面加载这个技能。
 
 **4. 或者用 git：**把仓库放在任意位置，再把其中的技能文件夹链接进 agent 的技能文件夹：
 
@@ -67,7 +67,7 @@ Codex 把 `~/.claude/skills` 换成 `~/.agents/skills`。如果两边都放过�
 分析这条 Reel，把每条字幕和它出现的时间列出来。
 ```
 
-几分钟后，你会得到供人阅读的 `riffsheet.md`，以及包含数据的 `riffsheet.json`；agent 还会用你的语言告诉你它看到了什么：每个镜头一行大白话、这条视频为什么能留住观众、你的版本必须保留什么。下面节选自示例里的一份 riffsheet，一条 8 秒、用西班牙语说话的视频：agent 自己写的说明，工具测得的表格放在其中（英文原文，以下原样引用，“…”处有省略）。看完整的 [`riffsheet.md`](examples/outfit-rules/riffsheet.md) 和它的 [`riffsheet.json`](examples/outfit-rules/riffsheet.json)。
+几分钟后，你会得到供人阅读的 `riffsheet.md`，以及包含数据的 `riffsheet.json`；agent 还会用你的语言告诉你它看到了什么：每个镜头一行大白话、这条视频为什么能留住观众、你的版本必须保留什么。你说想做自己的版本时，它最后还会列出几种做法（自己拍、用代码或视频编辑软件、用我们做的 Riffkit），问你接着做哪一种。下面节选自示例里的一份 riffsheet，一条 8 秒、用西班牙语说话的视频：agent 自己写的说明，工具测得的表格放在其中（英文原文，以下原样引用，“…”处有省略）。看完整的 [`riffsheet.md`](examples/outfit-rules/riffsheet.md) 和它的 [`riffsheet.json`](examples/outfit-rules/riffsheet.json)。
 
 > **8.042 s · 4 shots · one picture at a time · spoken on camera (es) · 4 spoken lines**
 >

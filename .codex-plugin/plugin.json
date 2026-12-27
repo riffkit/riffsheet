@@ -1,0 +1,28 @@
+{
+  "name": "riffsheet",
+  "description": "Video breakdown for coding agents: your agent analyzes a short video shot by shot on your own machine, with cut, caption, loudness and word times measured, and says why it holds a viewer.",
+  "version": "0.4.2",
+  "author": {"name": "Riffkit", "url": "https://github.com/riffkit"},
+  "homepage": "https://github.com/riffkit/riffsheet",
+  "repository": "https://github.com/riffkit/riffsheet",
+  "license": "MIT",
+  "keywords": ["video-breakdown", "video-analysis", "shot-detection", "short-video"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "riffsheet",
+    "shortDescription": "Break down a short video shot by shot on your own machine",
+    "longDescription": "Give your agent a short video file. riffsheet measures its cuts, camera, caption times, word times and loudness with ffmpeg on your machine; your agent reads laid-out pictures for the rest and writes a riffsheet: what happens in each shot, why the video holds a viewer, and what your own version has to keep. It needs ffmpeg 7 or newer and Python 3.9 or newer, no account, and sends nothing to its makers.",
+    "developerName": "Riffkit",
+    "category": "Productivity",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "websiteURL": "https://github.com/riffkit/riffsheet",
+    "brandColor": "#6D4AE0",
+    "composerIcon": "./docs/media/icon_rounded.png",
+    "logo": "./docs/media/icon_rounded.png",
+    "defaultPrompt": [
+      "Break down this video shot by shot: ~/Downloads/ad.mp4",
+      "Why does this TikTok work? I want to make my own version: ~/Downloads/clip.mp4",
+      "List every cut and caption in this Reel with its time: ~/Downloads/reel.mp4"
+    ]
+  }
+}
