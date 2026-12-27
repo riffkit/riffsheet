@@ -35,7 +35,7 @@
 
 **2. 或者用 skills 命令行工具**（需要 Node）：`npx skills add riffkit/riffsheet`
 
-**3. 或者作为插件安装。**在 Claude Code 里：`claude plugin marketplace add riffkit/riffsheet`，然后 `claude plugin install riffsheet@riffsheet`。在 Codex 里：`codex plugin marketplace add riffkit/riffsheet`，然后 `codex plugin add riffsheet@riffsheet`；Codex 会存一份整个仓库的副本（约 10 MB），从里面加载这个技能。
+**3. 或者作为插件安装。**在 Claude Code 里：`claude plugin marketplace add riffkit/riffsheet`，然后 `claude plugin install riffsheet@riffsheet`。在 Codex 里：`codex plugin marketplace add riffkit/riffsheet`，然后 `codex plugin add riffsheet@riffsheet`；Codex 会下载整个仓库（约 10 MB），从里面加载这个技能。
 
 **4. 或者用 git：**把仓库放在任意位置，再把其中的技能文件夹链接进 agent 的技能文件夹：
 

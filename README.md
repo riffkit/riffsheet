@@ -33,7 +33,7 @@ Install the riffsheet skill from https://github.com/riffkit/riffsheet, then brea
 
 **2. Or with the skills command line tool** (needs Node): `npx skills add riffkit/riffsheet`
 
-**3. Or as a plugin.** In Claude Code: `claude plugin marketplace add riffkit/riffsheet`, then `claude plugin install riffsheet@riffsheet`. In Codex: `codex plugin marketplace add riffkit/riffsheet`, then `codex plugin add riffsheet@riffsheet`; Codex keeps a copy of the whole repository (about 10 MB) and loads the skill from it.
+**3. Or as a plugin.** In Claude Code: `claude plugin marketplace add riffkit/riffsheet`, then `claude plugin install riffsheet@riffsheet`. In Codex: `codex plugin marketplace add riffkit/riffsheet`, then `codex plugin add riffsheet@riffsheet`; Codex downloads the whole repository (about 10 MB) and loads the skill from it.
 
 **4. Or with git:** keep the repository anywhere and link its skill folder into your agent's skills folder:
 
