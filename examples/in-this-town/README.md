@@ -40,7 +40,7 @@ On 2026-12-28, the day before this run, another coding agent (Claude Code, runni
 
 ![One frame of each shot of the original, over the same frames of the version drawn by code](../../docs/media/code_town.jpg)
 
-**What it had.** It first measured the video with the same release: the three cuts and two of the captions are the tool's times, and it read the other two captions' times on the frames with a short script of its own. The rest it took from the pictures: it set its first stills beside the original's frames and corrected them. It wrote its own account only after the code was done, so it did not have the one in this folder. The times it wrote into the code (`CUT` and `CAPS` at the top of `code/town.js`) are the ones this folder's run measures.
+**What it had.** It first measured the video with the same release: the three cuts and two of the captions are the tool's times, and it read the other two captions' times on the frames with a short script of its own. The rest it took from the pictures: it set its first stills beside the original's frames and corrected them. It had no written account to go by: it wrote its own after the code was done, and the one in this folder is from the day after. The times it wrote into the code (`CUT` and `CAPS` at the top of `code/town.js`) are the ones this folder's run measures.
 
 **How long.** About 24 minutes, from setting up the folder to the finished video, two renders that stalled included.
 

@@ -15,6 +15,16 @@ import riffsheet_lib  # noqa: E402
 import riffsheet_lib.schema  # noqa: E402
 
 
+def example_files(endings):
+    """The examples' files with these endings, but not the libraries a run of an example's code installs."""
+    return [
+        os.path.join(r, f)
+        for r, _, fs in os.walk(os.path.join(ROOT, "examples"))
+        for f in fs
+        if f.endswith(endings) and "node_modules" not in r.split(os.sep)
+    ]
+
+
 class Source(unittest.TestCase):
     def test_no_shell(self):
         for node in (n for path in SOURCES for n in ast.walk(ast.parse(read(path)))):
@@ -108,12 +118,7 @@ class Source(unittest.TestCase):
     def test_nothing_machine_specific(self):
         home = "/" + "Users" + "/"
         tmp = "/" + "private" + "/"
-        examples = [
-            os.path.join(r, f)
-            for r, _, fs in os.walk(os.path.join(ROOT, "examples"))
-            for f in fs
-            if f.endswith((".md", ".json"))
-        ]
+        examples = example_files((".md", ".json"))
         for path in SOURCES + (SCHEMA,) + PUBLIC_TEXT + tuple(examples):
             text = read(path)
             self.assertNotIn(home, text, path)
@@ -134,9 +139,7 @@ class Source(unittest.TestCase):
     def test_public_words(self):
         """What users do with a video is remaking it: the documents and messages never call it copying."""
         banned = re.compile(r"\b(cop(y|ies|ied|ying)|clon(e|es|ed|ing)|steal\w*|stole\w*|expir\w*)\b", re.I)
-        examples = [
-            os.path.join(r, f) for r, _, fs in os.walk(os.path.join(ROOT, "examples")) for f in fs if f == "README.md"
-        ]
+        examples = example_files(("README.md",))
         forms = os.path.join(ROOT, ".github", "ISSUE_TEMPLATE")
         templates = [os.path.join(forms, f) for f in sorted(os.listdir(forms))]
         for path in SOURCES + (SCHEMA,) + PUBLIC_TEXT + tuple(examples) + tuple(templates):
