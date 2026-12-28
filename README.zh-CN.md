@@ -92,6 +92,8 @@ Codex 把 `~/.claude/skills` 换成 `~/.agents/skills`。如果两边都放过�
 | <a href="examples/red-carpet/"><img src="docs/media/hero_still.png" width="400" alt="red-carpet 示例中的一帧"></a> | <a href="examples/outfit-rules/"><img src="docs/media/example2_still.png" width="400" alt="outfit-rules 示例中的一帧"></a> |
 | **[red-carpet](examples/red-carpet/)**：12 秒，按音乐剪辑，没有人对着镜头说话。语音识别自己选语言时，返回了一句韩语的套话；指定英语重跑，返回的是“Sorry, I cannot hear you. I'm kind of busy”。agent 在每个词上检查了她的嘴（闭着），把这些词作为配乐里的人声放到一边。工具找到 3 个镜头，由一处淡入和一处硬切相接；同一机位上的两处闪白不开始新镜头。两处镜头切换和两处闪白都落在响度峰值或上升处，而随机情况下约为 0.7 个。 | **[outfit-rules](examples/outfit-rules/)**：8 秒，对着镜头说西班牙语，带字幕。4 个镜头，4 句台词，每个“行”配一个对勾表情。3 个剪辑点中有 0 个落在响度峰值或上升处（随机约 1.1 个），5 次字幕出现中有 2 次落在上面（随机约 1.8 次）。台词的八个开始和结束时间里，有七个是在她的声音上测得的。她的声音下面是否一直有一个声音，工具判断不了，所以在第八个和一句台词中间的一个词尾，沿用语音识别的时间，标上 `~`，并列出在声音上测得的时间。 |
 
+第三个示例 [in-this-town](examples/in-this-town/)（12 秒，有旁白，用 0.4.2 跑）附有一个用代码画出来的版本：[见下文](#从-riffsheet-到你自己的版本)。
+
 ## 你会得到什么
 
 每条视频两个文件，用英文写成：
@@ -146,11 +148,17 @@ agent 遵循的流程见 [`references/METHOD.md`](skills/riffsheet/references/ME
 
 ## 从 riffsheet 到你自己的版本
 
-riffsheet 告诉你每个节拍起什么作用、你的版本必须保留什么。字幕、卡片、图形、节奏和剪辑，都可以根据测得的时间、框和颜色，用代码（ffmpeg、脚本）或视频编辑软件重建。人物、场景和产品的画面却不行：它需要摄像机，或者视频模型。
+riffsheet 告诉你每个节拍起什么作用、你的版本必须保留什么。字幕、卡片、图形、节奏和剪辑，都可以根据测得的时间、框和颜色，用代码（ffmpeg、脚本）或视频编辑软件重建。如果画面的样子足够简单、画得出来，整个场景也可以：
+
+<p align="center"><a href="examples/in-this-town/#from-the-sheet-to-your-own-version"><img src="docs/media/code_town.jpg" width="640" alt="上排是 in-this-town 视频每个镜头的一帧，下排是代码画出的版本里的同一帧"></a></p>
+
+[in-this-town](examples/in-this-town/) 是我们自己的一条 12 秒视频。一个编程 agent 用 riffsheet 量过它、看过它的画面，再用大约 200 行 three.js 把四个镜头重新画了一遍，用了大约 24 分钟。3 个剪辑点和 4 条字幕全部与原片落在同一帧。画面更朴素，有些细节不一样；旁白用的是原片的声音，因为代码做不出人声。这只是对一条视频的一次尝试。[代码、时间对照和不一样的地方](examples/in-this-town/#from-the-sheet-to-your-own-version)（英文）。
+
+实拍的人物、场景和产品没法这样画出来：它们需要摄像机，或者视频模型。
 
 [Riffkit](https://riffkit.ai/?utm_source=riffsheet&utm_medium=github&utm_campaign=riffsheet&utm_content=zh_readme_footage) 根据你的原视频生成这些画面，可以免费开始。你把视频文件或 TikTok 链接交给 Riffkit，它会自己分析视频，包括声音。Swap（替换）保留镜头，换掉镜头里的人或物；Adapt（改编）保留视频有效的地方，讲一个新故事。Riffkit 自己的技能会告诉 agent 如何配合 riffsheet 使用它。
 
-两个示例用 Swap 复刻后的样子：
+前两个示例用 Swap 复刻后的样子：
 
 | | |
 |---|---|

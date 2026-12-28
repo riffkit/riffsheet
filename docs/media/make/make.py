@@ -1,10 +1,11 @@
-"""Draw the pictures in docs/media made from the two examples and from videos made with Riffkit: README.md in
+"""Draw the pictures in docs/media made from the examples and from videos made with Riffkit: README.md in
 this folder says when and how.
 
-    python3 docs/media/make/make.py WORK
+    python3 docs/media/make/make.py WORK [FRAMES]
 
 WORK keeps the downloaded videos, their scans and the drawn frames. The results are in WORK/out:
-media/ for docs/media, and site/ for riffkit.ai.
+media/ for docs/media, and site/ for riffkit.ai. FRAMES is the folder of frames that
+examples/in-this-town/code drew; without it, code_town.jpg is not drawn.
 """
 
 import json
@@ -33,6 +34,8 @@ SWAPS = {
     "swap_background.jpg": [("swap-background-compare", n) for n in (29, 78, 171)],
     "more_swaps.jpg": [("swap-outfit-compare-v4", 12), ("outfit-place-swap-compare", 12)],
 }
+# code_town.jpg: these frames of in-this-town, one from each shot, over the same frames of its version in code
+TOWN, TOWN_FRAMES = "in-this-town-opening", (50, 106, 192, 270)
 # the videos name no color matrix: browsers show an HD video without one as BT.709, ffmpeg reads it as BT.601
 RGB = "scale=in_color_matrix=bt709:in_range=tv,format=rgb24"
 
@@ -71,24 +74,36 @@ def prepare(name, work):
     return draw.Example(os.path.join(ROOT, "examples", name), scan), frame_at, count
 
 
+def showcase_frame(folder, video, n):
+    """Frame `n` of a video on riffkit.ai, which `folder` keeps."""
+    path = os.path.join(folder, f"{video}.mp4")
+    if not os.path.exists(path):
+        run("curl", "-fsS", "-o", path, f"https://riffkit.ai/showcase/{video}.mp4")
+    frame = os.path.join(folder, f"{video}-{n}.png")
+    ffmpeg("-i", path, "-vf", f"select=eq(n\\,{n}),{RGB}", "-frames:v", "1", frame)
+    return Image.open(frame)
+
+
+def code_town(work, media, drawn):
+    """Draw the frames of in-this-town that TOWN_FRAMES names over those of its version in code, in `drawn`."""
+    folder = fresh(work, "code_town")
+    originals = [showcase_frame(folder, TOWN, n) for n in TOWN_FRAMES]
+    remakes = [Image.open(os.path.join(drawn, f"f{n:04d}.png")) for n in TOWN_FRAMES]
+    picture = draw.code_version(originals, remakes)
+    picture.save(os.path.join(media, "code_town.jpg"), quality=86, optimize=True, progressive=True)
+
+
 def swaps(work, media):
     """Draw the pictures of videos made with Riffkit, from the frames SWAPS names."""
     folder = fresh(work, "swaps")
     for name, shown in SWAPS.items():
-        frames = []
-        for k, (video, n) in enumerate(shown):
-            path = os.path.join(folder, f"{video}.mp4")
-            if not os.path.exists(path):
-                run("curl", "-fsS", "-o", path, f"https://riffkit.ai/showcase/{video}.mp4")
-            frame = os.path.join(folder, f"{name}-{k}.png")
-            ffmpeg("-i", path, "-vf", f"select=eq(n\\,{n}),{RGB}", "-frames:v", "1", frame)
-            frames.append(Image.open(frame))
+        frames = [showcase_frame(folder, video, n) for video, n in shown]
         picture = draw.swaps(frames, wipe=name == "swap_anime.jpg")
         picture.save(os.path.join(media, name), quality=86, optimize=True, progressive=True)
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         raise SystemExit(__doc__)
     work = os.path.abspath(sys.argv[1])
     os.makedirs(work, exist_ok=True)
@@ -105,6 +120,10 @@ def main():
     outfit, outfit_at, _ = prepare("outfit-rules", work)
     draw.outfit_rules(outfit, OUTFIT_AT, outfit_at(OUTFIT_AT)).save(os.path.join(media, "example2_still.png"))
     swaps(work, media)
+    if len(sys.argv) == 3:
+        code_town(work, media, sys.argv[2])
+    else:
+        print("code_town.jpg: not drawn (no FRAMES given)")
 
     # the README's GIF: 8 frames a second at three quarters of the size, in 128 colors
     gif = fresh(work, "gif")

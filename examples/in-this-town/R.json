@@ -1,0 +1,21 @@
+{"video_format": "single_shot",
+ "language": "en",
+ "lines": [
+  {"words": "0-6", "speaker": "the man in the green hoodie", "mode": "voiceover", "time": [0.72, 2.94], "fix": {"town": "town,", "bucket,": "bucket."}},
+  {"words": "7-9", "speaker": "the man in the green hoodie", "mode": "voiceover", "time": [4.08, 5.03], "fix": {"even": "Even", "mailman,": "mailman."}},
+  {"words": "10-12", "speaker": "the man in the green hoodie", "mode": "voiceover", "time": [7.49, 8.25], "fix": {"even": "Even", "dog,": "dog."}},
+  {"words": "13-14", "speaker": "the man in the green hoodie", "mode": "voiceover", "time": [10.87, 11.48], "fix": {"except": "Except"}}
+ ],
+ "captions": [
+  {"id": "c1", "region": "cap1", "voice_anchor": "vs1", "read": [["T2", "In this town, everybody wears a bucket."]],
+   "color": "#FFFFFF", "outline_color": "#000000", "approximate_size": "small", "position_x_ratio": 0.5, "position_y_ratio": 0.5,
+   "why": "read on a zoom at 1.500 s: white bold letters with a black outline, two centered rows, a capital about 41 px high at 1080 wide"},
+  {"id": "c2", "region": "cap2", "voice_anchor": "vs2", "read": [["T2", "Even the mailman."]]},
+  {"id": "c3", "region": "cap3", "voice_anchor": "vs3", "read": [["T8", "Even the dog."]],
+   "color": "#FFFFFF", "outline_color": "#000000", "approximate_size": "small", "position_x_ratio": 0.5, "position_y_ratio": 0.5,
+   "why": "read on the text image and the shot frame at 7.875 s: the same white bold letters with a black outline, one centered row"},
+  {"id": "c4", "region": "cap4", "voice_anchor": "vs4", "read": [["T2", "Except me."]],
+   "color": "#FFFFFF", "outline_color": "#000000", "approximate_size": "small", "position_x_ratio": 0.5, "position_y_ratio": 0.68,
+   "why": "read on the text image and the shot frame at 10.792 s: the same white bold letters with a black outline, one centered row on the chest"}
+ ],
+ "graphics": []}

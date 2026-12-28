@@ -90,6 +90,8 @@ Two runs of 0.4.0 by fresh coding agents, on videos of ours, each with the accou
 | <a href="examples/red-carpet/"><img src="docs/media/hero_still.png" width="400" alt="A frame from the red-carpet example"></a> | <a href="examples/outfit-rules/"><img src="docs/media/example2_still.png" width="400" alt="A frame from the outfit-rules example"></a> |
 | **[red-carpet](examples/red-carpet/)**: 12 s, edited to music, nobody speaks on camera. Speech recognition, left to choose the language, returned a stock Korean phrase; run again in English, it returned “Sorry, I cannot hear you. I'm kind of busy”. The agent checked her mouth on every word (closed) and set the words aside as a voice in the soundtrack. The tool finds 3 shots, joined by a fade and a hard cut, and two flashes over one framing that start no shot; both shot changes and both flashes land on a loudness peak or rise, against about 0.7 by chance. | **[outfit-rules](examples/outfit-rules/)**: 8 s, Spanish spoken to camera, captions. 4 shots, 4 spoken lines, a check-mark emoji for each “yes”. 0 of 3 cuts land on a loudness peak or rise (about 1.1 by chance), and 2 of 5 caption appearances do (about 1.8 by chance). Seven of the eight line starts and ends are measured on her voice. Whether a sound stays up under it, the tool cannot tell, so at the eighth and at one word end inside a line it keeps the recognizer's time, marked `~`, and lists the time the sound gives. |
 
+A third example, [in-this-town](examples/in-this-town/) (12 s, narrated, run with 0.4.2), comes with a version of the video drawn by code: [see it below](#from-the-sheet-to-your-own-version).
+
 ## What you get
 
 Two files per video, written in English:
@@ -144,11 +146,17 @@ Most of the time is the agent's. On the ten benchmark videos (8 to 45 seconds), 
 
 ## From the sheet to your own version
 
-A riffsheet tells you what each beat does and what your version has to keep. Captions, cards, graphics, timing and the edit can be rebuilt with code (ffmpeg, a script) or in a video editor, from the measured times, boxes and colors. Footage of people, places and products cannot: it needs a camera or a video model.
+A riffsheet tells you what each beat does and what your version has to keep. Captions, cards, graphics, timing and the edit can be rebuilt with code (ffmpeg, a script) or in a video editor, from the measured times, boxes and colors. So can a whole scene, when its look is simple enough to draw:
+
+<p align="center"><a href="examples/in-this-town/#from-the-sheet-to-your-own-version"><img src="docs/media/code_town.jpg" width="640" alt="One frame of each shot of the in-this-town video, over the same frames of a version drawn by code"></a></p>
+
+A coding agent measured [in-this-town](examples/in-this-town/), a 12-second video of ours, with riffsheet, looked at its frames, and drew the four shots again in about 200 lines of three.js. It took about 24 minutes. All 3 cuts and all 4 captions fall on the same frames as the original's. The pictures are plainer, some details differ, and the narrator is the original's sound, since code makes no voice. It is one try on one video. [The code, the times and what differs](examples/in-this-town/#from-the-sheet-to-your-own-version).
+
+Footage of people, places and products cannot be drawn like that: it needs a camera or a video model.
 
 [Riffkit](https://riffkit.ai/?utm_source=riffsheet&utm_medium=github&utm_campaign=riffsheet&utm_content=readme_footage) makes that footage from your original video, with a free start. You give Riffkit the video file or a TikTok link, and it analyzes the video itself, sound included. Swap keeps the shots and changes who or what is in them; Adapt keeps what made the video work and tells a new story. Riffkit's own skill tells an agent how to use a riffsheet with it.
 
-The two examples, remade with Swap:
+The first two examples, remade with Swap:
 
 | | |
 |---|---|

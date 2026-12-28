@@ -511,3 +511,16 @@ def swaps(frames, wipe=False):
         else:
             tag(out, x + w // 2 + 8, 8, "new version")
     return out.convert("RGB")
+
+
+def code_version(originals, remakes):
+    """One frame of each shot of a video in a row, 1200 wide, over the same frames of its version in code."""
+    gap = 10
+    w = (1200 - gap * (len(originals) - 1)) // len(originals)
+    h = round(w * remakes[0].height / remakes[0].width)
+    out = Image.new("RGBA", (w * len(originals) + gap * (len(originals) - 1), 2 * h + gap), (*PAPER, 255))
+    for row, (name, frames) in enumerate((("original", originals), ("drawn by code", remakes))):
+        for k, frame in enumerate(frames):
+            out.paste(frame.convert("RGB").resize((w, h), Image.LANCZOS), (k * (w + gap), row * (h + gap)))
+        tag(out, 8, row * (h + gap) + 8, name)
+    return out.convert("RGB")
